@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Strictly consumes Maguire.Sdk NuGet package (with bundled Maguire.Generators analyzer); zero ProjectReferences. -->
+    <PackageReference Include="Maguire.Sdk" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Update="spider.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="schemas\config.json" CopyToOutputDirectory="PreserveNewest" Link="schemas\config.json" />
+  </ItemGroup>
+</Project>

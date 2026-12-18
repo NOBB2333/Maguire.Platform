@@ -1,0 +1,25 @@
+<Project>
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+    <CentralPackageTransitivePinningEnabled>false</CentralPackageTransitivePinningEnabled>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Maguire Framework SDK NuGet packages (local feed packed from Framework without cross-solution ProjectReference) -->
+    <PackageVersion Include="Maguire.Abstractions" Version="1.0.0" />
+    <PackageVersion Include="Maguire.Sdk" Version="1.0.0" />
+
+    <!-- Platform Persistence & Database Drivers (TECHNICAL-SPEC.md §3 line 205) -->
+    <PackageVersion Include="SqlSugarCore" Version="5.1.4.222" />
+    <PackageVersion Include="Npgsql" Version="11.0.0" />
+    <PackageVersion Include="Microsoft.Data.Sqlite" Version="11.0.1" />
+
+    <!-- Platform API -->
+    <PackageVersion Include="Microsoft.AspNetCore.OpenApi" Version="11.0.1" />
+
+    <!-- Testing -->
+    <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
+    <PackageVersion Include="xunit.v3" Version="4.0.4" />
+    <PackageVersion Include="xunit.runner.visualstudio" Version="4.0.2" />
+  </ItemGroup>
+</Project>

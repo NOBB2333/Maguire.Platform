@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="..\Maguire.Platform.Domain\Maguire.Platform.Domain.csproj" />
+    <ProjectReference Include="..\Maguire.Platform.Application\Maguire.Platform.Application.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Maguire.Sdk" />
+    <PackageReference Include="SqlSugarCore" />
+    <PackageReference Include="Npgsql" />
+    <PackageReference Include="Microsoft.Data.Sqlite" />
+  </ItemGroup>
+</Project>

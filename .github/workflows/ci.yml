@@ -1,0 +1,144 @@
+name: Maguire.Platform CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  CI: "true"
+  MAGUIRE_TEST_PG: "Host=127.0.0.1;Port=5432;Database=postgres;Username=wong"
+
+jobs:
+  verify-platform-standalone:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16.6-alpine
+        env:
+          POSTGRES_USER: wong
+          POSTGRES_DB: postgres
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U wong -d postgres"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 11 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Verify strictly 6 Platform .csproj files, zero cross-repo references, & zero credential leaks
+        run: |
+          PLAT_COUNT="$(find . -name '*.csproj' | wc -l | tr -d ' ')"
+          echo "Found Platform=$PLAT_COUNT"
+          test "$PLAT_COUNT" = "6"
+
+          if grep -rnE --include='*.csproj' '<ProjectReference[[:space:]]+Include="[^"]*(\.\./\.\./\.\./|Maguire\.(Abstractions|Sdk|Runtime|Frontier|Scheduling|Cluster|Transport|Assets|Parsing|Delivery|Hosting|Generators|Persistence|Storage|Coordination|Messaging|Host))' .; then
+            echo "ERROR: Cross-repository ProjectReference detected in Maguire.Platform"
+            exit 1
+          fi
+
+          if grep -rnE --exclude='*.md' '(AKIA[0-9A-Z]{16}|BEGIN (RSA|EC|OPENSSH) PRIVATE KEY)' src solutions web/src; then
+            echo "ERROR: Potential credential pattern detected in Maguire.Platform!"
+            exit 1
+          fi
+
+      - name: Platform Restore & Build (Release, locked-mode)
+        run: |
+          dotnet restore Maguire.Platform.slnx --locked-mode
+          dotnet build Maguire.Platform.slnx -c Release --no-restore -warnaserror
+
+      - name: Platform Standalone Tests (Architecture + Unit + PG16 Integration)
+        run: |
+          dotnet test --solution Maguire.Platform.slnx -c Release --no-build --minimum-expected-tests 45 -- --filter-not-class "Maguire.Platform.Tests.PlatformLiveHostE2ETests"
+
+      - name: Verify zero leftover ephemeral PG16 databases
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client
+          fi
+          LEFTOVER_DBS="$(psql -h 127.0.0.1 -p 5432 -U wong -d postgres -v ON_ERROR_STOP=1 -tAc "SELECT datname FROM pg_database WHERE datname LIKE 'maguire_%';")"
+          if [ -n "$LEFTOVER_DBS" ]; then
+            echo "ERROR: Leftover ephemeral PostgreSQL databases detected:"
+            echo "$LEFTOVER_DBS"
+            exit 1
+          fi
+          echo "OK: 0 leftover maguire_* PostgreSQL databases"
+
+      - name: Build Platform Vue 3 Frontend
+        run: |
+          npm --prefix web ci
+          npm --prefix web run build
+
+  verify-platform-with-framework:
+    if: vars.MAGUIRE_FRAMEWORK_REPO != ''
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16.6-alpine
+        env:
+          POSTGRES_USER: wong
+          POSTGRES_DB: postgres
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U wong -d postgres"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    steps:
+      - name: Checkout Maguire.Platform
+        uses: actions/checkout@v4
+        with:
+          path: Maguire.Platform
+
+      - name: Checkout Maguire.Framework (sibling)
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ vars.MAGUIRE_FRAMEWORK_REPO }}
+          ref: ${{ vars.MAGUIRE_FRAMEWORK_REF || 'main' }}
+          token: ${{ secrets.MAGUIRE_FRAMEWORK_TOKEN || github.token }}
+          path: Maguire.Framework
+
+      - name: Setup .NET 11 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: Maguire.Platform/global.json
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Ensure PostgreSQL client (psql) is installed
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client
+          fi
+
+      - name: Restore & Build Maguire.Host (Release, locked-mode)
+        working-directory: Maguire.Framework
+        run: |
+          dotnet restore Maguire.Framework.slnx --locked-mode
+          dotnet build host/Maguire.Host/Maguire.Host.csproj -c Release --no-restore -warnaserror
+
+      - name: Verify Full Maguire.Platform + Live Maguire.Host (48/48)
+        working-directory: Maguire.Platform
+        run: ./scripts/verify-platform.sh

@@ -1,0 +1,14 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Maguire.Platform.Domain/Maguire.Platform.Domain.csproj" />
+    <Project Path="src/Maguire.Platform.Application/Maguire.Platform.Application.csproj" />
+    <Project Path="src/Maguire.Platform.Infrastructure/Maguire.Platform.Infrastructure.csproj" />
+    <Project Path="src/Maguire.Platform.Api/Maguire.Platform.Api.csproj" />
+  </Folder>
+  <Folder Name="/solutions/">
+    <Project Path="solutions/Maguire.Platform.Solutions.Ecommerce/Maguire.Platform.Solutions.Ecommerce.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Maguire.Platform.Tests/Maguire.Platform.Tests.csproj" />
+  </Folder>
+</Solution>

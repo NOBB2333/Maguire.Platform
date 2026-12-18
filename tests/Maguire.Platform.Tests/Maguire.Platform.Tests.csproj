@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Maguire.Platform.Domain\Maguire.Platform.Domain.csproj" />
+    <ProjectReference Include="..\..\src\Maguire.Platform.Application\Maguire.Platform.Application.csproj" />
+    <ProjectReference Include="..\..\src\Maguire.Platform.Infrastructure\Maguire.Platform.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\Maguire.Platform.Api\Maguire.Platform.Api.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Maguire.Sdk" />
+    <PackageReference Include="Npgsql" />
+    <PackageReference Include="Microsoft.Data.Sqlite" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+  </ItemGroup>
+</Project>

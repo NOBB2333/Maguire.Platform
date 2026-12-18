@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="..\Maguire.Platform.Domain\Maguire.Platform.Domain.csproj" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "baseUri": { "type": "string", "description": "Authorized synthetic storefront base URI" },
+    "category": { "type": "string", "description": "Target product category slug" },
+    "secretRef": { "type": "string", "description": "Tenant-scoped vault secret reference for post-admission storefront requests" },
+    "pageSize": { "type": "integer", "minimum": 1, "maximum": 100 }
+  },
+  "required": ["baseUri", "category"]
+}
