@@ -6,7 +6,7 @@
         "type": "Direct",
         "requested": "[1.0.0, )",
         "resolved": "1.0.0",
-        "contentHash": "1nVWdlqF4UY17rZ4xauz/v7+lZpN2iP9DJOCYNF+kjehbJlpekAMa0TPs8mguspHZjwcJ5b4Z8h8IWvJwNBPvA==",
+        "contentHash": "EBixbEHOc3loXef6wSFFH4An5PtLNU8ZDhUyY10pI13LwpyiGfMEc02AgOINSR5XU8FO+35WlbpNnr2jqOhC4w==",
         "dependencies": {
           "Maguire.Abstractions": "1.0.0"
         }
@@ -470,7 +470,7 @@
         "type": "CentralTransitive",
         "requested": "[1.0.0, )",
         "resolved": "1.0.0",
-        "contentHash": "xuaY5D0tSkBgVCXGxQm/x1SdNFQncT2yT4/znTnuIgsjnPGW4Viz+NZQ5M4liy2Z0+X+Cpu1OqpFNHJdjspMyA=="
+        "contentHash": "SYqk41EiYHxbdts8D9DrvpqvlKO3dChvVydYsLyHEnjKIOsy0RA8KqyouT+aQb+UsOlm/Ur0dgxRyRjh7bMDDA=="
       },
       "Microsoft.AspNetCore.OpenApi": {
         "type": "CentralTransitive",
