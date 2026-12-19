@@ -16,7 +16,8 @@ public sealed record PlatformUserSummary(
     string DisplayName,
     string Role,
     string TenantId,
-    IReadOnlyList<string> Permissions);
+    IReadOnlyList<string> Permissions,
+    bool IsActive = true);
 
 public sealed record LoginRequest(string Username, string Password);
 
@@ -1287,7 +1288,10 @@ public sealed record MonitoringSettingFlagDto(
     string Value,
     string Source,
     bool ReadOnly,
-    string Description);
+    string Description)
+{
+    public string Name => Key;
+}
 
 public sealed record MonitoringSettingsDto(
     string RuntimeId,

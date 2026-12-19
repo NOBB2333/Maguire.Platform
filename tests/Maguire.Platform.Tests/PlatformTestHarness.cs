@@ -13,13 +13,46 @@ using Maguire.Abstractions.Ports;
 using Maguire.Platform.Application.Contracts;
 using Maguire.Platform.Application.Ports;
 using Maguire.Sdk.Client;
+using Microsoft.Data.Sqlite;
 using Npgsql;
 using Xunit;
 
+[assembly: AssemblyFixture(typeof(Maguire.Platform.Tests.PlatformTestAssemblyFixture))]
+
 namespace Maguire.Platform.Tests;
+
+public sealed class PlatformTestAssemblyFixture : IAsyncDisposable
+{
+    public ValueTask DisposeAsync()
+    {
+        try
+        {
+            SqliteConnection.ClearAllPools();
+        }
+        catch
+        {
+        }
+
+        try
+        {
+            NpgsqlConnection.ClearAllPools();
+        }
+        catch
+        {
+        }
+
+        PlatformTestHarness.CleanupEphemeralPgContainer();
+        return ValueTask.CompletedTask;
+    }
+}
 
 internal static class PlatformTestHarness
 {
+    private static readonly Lock PgInitLock = new();
+    private static string? _resolvedPgAdminConn;
+    private static string? _dockerPgContainerId;
+    private static int _processExitRegistered;
+
     private static string PreferredConfiguration =>
 #if DEBUG
         "Debug";
@@ -34,9 +67,236 @@ internal static class PlatformTestHarness
         "Debug";
 #endif
 
-    public static string GetPgConnectionBase() =>
-        Environment.GetEnvironmentVariable("MAGUIRE_TEST_PG")
-        ?? "Host=127.0.0.1;Port=5432;Database=postgres;Username=wong";
+    public static string GetPgConnectionBase()
+    {
+        string? explicitConn =
+            Environment.GetEnvironmentVariable("MAGUIRE_TEST_PG_ADMIN_CONN")
+            ?? Environment.GetEnvironmentVariable("MAGUIRE_TEST_PG");
+        if (!string.IsNullOrWhiteSpace(explicitConn))
+        {
+            return explicitConn.Trim();
+        }
+
+        if (_resolvedPgAdminConn is not null)
+        {
+            return _resolvedPgAdminConn;
+        }
+
+        lock (PgInitLock)
+        {
+            if (_resolvedPgAdminConn is not null)
+            {
+                return _resolvedPgAdminConn;
+            }
+
+            const string localDefault = "Host=127.0.0.1;Port=5432;Database=postgres;Username=wong";
+            if (CanOpenPgConnection($"{localDefault};Timeout=2"))
+            {
+                _resolvedPgAdminConn = localDefault;
+                return _resolvedPgAdminConn;
+            }
+
+            _resolvedPgAdminConn = StartEphemeralDockerPg16();
+            return _resolvedPgAdminConn;
+        }
+    }
+
+    public static void CleanupEphemeralPgContainer()
+    {
+        string? containerId = Interlocked.Exchange(ref _dockerPgContainerId, null);
+        if (string.IsNullOrWhiteSpace(containerId))
+        {
+            return;
+        }
+
+        try
+        {
+            NpgsqlConnection.ClearAllPools();
+        }
+        catch
+        {
+        }
+
+        try
+        {
+            RunDockerCommand($"rm -f {containerId}", timeoutMs: 15_000);
+        }
+        catch
+        {
+        }
+    }
+
+    public static void DeleteDirectoryWithSqliteCleanup(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path))
+        {
+            return;
+        }
+
+        SqliteConnection.ClearAllPools();
+        for (int attempt = 0; attempt < 12; attempt++)
+        {
+            try
+            {
+                if (!Directory.Exists(path))
+                {
+                    return;
+                }
+
+                Directory.Delete(path, recursive: true);
+                return;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                SqliteConnection.ClearAllPools();
+                if (attempt == 11)
+                {
+                    return;
+                }
+
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                Thread.Sleep(60 * (attempt + 1));
+            }
+        }
+    }
+
+    private static bool CanOpenPgConnection(string connStr)
+    {
+        try
+        {
+            using NpgsqlConnection conn = new(connStr);
+            conn.Open();
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static string StartEphemeralDockerPg16()
+    {
+        if (Interlocked.Exchange(ref _processExitRegistered, 1) == 0)
+        {
+            AppDomain.CurrentDomain.ProcessExit += static (_, _) => CleanupEphemeralPgContainer();
+        }
+
+        (int runExit, string runOut, string runErr) = RunDockerCommand(
+            "run -d --rm --label maguire.test=true --label maguire.test.suite=platform " +
+            "-e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=maguire_test_pw -e POSTGRES_DB=postgres " +
+            "-p 127.0.0.1::5432 postgres:16-alpine -c max_connections=200 -c fsync=off -c synchronous_commit=off",
+            timeoutMs: 60_000);
+        if (runExit != 0 || string.IsNullOrWhiteSpace(runOut))
+        {
+            throw new InvalidOperationException(
+                $"Local PostgreSQL was unreachable and Docker postgres:16-alpine failed to start (exit={runExit}). Stderr: {runErr}");
+        }
+
+        string containerId = runOut.Trim().Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)[0].Trim();
+        _dockerPgContainerId = containerId;
+
+        try
+        {
+            (int portExit, string portOut, string portErr) = RunDockerCommand($"port {containerId} 5432/tcp", timeoutMs: 10_000);
+            if (portExit != 0 || string.IsNullOrWhiteSpace(portOut))
+            {
+                throw new InvalidOperationException($"Failed to query mapped port for container '{containerId}': {portErr}");
+            }
+
+            string firstLine = portOut.Trim().Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)[0].Trim();
+            int colonIdx = firstLine.LastIndexOf(':');
+            if (colonIdx < 0 || !int.TryParse(firstLine[(colonIdx + 1)..], CultureInfo.InvariantCulture, out int hostPort))
+            {
+                throw new InvalidOperationException($"Unexpected docker port output '{firstLine}' for container '{containerId}'.");
+            }
+
+            string connStr = $"Host=127.0.0.1;Port={hostPort};Database=postgres;Username=postgres;Password=maguire_test_pw";
+            DateTimeOffset deadline = DateTimeOffset.UtcNow.AddSeconds(30);
+            while (DateTimeOffset.UtcNow < deadline)
+            {
+                if (CanOpenPgConnection($"{connStr};Timeout=2"))
+                {
+                    return connStr;
+                }
+
+                Thread.Sleep(250);
+            }
+
+            throw new TimeoutException($"Ephemeral Docker postgres:16-alpine container '{containerId}' on 127.0.0.1:{hostPort} did not become ready within 30s.");
+        }
+        catch
+        {
+            CleanupEphemeralPgContainer();
+            throw;
+        }
+    }
+
+    private static (int ExitCode, string StdOut, string StdErr) RunDockerCommand(string arguments, int timeoutMs)
+    {
+        ProcessStartInfo psi;
+        if (OperatingSystem.IsWindows())
+        {
+            string? dockerExe = FindExecutableOnPath("docker.exe");
+            psi = dockerExe is not null
+                ? new ProcessStartInfo(dockerExe, arguments)
+                : new ProcessStartInfo("cmd.exe", $"/d /c docker {arguments}");
+        }
+        else
+        {
+            psi = new ProcessStartInfo("docker", arguments);
+        }
+
+        psi.RedirectStandardOutput = true;
+        psi.RedirectStandardError = true;
+        psi.UseShellExecute = false;
+        psi.CreateNoWindow = true;
+
+        using Process proc = Process.Start(psi)
+            ?? throw new InvalidOperationException($"Failed to start docker CLI with args '{arguments}'.");
+        Task<string> outTask = proc.StandardOutput.ReadToEndAsync();
+        Task<string> errTask = proc.StandardError.ReadToEndAsync();
+        if (!proc.WaitForExit(timeoutMs))
+        {
+            try
+            {
+                proc.Kill(entireProcessTree: true);
+            }
+            catch
+            {
+            }
+
+            throw new TimeoutException($"docker {arguments} timed out after {timeoutMs}ms.");
+        }
+
+        return (proc.ExitCode, outTask.GetAwaiter().GetResult(), errTask.GetAwaiter().GetResult());
+    }
+
+    private static string? FindExecutableOnPath(string fileName)
+    {
+        string? pathEnv = Environment.GetEnvironmentVariable("PATH");
+        if (string.IsNullOrWhiteSpace(pathEnv))
+        {
+            return null;
+        }
+
+        foreach (string segment in pathEnv.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            try
+            {
+                string candidate = Path.Combine(segment, fileName);
+                if (File.Exists(candidate))
+                {
+                    return candidate;
+                }
+            }
+            catch
+            {
+            }
+        }
+
+        return null;
+    }
 
     public static string FindPlatformRoot()
     {
@@ -89,10 +349,14 @@ internal static class PlatformTestHarness
             string? parentDir = Directory.GetParent(platformRoot)?.FullName;
             if (parentDir is not null)
             {
-                string candidate = Path.Combine(parentDir, "Maguire.Framework");
-                if (File.Exists(Path.Combine(candidate, "Maguire.Framework.slnx")))
+                foreach (string siblingName in new[] { "Maguire.Framework", "Maguire" })
                 {
-                    siblingFrameworkRoot = candidate;
+                    string candidate = Path.Combine(parentDir, siblingName);
+                    if (File.Exists(Path.Combine(candidate, "Maguire.Framework.slnx")))
+                    {
+                        siblingFrameworkRoot = candidate;
+                        break;
+                    }
                 }
             }
 
@@ -472,6 +736,7 @@ internal static class PlatformTestHarness
 
     public static async Task DropEphemeralPgDatabaseAsync(string dbName)
     {
+        NpgsqlConnection.ClearAllPools();
         NpgsqlConnectionStringBuilder adminCsb = new(GetPgConnectionBase()) { Pooling = false };
         string adminConn = adminCsb.ConnectionString;
         Exception? lastError = null;

@@ -260,10 +260,10 @@ onMounted(load)
             <select id="ar-kind" v-model="ruleForm.metricKind">
               <option value="DeadTaskCount">DeadTaskCount (最终失败任务数)</option>
               <option value="FailureCount">FailureCount (失败事件数)</option>
-              <option value="FailureRatePercent">FailureRatePercent (失败率%)</option>
               <option value="WorkerOffline">WorkerOffline (节点离线)</option>
-              <option value="PlanSkipped">PlanSkipped (计划异常)</option>
-              <option value="PluginLoadFailed">PluginLoadFailed (插件失败)</option>
+              <option value="PlanFailed">PlanFailed (计划失败)</option>
+              <option value="PluginLoadFailed">PluginLoadFailed (插件加载失败)</option>
+              <option value="DeliveryFailed">DeliveryFailed (投递失败)</option>
               <option v-if="workspace.ecommerceEnabled.value" value="PriceDropPercent">PriceDropPercent (电商示例)</option>
             </select>
           </div>
@@ -279,9 +279,6 @@ onMounted(load)
             <label for="ar-sp">限定 Spider ID (可选)</label>
             <input id="ar-sp" v-model="ruleForm.spiderId" placeholder="留空表示全部" />
           </div>
-        </div>
-        <div v-if="ruleForm.metricKind === 'FailureRatePercent'" class="notice-banner notice-warn" style="margin-top: 8px">
-          失败率规则必须明确分母与采样窗口（当前窗口 {{ ruleForm.windowSeconds }} 秒）；分母为 0 或无样本时不得视作正常。
         </div>
         <div class="split-row" style="margin-top: 10px">
           <div class="form-row">

@@ -126,6 +126,10 @@ public interface IRuntimeGatewayProvider
 {
     IRuntimeControlGateway GetGateway(string runtimeId);
     IRuntimeControlGateway CurrentGateway => GetGateway(PlatformRuntimeContext.CurrentRuntimeId);
+    Task<IRuntimeControlGateway> GetGatewayAsync(string runtimeId, CancellationToken ct = default) =>
+        Task.FromResult(GetGateway(runtimeId));
+    Task<IRuntimeControlGateway> GetCurrentGatewayAsync(CancellationToken ct = default) =>
+        GetGatewayAsync(PlatformRuntimeContext.CurrentRuntimeId, ct);
     void Invalidate(string runtimeId);
     Task<IReadOnlyList<string>> ListEnabledRuntimeIdsAsync(CancellationToken ct = default);
 }
@@ -134,6 +138,7 @@ public interface IMonitoringSettingsProvider
 {
     MonitoringSettingsDto GetSettings(string runtimeId, HostCapabilitiesDto? capabilities = null);
     MonitoringSettingsDto UpdateSettings(PatchMonitoringSettingsRequest request);
+    void ApplyPersistedSettings(MonitoringSettingsRecord record) { }
     bool MetricSamplingEnabled { get; }
     int SamplingIntervalSeconds { get; }
     int MetricRetentionDays { get; }
@@ -164,13 +169,22 @@ public interface IPlatformRepository
     Task<IReadOnlyList<SpiderArtifactRegistration>> ListSpiderArtifactsForRuntimeAsync(string? runtimeId, string? tenantId, CancellationToken ct = default);
 
     Task UpsertRunBindingAsync(ManagedRunBinding binding, CancellationToken ct = default);
-    Task<ManagedRunBinding?> GetRunBindingAsync(string runId, CancellationToken ct = default);
+    Task<ManagedRunBinding?> GetRunBindingAsync(string runtimeId, string runId, CancellationToken ct = default);
+    Task<ManagedRunBinding?> GetRunBindingAsync(string runId, CancellationToken ct = default) =>
+        GetRunBindingAsync(PlatformRuntimeContext.CurrentRuntimeId, runId, ct);
     Task<IReadOnlyList<ManagedRunBinding>> GetRunBindingsByIdsAsync(string runtimeId, IReadOnlyList<string> runIds, CancellationToken ct = default);
-    Task<IReadOnlyList<ManagedRunBinding>> ListRunBindingsAsync(string? tenantId, int limit, CancellationToken ct = default);
+    Task<IReadOnlyList<ManagedRunBinding>> ListRunBindingsAsync(string? runtimeId, string? tenantId, int limit, CancellationToken ct = default);
+    Task<IReadOnlyList<ManagedRunBinding>> ListRunBindingsAsync(string? tenantId, int limit, CancellationToken ct = default) =>
+        ListRunBindingsAsync(null, tenantId, limit, ct);
 
     Task UpsertPlanBindingAsync(ManagedPlanBinding binding, CancellationToken ct = default);
-    Task<ManagedPlanBinding?> GetPlanBindingAsync(string planId, CancellationToken ct = default);
+    Task<ManagedPlanBinding?> GetPlanBindingAsync(string runtimeId, string planId, CancellationToken ct = default);
+    Task<ManagedPlanBinding?> GetPlanBindingAsync(string planId, CancellationToken ct = default) =>
+        GetPlanBindingAsync(PlatformRuntimeContext.CurrentRuntimeId, planId, ct);
     Task<IReadOnlyList<ManagedPlanBinding>> ListPlanBindingsAsync(string? runtimeId, string? tenantId, CancellationToken ct = default);
+
+    Task<MonitoringSettingsRecord?> GetMonitoringSettingsAsync(CancellationToken ct = default);
+    Task UpsertMonitoringSettingsAsync(MonitoringSettingsRecord settings, CancellationToken ct = default);
 
     Task UpsertAlertRuleAsync(AlertRule rule, CancellationToken ct = default);
     Task<AlertRule?> GetAlertRuleAsync(string ruleId, CancellationToken ct = default);

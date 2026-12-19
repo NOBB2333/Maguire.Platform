@@ -151,13 +151,30 @@ public sealed class InMemoryMonitoringSettingsProvider(
                 _updatedAtUtc);
         }
     }
+
+    public void ApplyPersistedSettings(MonitoringSettingsRecord record)
+    {
+        lock (_gate)
+        {
+            _metricSamplingEnabled = record.MetricSamplingEnabled;
+            _samplingIntervalSeconds = Math.Clamp(record.SamplingIntervalSeconds, 10, 3600);
+            _metricRetentionDays = Math.Clamp(record.MetricRetentionDays, 1, 365);
+            _shortCacheTtlSeconds = Math.Clamp(record.ShortCacheTtlSeconds, 1, 10);
+            _updatedAtUtc = record.UpdatedAtUtc;
+            if (shortCache is not null)
+            {
+                shortCache.CurrentTtlSeconds = _shortCacheTtlSeconds;
+            }
+        }
+    }
 }
 
 public sealed class PlatformSettingsService(
     IPlatformRepository repository,
     IPasswordHasher passwordHasher,
     IMonitoringSettingsProvider monitoringSettings,
-    IRuntimeGatewayProvider? gatewayProvider = null)
+    IRuntimeGatewayProvider? gatewayProvider = null,
+    PlatformAuthService? authService = null)
 {
     public async Task<IReadOnlyList<PlatformRoleRecord>> ListRolesAsync(
         PlatformPrincipal actor,
@@ -206,6 +223,7 @@ public sealed class PlatformSettingsService(
         };
 
         await repository.UpsertUserAsync(updated, ct).ConfigureAwait(false);
+        authService?.InvalidateUserCache(updated.UserId);
         await PlatformAuthorization.WriteAuditAsync(
             repository,
             actor,
@@ -224,13 +242,20 @@ public sealed class PlatformSettingsService(
         CancellationToken ct = default)
     {
         PlatformAuthorization.EnsurePermission(actor, PlatformPermission.ClusterObserve);
+        MonitoringSettingsRecord? persisted = await repository.GetMonitoringSettingsAsync(ct).ConfigureAwait(false);
+        if (persisted is not null)
+        {
+            monitoringSettings.ApplyPersistedSettings(persisted);
+        }
+
         string runtimeId = PlatformRuntimeContext.CurrentRuntimeId;
         HostCapabilitiesDto? caps = null;
         if (gatewayProvider is not null)
         {
             try
             {
-                caps = await gatewayProvider.GetGateway(runtimeId).GetCapabilitiesAsync(ct).ConfigureAwait(false);
+                IRuntimeControlGateway gw = await gatewayProvider.GetGatewayAsync(runtimeId, ct).ConfigureAwait(false);
+                caps = await gw.GetCapabilitiesAsync(ct).ConfigureAwait(false);
             }
             catch (Exception) when (!ct.IsCancellationRequested)
             {
@@ -251,7 +276,22 @@ public sealed class PlatformSettingsService(
             throw new PlatformForbiddenException("Only PlatformAdmin may update monitoring settings.");
         }
 
-        monitoringSettings.UpdateSettings(request);
+        MonitoringSettingsRecord? persisted = await repository.GetMonitoringSettingsAsync(ct).ConfigureAwait(false);
+        if (persisted is not null)
+        {
+            monitoringSettings.ApplyPersistedSettings(persisted);
+        }
+
+        MonitoringSettingsDto updated = monitoringSettings.UpdateSettings(request);
+        await repository.UpsertMonitoringSettingsAsync(
+            new MonitoringSettingsRecord(
+                updated.MetricSamplingEnabled,
+                updated.SamplingIntervalSeconds,
+                updated.MetricRetentionDays,
+                updated.ShortCacheTtlSeconds,
+                updated.UpdatedAtUtc),
+            ct).ConfigureAwait(false);
+
         string runtimeId = PlatformRuntimeContext.CurrentRuntimeId;
         await PlatformAuthorization.WriteAuditAsync(
             repository,

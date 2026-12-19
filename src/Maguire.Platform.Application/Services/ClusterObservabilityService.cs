@@ -19,7 +19,10 @@ public sealed class ClusterObservabilityService(
     private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
     private readonly ICustomerCallMetricsReader _callMetricsReader = callMetricsReader ?? NullCustomerCallMetricsReader.Instance;
 
-    private IRuntimeControlGateway ActiveGateway => gatewayProvider?.CurrentGateway ?? runtimeGateway;
+    private Task<IRuntimeControlGateway> GetActiveGatewayAsync(CancellationToken ct) =>
+        gatewayProvider is not null
+            ? gatewayProvider.GetCurrentGatewayAsync(ct)
+            : Task.FromResult(runtimeGateway);
 
     public async Task<RuntimeMonitoringOverviewDto> GetOverviewAsync(PlatformPrincipal actor, CancellationToken ct = default)
     {
@@ -35,7 +38,8 @@ public sealed class ClusterObservabilityService(
             "monitoring:overview",
             async token =>
             {
-                RuntimeMonitoringOverviewDto raw = await ActiveGateway.GetMonitoringOverviewAsync(token).ConfigureAwait(false);
+                IRuntimeControlGateway gw = await GetActiveGatewayAsync(token).ConfigureAwait(false);
+                RuntimeMonitoringOverviewDto raw = await gw.GetMonitoringOverviewAsync(token).ConfigureAwait(false);
                 JsonElement enrichedCaps = EnrichCapabilitiesJson(raw.Capabilities, ecommerceEnabled);
                 return raw with { Capabilities = enrichedCaps };
             },
@@ -54,7 +58,7 @@ public sealed class ClusterObservabilityService(
         DateTimeOffset now = _timeProvider.GetUtcNow();
         DateTimeOffset todayStartUtc = new(now.Year, now.Month, now.Day, 0, 0, 0, TimeSpan.Zero);
 
-        IRuntimeControlGateway gw = ActiveGateway;
+        IRuntimeControlGateway gw = await GetActiveGatewayAsync(ct).ConfigureAwait(false);
         HostCapabilitiesDto caps = await TryGetCapabilitiesAsync(gw, ct).ConfigureAwait(false);
 
         // Authorized logical Spiders (deduplicated per (runtimeId, spiderId) across versions)
@@ -481,9 +485,15 @@ public sealed class ClusterObservabilityService(
     {
         PlatformAuthorization.EnsurePermission(actor, PlatformPermission.ClusterObserve);
         string runtimeId = PlatformRuntimeContext.CurrentRuntimeId;
-        IRuntimeControlGateway gw = ActiveGateway;
+        IRuntimeControlGateway gw = await GetActiveGatewayAsync(ct).ConfigureAwait(false);
         HostCapabilitiesDto caps = await TryGetCapabilitiesAsync(gw, ct).ConfigureAwait(false);
         RuntimeMonitoringOverviewDto overview = await GetOverviewAsync(actor, ct).ConfigureAwait(false);
+
+        HashSet<string>? allowedPackageIds = null;
+        if (!actor.IsPlatformAdmin)
+        {
+            allowedPackageIds = await GetAuthorizedTenantPackageIdsAsync(runtimeId, actor.TenantId, ct).ConfigureAwait(false);
+        }
 
         List<RuntimeWorkerActivityResponseDto> activities = [];
         string coverage = "workers-only";
@@ -497,6 +507,11 @@ public sealed class ClusterObservabilityService(
                     RuntimeWorkerActivityResponseDto? act = await gw.GetWorkerActivityAsync(worker.WorkerId, ct: ct).ConfigureAwait(false);
                     if (act is not null)
                     {
+                        if (!actor.IsPlatformAdmin)
+                        {
+                            act = FilterWorkerActivityForTenant(act, actor.TenantId, allowedPackageIds!);
+                        }
+
                         activities.Add(act);
                     }
                 }
@@ -548,6 +563,39 @@ public sealed class ClusterObservabilityService(
             HasReliableMachineIds: false);
     }
 
+    private async Task<HashSet<string>> GetAuthorizedTenantPackageIdsAsync(string runtimeId, string tenantId, CancellationToken ct)
+    {
+        IReadOnlyList<SpiderArtifactRegistration> artifacts = await repository
+            .ListSpiderArtifactsForRuntimeAsync(runtimeId, tenantId, ct)
+            .ConfigureAwait(false);
+        return artifacts
+            .Select(static a => a.PackageId)
+            .Where(static p => !string.IsNullOrWhiteSpace(p))
+            .ToHashSet(StringComparer.Ordinal);
+    }
+
+    private static RuntimeWorkerActivityResponseDto FilterWorkerActivityForTenant(
+        RuntimeWorkerActivityResponseDto act,
+        string tenantId,
+        HashSet<string> allowedPackageIds)
+    {
+        RuntimeWorkerActivityRowDto[] tenantRows = act.Activities
+            .Where(r => string.Equals(r.TenantId, tenantId, StringComparison.Ordinal))
+            .ToArray();
+        RuntimeWorkerPluginStatusDto[] tenantPlugins = act.Plugins
+            .Where(p => allowedPackageIds.Contains(p.PackageId))
+            .ToArray();
+        return act with
+        {
+            Activities = tenantRows,
+            Plugins = tenantPlugins,
+            TotalLeasedPending = tenantRows.Sum(static r => r.LeasedPending),
+            TotalExecuting = tenantRows.Sum(static r => r.Executing),
+            ActiveBrowserSessions = tenantRows.Sum(static r => r.ActiveBrowserSessions),
+            ActiveDownloads = tenantRows.Sum(static r => r.ActiveDownloads),
+        };
+    }
+
     public async Task<RuntimeWorkerActivityResponseDto> GetWorkerActivityAsync(
         PlatformPrincipal actor,
         string workerId,
@@ -570,7 +618,8 @@ public sealed class ClusterObservabilityService(
             $"worker:{normalizedWorker}:activity:{stage ?? ""}:{spiderId ?? ""}",
             async token =>
             {
-                RuntimeWorkerActivityResponseDto? activity = await ActiveGateway.GetWorkerActivityAsync(normalizedWorker, stage, spiderId, token).ConfigureAwait(false);
+                IRuntimeControlGateway gw = await GetActiveGatewayAsync(token).ConfigureAwait(false);
+                RuntimeWorkerActivityResponseDto? activity = await gw.GetWorkerActivityAsync(normalizedWorker, stage, spiderId, token).ConfigureAwait(false);
                 if (activity is null)
                 {
                     throw new PlatformNotFoundException($"Worker '{normalizedWorker}' was not found.");
@@ -578,17 +627,8 @@ public sealed class ClusterObservabilityService(
 
                 if (!actor.IsPlatformAdmin)
                 {
-                    RuntimeWorkerActivityRowDto[] filteredRows = activity.Activities
-                        .Where(r => string.Equals(r.TenantId, actor.TenantId, StringComparison.Ordinal))
-                        .ToArray();
-                    return activity with
-                    {
-                        Activities = filteredRows,
-                        TotalLeasedPending = filteredRows.Sum(static r => r.LeasedPending),
-                        TotalExecuting = filteredRows.Sum(static r => r.Executing),
-                        ActiveBrowserSessions = filteredRows.Sum(static r => r.ActiveBrowserSessions),
-                        ActiveDownloads = filteredRows.Sum(static r => r.ActiveDownloads),
-                    };
+                    HashSet<string> allowedPackageIds = await GetAuthorizedTenantPackageIdsAsync(runtimeId, actor.TenantId, token).ConfigureAwait(false);
+                    return FilterWorkerActivityForTenant(activity, actor.TenantId, allowedPackageIds);
                 }
 
                 return activity;
@@ -604,19 +644,21 @@ public sealed class ClusterObservabilityService(
         CancellationToken ct = default)
     {
         PlatformAuthorization.EnsurePermission(actor, PlatformPermission.RunsRead);
-        ManagedRunBinding? binding = await repository.GetRunBindingAsync(runId, ct).ConfigureAwait(false);
+        string runtimeId = PlatformRuntimeContext.CurrentRuntimeId;
+        IRuntimeControlGateway gw = await GetActiveGatewayAsync(ct).ConfigureAwait(false);
+        ManagedRunBinding? binding = await repository.GetRunBindingAsync(runtimeId, runId, ct).ConfigureAwait(false);
         if (binding is not null)
         {
             PlatformAuthorization.ResolveAuthorizedTenant(actor, binding.TenantId);
         }
         else if (!actor.IsPlatformAdmin)
         {
-            RuntimeRunDto? liveRun = await ActiveGateway.GetRunAsync(runId, ct).ConfigureAwait(false)
+            RuntimeRunDto? liveRun = await gw.GetRunAsync(runId, ct).ConfigureAwait(false)
                 ?? throw new PlatformNotFoundException($"Run '{runId}' was not found.");
             PlatformAuthorization.ResolveAuthorizedTenant(actor, liveRun.TenantId);
         }
 
-        return await ActiveGateway.GetRunWorkersAsync(runId, stage, spiderId, ct).ConfigureAwait(false);
+        return await gw.GetRunWorkersAsync(runId, stage, spiderId, ct).ConfigureAwait(false);
     }
 
     public async Task<WorkerDrainPreviewDto> GetWorkerDrainPreviewAsync(
@@ -649,7 +691,8 @@ public sealed class ClusterObservabilityService(
 
         try
         {
-            RuntimeWorkerActivityResponseDto? act = await ActiveGateway.GetWorkerActivityAsync(workerId, ct: ct).ConfigureAwait(false);
+            IRuntimeControlGateway gw = await GetActiveGatewayAsync(ct).ConfigureAwait(false);
+            RuntimeWorkerActivityResponseDto? act = await gw.GetWorkerActivityAsync(workerId, ct: ct).ConfigureAwait(false);
             if (act is not null)
             {
                 activeTasks = act.TotalExecuting + act.TotalLeasedPending;
@@ -700,7 +743,7 @@ public sealed class ClusterObservabilityService(
             cacheKey,
             async token =>
             {
-                IRuntimeControlGateway gw = ActiveGateway;
+                IRuntimeControlGateway gw = await GetActiveGatewayAsync(token).ConfigureAwait(false);
                 HostCapabilitiesDto caps = await TryGetCapabilitiesAsync(gw, token).ConfigureAwait(false);
                 RuntimeResourcesSnapshotDto? snapshot = null;
                 string coverage = "datasources-only";
@@ -712,6 +755,12 @@ public sealed class ClusterObservabilityService(
                 }
 
                 IReadOnlyList<AuthorizedDataSource> boundDataSources = await repository.ListDataSourcesAsync(tenantFilter, token).ConfigureAwait(false);
+                HashSet<string>? allowedPackageIds = null;
+                if (!actor.IsPlatformAdmin)
+                {
+                    allowedPackageIds = await GetAuthorizedTenantPackageIdsAsync(runtimeId, actor.TenantId, token).ConfigureAwait(false);
+                }
+
                 List<RuntimeWorkerActivityResponseDto> workerActivities = [];
                 if (caps.SupportsWorkerActivity)
                 {
@@ -730,17 +779,7 @@ public sealed class ClusterObservabilityService(
                             {
                                 if (!actor.IsPlatformAdmin)
                                 {
-                                    RuntimeWorkerActivityRowDto[] tenantRows = act.Activities
-                                        .Where(r => string.Equals(r.TenantId, actor.TenantId, StringComparison.Ordinal))
-                                        .ToArray();
-                                    act = act with
-                                    {
-                                        Activities = tenantRows,
-                                        TotalLeasedPending = tenantRows.Sum(static r => r.LeasedPending),
-                                        TotalExecuting = tenantRows.Sum(static r => r.Executing),
-                                        ActiveBrowserSessions = tenantRows.Sum(static r => r.ActiveBrowserSessions),
-                                        ActiveDownloads = tenantRows.Sum(static r => r.ActiveDownloads),
-                                    };
+                                    act = FilterWorkerActivityForTenant(act, actor.TenantId, allowedPackageIds!);
                                 }
 
                                 workerActivities.Add(act);
@@ -902,7 +941,8 @@ public sealed class ClusterObservabilityService(
             throw new PlatformForbiddenException($"Only PlatformAdmin may modify '{normalizedScope}' resource policies.");
         }
 
-        RuntimeResourcePolicyDto updated = await ActiveGateway.UpsertResourcePolicyAsync(
+        IRuntimeControlGateway gw = await GetActiveGatewayAsync(ct).ConfigureAwait(false);
+        RuntimeResourcePolicyDto updated = await gw.UpsertResourcePolicyAsync(
             normalizedScope,
             normalizedScopeId,
             request.MaxConcurrency,
@@ -955,7 +995,8 @@ public sealed class ClusterObservabilityService(
             throw new PlatformForbiddenException("Only PlatformAdmin may drain cluster workers.");
         }
 
-        JsonElement result = await ActiveGateway.DrainWorkerAsync(workerId, ct).ConfigureAwait(false);
+        IRuntimeControlGateway gw = await GetActiveGatewayAsync(ct).ConfigureAwait(false);
+        JsonElement result = await gw.DrainWorkerAsync(workerId, ct).ConfigureAwait(false);
         shortCache?.Invalidate(PlatformRuntimeContext.CurrentRuntimeId);
 
         await PlatformAuthorization.WriteAuditAsync(

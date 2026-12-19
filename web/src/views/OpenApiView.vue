@@ -126,18 +126,23 @@ async function loadAppDetail(appId: string) {
     const byId = new Map(gRes.items.map((g) => [g.endpointId, g]))
     grants.value = epRes.items.map((ep) => {
       const existing = byId.get(ep.endpointId)
-      return (
-        existing ?? {
-          endpointId: ep.endpointId,
-          version: ep.version,
-          enabled: false,
-          rateLimitPerMinute: 60,
-          dailyQuota: ep.defaultDailyQuota ?? 1000,
-          monthlyQuota: ep.defaultMonthlyQuota ?? 30000,
-          timeZoneId: 'UTC',
-          billOnFailure: false,
-        }
-      )
+      return existing
+        ? {
+            ...existing,
+            billOnFailure: Boolean(existing.billOnFailure),
+            allowedTenants: existing.allowedTenants ? [...existing.allowedTenants] : [app.tenantId],
+          }
+        : {
+            endpointId: ep.endpointId,
+            version: ep.version,
+            enabled: false,
+            rateLimitPerMinute: 60,
+            dailyQuota: ep.defaultDailyQuota ?? 1000,
+            monthlyQuota: ep.defaultMonthlyQuota ?? 30000,
+            allowedTenants: [app.tenantId],
+            timeZoneId: 'UTC',
+            billOnFailure: false,
+          }
     })
     callFilters.appId = appId
     await loadCallsAnalytics()
@@ -257,6 +262,17 @@ async function revokeKey(keyId: string) {
   } catch (e) {
     if (!isAbortLikeError(e)) error.value = (e as Error).message
   }
+}
+
+function formatAllowedTenants(tenants?: string[]): string {
+  return (tenants ?? []).join(', ')
+}
+
+function updateAllowedTenants(grant: ApiGrantRecord, rawValue: string) {
+  grant.allowedTenants = rawValue
+    .split(/[,，\s]+/)
+    .map((s) => s.trim())
+    .filter(Boolean)
 }
 
 async function saveGrants() {
@@ -387,11 +403,23 @@ watch(activeAppId, (next) => {
   }
 })
 
-watch(() => [workspace.contextEpoch.value, workspace.refreshTick.value], () => {
-  void loadOverview()
-  if (activeAppId.value) void loadAppDetail(activeAppId.value)
-  else if (activeTab.value === 'calls') void loadCallsAnalytics()
-})
+watch(
+  () => [workspace.contextEpoch.value, workspace.refreshTick.value],
+  ([nextEpoch], [prevEpoch]) => {
+    if (nextEpoch !== prevEpoch) {
+      callSummary.value = null
+      calls.value = []
+      callsCursor.value = null
+      callsHasMore.value = false
+    }
+    void loadOverview()
+    if (activeAppId.value) {
+      void loadAppDetail(activeAppId.value)
+    } else {
+      void loadCallsAnalytics()
+    }
+  },
+)
 
 onMounted(async () => {
   await loadOverview()
@@ -500,6 +528,8 @@ onMounted(async () => {
                 <th>每分钟限流</th>
                 <th>日硬额度</th>
                 <th>月硬额度</th>
+                <th>失败扣费</th>
+                <th>允许租户 (逗号分隔)</th>
                 <th>时区</th>
               </tr>
             </thead>
@@ -511,10 +541,19 @@ onMounted(async () => {
                 <td><input v-model.number="g.rateLimitPerMinute" type="number" min="0" style="width: 90px" /></td>
                 <td><input v-model.number="g.dailyQuota" type="number" min="0" style="width: 100px" /></td>
                 <td><input v-model.number="g.monthlyQuota" type="number" min="0" style="width: 110px" /></td>
+                <td><input v-model="g.billOnFailure" type="checkbox" /></td>
+                <td>
+                  <input
+                    :value="formatAllowedTenants(g.allowedTenants)"
+                    placeholder="如 default"
+                    style="width: 150px"
+                    @input="updateAllowedTenants(g, ($event.target as HTMLInputElement).value)"
+                  />
+                </td>
                 <td><input v-model="g.timeZoneId" style="width: 110px" /></td>
               </tr>
               <tr v-if="!grants.length">
-                <td colspan="7" class="muted-inline">暂无已注册业务开放接口</td>
+                <td colspan="9" class="muted-inline">暂无已注册业务开放接口</td>
               </tr>
             </tbody>
           </table>

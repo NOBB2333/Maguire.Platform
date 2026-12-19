@@ -131,7 +131,10 @@ internal sealed class PlatformSpiderArtifactRow
 [SugarTable("platform_run_registry")]
 internal sealed class PlatformRunRegistryRow
 {
-    [SugarColumn(IsPrimaryKey = true, Length = 128)]
+    [SugarColumn(IsPrimaryKey = true, Length = 200)]
+    public string BindingKey { get; set; } = string.Empty;
+
+    [SugarColumn(Length = 128)]
     public string RunId { get; set; } = string.Empty;
 
     [SugarColumn(Length = 128)]
@@ -174,7 +177,10 @@ internal sealed class PlatformRunRegistryRow
 [SugarTable("platform_plan_registry")]
 internal sealed class PlatformPlanRegistryRow
 {
-    [SugarColumn(IsPrimaryKey = true, Length = 128)]
+    [SugarColumn(IsPrimaryKey = true, Length = 200)]
+    public string BindingKey { get; set; } = string.Empty;
+
+    [SugarColumn(Length = 128)]
     public string PlanId { get; set; } = string.Empty;
 
     [SugarColumn(Length = 128)]
@@ -737,4 +743,21 @@ internal sealed class PlatformApiCallLogRow
 
     [SugarColumn(IsNullable = true)]
     public DateTime? CompletedAtUtc { get; set; }
+}
+
+[SugarTable("platform_monitoring_settings")]
+internal sealed class PlatformMonitoringSettingsRow
+{
+    [SugarColumn(IsPrimaryKey = true, Length = 64)]
+    public string SettingsKey { get; set; } = "global";
+
+    public bool MetricSamplingEnabled { get; set; } = true;
+
+    public int SamplingIntervalSeconds { get; set; } = 60;
+
+    public int MetricRetentionDays { get; set; } = 14;
+
+    public int ShortCacheTtlSeconds { get; set; } = 5;
+
+    public DateTime UpdatedAtUtc { get; set; }
 }

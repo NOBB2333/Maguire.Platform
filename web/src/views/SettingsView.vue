@@ -27,7 +27,7 @@ const rtForm = reactive({
   name: '',
   baseUrl: '',
   credentialRef: '',
-  enabled: true,
+  isEnabled: true,
 })
 
 // Users & Roles
@@ -44,10 +44,35 @@ const userForm = reactive({
 // Monitoring & Retention Settings
 const monitoring = ref<MonitoringSettingsDto | null>(null)
 const monForm = reactive({
-  platformSamplingIntervalSeconds: 60,
-  platformRetentionDays: 30,
-  platformCacheTtlSeconds: 10,
+  metricSamplingEnabled: true,
+  samplingIntervalSeconds: 60,
+  metricRetentionDays: 30,
+  shortCacheTtlSeconds: 5,
 })
+
+function isRuntimeEnabled(rt: RuntimeSettingsRecord): boolean {
+  return rt.isEnabled ?? rt.enabled ?? true
+}
+
+function getRuntimeHealthState(rt: RuntimeSettingsRecord): string | null {
+  return rt.lastHealthState ?? rt.healthState ?? null
+}
+
+function getCapabilityFlags(res: RuntimeConnectionTestResult): Record<string, boolean> {
+  if (res.capabilityFlags && Object.keys(res.capabilityFlags).length > 0) {
+    return res.capabilityFlags
+  }
+  const raw = res.capabilities
+  if (!raw || typeof raw !== 'object') return {}
+  const out: Record<string, boolean> = {}
+  for (const [k, v] of Object.entries(raw)) {
+    if (typeof v === 'boolean') out[k] = v
+  }
+  if (!('supportsWorkerRunActivity' in out) && typeof out.supportsWorkerActivity === 'boolean') {
+    out.supportsWorkerRunActivity = out.supportsWorkerActivity && out.supportsRunWorkers !== false
+  }
+  return out
+}
 
 const capabilityRows = [
   { key: 'supportsRunCatalog', label: 'F01 运行目录与汇总' },
@@ -59,6 +84,21 @@ const capabilityRows = [
   { key: 'supportsPackageUpload', label: 'F06 流式 .spider 包上传' },
   { key: 'ecommerceEnabled', label: 'P14 电商示例开关 (Solutions:Ecommerce:Enabled)' },
 ] as const
+
+function isCapabilityRowEnabled(key: (typeof capabilityRows)[number]['key']): boolean {
+  const caps = workspace.capabilities.value
+  if (caps[key]) return true
+  if (key === 'supportsWorkerRunActivity') {
+    const raw = caps.raw ?? {}
+    if (raw.supportsWorkerActivity === true) return true
+    if (Array.isArray(raw.features)) {
+      return raw.features.some(
+        (f) => typeof f === 'string' && (f === 'worker-activity' || f === 'run-workers'),
+      )
+    }
+  }
+  return false
+}
 
 async function loadAll() {
   const epoch = workspace.contextEpoch.value
@@ -88,9 +128,9 @@ async function loadAll() {
           runtimeId: r.runtimeId,
           name: r.name,
           baseUrl: r.baseUrl,
-          enabled: r.enabled,
+          enabled: isRuntimeEnabled(r),
           isDefault: r.isDefault,
-          healthState: r.healthState,
+          healthState: getRuntimeHealthState(r),
         })),
       )
     }
@@ -98,9 +138,10 @@ async function loadAll() {
     if (uRes) users.value = uRes.items
     if (mRes) {
       monitoring.value = mRes
-      monForm.platformSamplingIntervalSeconds = mRes.platformSamplingIntervalSeconds
-      monForm.platformRetentionDays = mRes.platformRetentionDays
-      monForm.platformCacheTtlSeconds = mRes.platformCacheTtlSeconds
+      monForm.metricSamplingEnabled = mRes.metricSamplingEnabled ?? true
+      monForm.samplingIntervalSeconds = mRes.samplingIntervalSeconds ?? mRes.platformSamplingIntervalSeconds ?? 60
+      monForm.metricRetentionDays = mRes.metricRetentionDays ?? mRes.platformRetentionDays ?? 30
+      monForm.shortCacheTtlSeconds = mRes.shortCacheTtlSeconds ?? mRes.platformCacheTtlSeconds ?? 5
     }
   } catch (e) {
     if (!workspace.isCurrentEpoch(epoch) || isAbortLikeError(e)) return
@@ -124,7 +165,7 @@ async function addRuntime() {
       name: rtForm.name.trim(),
       baseUrl: rtForm.baseUrl.trim(),
       credentialRef: rtForm.credentialRef.trim() || undefined,
-      enabled: rtForm.enabled,
+      isEnabled: rtForm.isEnabled,
     })
     rtForm.runtimeId = ''
     rtForm.name = ''
@@ -139,9 +180,10 @@ async function addRuntime() {
 
 async function toggleRuntime(rt: RuntimeSettingsRecord) {
   error.value = ''
+  const nextEnabled = !isRuntimeEnabled(rt)
   try {
-    await platformApi.patchRuntimeSetting(rt.runtimeId, { enabled: !rt.enabled })
-    notice.value = `运行域 ${rt.runtimeId} 已${rt.enabled ? '停用' : '启用'}。`
+    await platformApi.patchRuntimeSetting(rt.runtimeId, { isEnabled: nextEnabled })
+    notice.value = `运行域 ${rt.runtimeId} 已${nextEnabled ? '启用' : '停用'}。`
     await loadAll()
   } catch (e) {
     if (!isAbortLikeError(e)) error.value = (e as Error).message
@@ -196,15 +238,28 @@ async function updateUserRole(user: PlatformUserSummary, nextRole: string) {
   }
 }
 
+async function toggleUserActive(user: PlatformUserSummary) {
+  error.value = ''
+  const nextActive = user.isActive === false
+  try {
+    await platformApi.updateUser(user.userId, { isActive: nextActive })
+    notice.value = `用户 ${user.username} 已${nextActive ? '启用' : '停用（现有令牌立即失效）'}。`
+    await loadAll()
+  } catch (e) {
+    if (!isAbortLikeError(e)) error.value = (e as Error).message
+  }
+}
+
 async function saveMonitoring() {
   error.value = ''
   try {
     await platformApi.patchMonitoringSettings({
-      platformSamplingIntervalSeconds: Number(monForm.platformSamplingIntervalSeconds),
-      platformRetentionDays: Number(monForm.platformRetentionDays),
-      platformCacheTtlSeconds: Number(monForm.platformCacheTtlSeconds),
+      metricSamplingEnabled: monForm.metricSamplingEnabled,
+      samplingIntervalSeconds: Number(monForm.samplingIntervalSeconds),
+      metricRetentionDays: Number(monForm.metricRetentionDays),
+      shortCacheTtlSeconds: Number(monForm.shortCacheTtlSeconds),
     })
-    notice.value = '平台采样与保留策略已更新（Host 只读标志不可在平台端修改）。'
+    notice.value = '平台采样与保留策略已持久化（Host 只读标志不可在平台端修改）。'
     await loadAll()
   } catch (e) {
     if (!isAbortLikeError(e)) error.value = (e as Error).message
@@ -279,11 +334,16 @@ onMounted(loadAll)
                 </td>
                 <td><code>{{ rt.credentialRef || 'env/default' }}</code></td>
                 <td>
-                  <span class="badge" :class="rt.enabled ? 'badge-ok' : 'badge-neutral'">
-                    {{ rt.enabled ? '启用' : '停用' }}
+                  <span class="badge" :class="isRuntimeEnabled(rt) ? 'badge-ok' : 'badge-neutral'">
+                    {{ isRuntimeEnabled(rt) ? '启用' : '停用' }}
                   </span>
-                  <span v-if="rt.healthState" class="badge" :class="stateBadgeClass(rt.healthState)" style="margin-left: 4px">
-                    {{ rt.healthState }}
+                  <span
+                    v-if="getRuntimeHealthState(rt)"
+                    class="badge"
+                    :class="stateBadgeClass(getRuntimeHealthState(rt) || '')"
+                    style="margin-left: 4px"
+                  >
+                    {{ getRuntimeHealthState(rt) }}
                   </span>
                 </td>
                 <td>
@@ -297,7 +357,7 @@ onMounted(loadAll)
                       {{ testingId === rt.runtimeId ? '测试中…' : '连接测试' }}
                     </button>
                     <button type="button" class="btn btn-sm" @click="toggleRuntime(rt)">
-                      {{ rt.enabled ? '停用' : '启用' }}
+                      {{ isRuntimeEnabled(rt) ? '停用' : '启用' }}
                     </button>
                   </div>
                 </td>
@@ -325,7 +385,7 @@ onMounted(loadAll)
           <div v-if="res.message" class="muted-note">{{ res.message }}</div>
           <div class="form-row" style="margin-top: 6px">
             <span
-              v-for="(enabled, cap) in ((res as any).capabilityFlags ?? res.capabilities)"
+              v-for="(enabled, cap) in getCapabilityFlags(res)"
               :key="cap"
               class="badge"
               :class="enabled ? 'badge-ok' : 'badge-neutral'"
@@ -360,7 +420,9 @@ onMounted(loadAll)
                 <th>显示名</th>
                 <th>租户</th>
                 <th>角色</th>
+                <th>状态</th>
                 <th>权限数</th>
+                <th>操作</th>
               </tr>
             </thead>
             <tbody>
@@ -375,10 +437,25 @@ onMounted(loadAll)
                     <option value="BusinessAnalyst">BusinessAnalyst</option>
                   </select>
                 </td>
+                <td>
+                  <span class="badge" :class="u.isActive !== false ? 'badge-ok' : 'badge-err'">
+                    {{ u.isActive !== false ? '启用' : '已停用' }}
+                  </span>
+                </td>
                 <td>{{ u.permissions.length }}</td>
+                <td>
+                  <button
+                    type="button"
+                    class="btn btn-sm"
+                    :disabled="u.userId === workspace.user.value?.userId"
+                    @click="toggleUserActive(u)"
+                  >
+                    {{ u.isActive !== false ? '停用' : '启用' }}
+                  </button>
+                </td>
               </tr>
               <tr v-if="!users.length">
-                <td colspan="5" class="muted-inline">暂无用户列表</td>
+                <td colspan="7" class="muted-inline">暂无用户列表</td>
               </tr>
             </tbody>
           </table>
@@ -420,16 +497,23 @@ onMounted(loadAll)
           <h4 class="sub-heading">Platform 监控与历史保留参数（可修改）</h4>
           <div class="form-grid">
             <div class="form-field">
-              <label for="mon-interval">采样周期 (秒)</label>
-              <input id="mon-interval" v-model.number="monForm.platformSamplingIntervalSeconds" type="number" min="10" />
+              <label for="mon-enabled">启用指标采样</label>
+              <label class="stat-inline">
+                <input id="mon-enabled" v-model="monForm.metricSamplingEnabled" type="checkbox" />
+                {{ monForm.metricSamplingEnabled ? '已启用' : '已暂停' }}
+              </label>
             </div>
             <div class="form-field">
-              <label for="mon-retention">历史桶保留天数</label>
-              <input id="mon-retention" v-model.number="monForm.platformRetentionDays" type="number" min="1" />
+              <label for="mon-interval">采样周期 (秒，10..3600)</label>
+              <input id="mon-interval" v-model.number="monForm.samplingIntervalSeconds" type="number" min="10" max="3600" />
             </div>
             <div class="form-field">
-              <label for="mon-cache">短缓存 TTL (秒)</label>
-              <input id="mon-cache" v-model.number="monForm.platformCacheTtlSeconds" type="number" min="0" max="60" />
+              <label for="mon-retention">历史桶保留天数 (1..365)</label>
+              <input id="mon-retention" v-model.number="monForm.metricRetentionDays" type="number" min="1" max="365" />
+            </div>
+            <div class="form-field">
+              <label for="mon-cache">短缓存 TTL (秒，1..10)</label>
+              <input id="mon-cache" v-model.number="monForm.shortCacheTtlSeconds" type="number" min="1" max="10" />
             </div>
           </div>
           <div class="form-row" style="justify-content: flex-end; margin-top: 10px">
@@ -437,7 +521,7 @@ onMounted(loadAll)
           </div>
         </div>
 
-        <div v-if="monitoring?.hostReadOnlyFlags" class="card-subtle" style="margin-bottom: 14px">
+        <div v-if="monitoring?.hostReadOnlyFlags?.length" class="card-subtle" style="margin-bottom: 14px">
           <h4 class="sub-heading">Host 只读生效参数（平台端不可修改，仅展示来源）</h4>
           <table class="data-table">
             <thead>
@@ -445,13 +529,15 @@ onMounted(loadAll)
                 <th>参数名</th>
                 <th>生效值</th>
                 <th>生效来源</th>
+                <th>说明</th>
               </tr>
             </thead>
             <tbody>
-              <tr v-for="(val, key) in monitoring.hostReadOnlyFlags" :key="key">
-                <td><code>{{ key }}</code></td>
-                <td><code>{{ val ?? '未配置' }}</code></td>
-                <td><span class="badge badge-neutral">{{ monitoring.effectiveSources?.[String(key)] || 'Host Configuration (只读)' }}</span></td>
+              <tr v-for="flag in monitoring.hostReadOnlyFlags" :key="flag.key">
+                <td><code>{{ flag.name || flag.key }}</code></td>
+                <td><code>{{ flag.value || '未配置' }}</code></td>
+                <td><span class="badge badge-neutral">{{ flag.source || 'Host Configuration (只读)' }}</span></td>
+                <td class="muted-inline">{{ flag.description || '-' }}</td>
               </tr>
             </tbody>
           </table>
@@ -469,8 +555,8 @@ onMounted(loadAll)
             <tr v-for="row in capabilityRows" :key="row.key">
               <td>{{ row.label }}</td>
               <td>
-                <span class="badge" :class="workspace.capabilities.value[row.key] ? 'badge-ok' : 'badge-warn'">
-                  {{ workspace.capabilities.value[row.key] ? '已启用' : '未启用 / 待对接' }}
+                <span class="badge" :class="isCapabilityRowEnabled(row.key) ? 'badge-ok' : 'badge-warn'">
+                  {{ isCapabilityRowEnabled(row.key) ? '已启用' : '未启用 / 待对接' }}
                 </span>
               </td>
             </tr>

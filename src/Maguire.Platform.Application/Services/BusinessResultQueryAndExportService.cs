@@ -53,6 +53,12 @@ public sealed class BusinessResultQueryAndExportService(
         return await ecommerceRepository.ListPriceHistoryAsync(tenantId, sku.Trim(), ct).ConfigureAwait(false);
     }
 
+    public string AuthorizeExport(PlatformPrincipal actor, string? requestedTenantId)
+    {
+        PlatformAuthorization.EnsurePermission(actor, PlatformPermission.ResultsExport);
+        return PlatformAuthorization.ResolveAuthorizedTenant(actor, requestedTenantId);
+    }
+
     public async Task<long> ExportProductsToStreamAsync(
         PlatformPrincipal actor,
         string? requestedTenantId,
@@ -61,8 +67,7 @@ public sealed class BusinessResultQueryAndExportService(
         Stream destination,
         CancellationToken ct = default)
     {
-        PlatformAuthorization.EnsurePermission(actor, PlatformPermission.ResultsExport);
-        string tenantId = PlatformAuthorization.ResolveAuthorizedTenant(actor, requestedTenantId);
+        string tenantId = AuthorizeExport(actor, requestedTenantId);
 
         bool isNdjson = string.Equals(format, "ndjson", StringComparison.OrdinalIgnoreCase);
         ProductQueryFilter filter = new(

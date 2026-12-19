@@ -42,13 +42,89 @@ const activeWorkerId = computed(
 )
 const activeRunFilter = computed(() => (typeof route.query.runId === 'string' ? route.query.runId : ''))
 const activeSpiderFilter = computed(() => (typeof route.query.spiderId === 'string' ? route.query.spiderId : ''))
-const canDrain = computed(() => workspace.hasPermission('users:manage') || workspace.hasPermission('runs:control'))
+const canDrain = computed(
+  () => (workspace.user.value?.role ?? '').toLowerCase() === 'platformadmin',
+)
 
-const workers = computed<EnrichedWorkerSummary[]>(() => topology.value?.workers ?? [])
+function mergeWorkerWithActivity(
+  w: EnrichedWorkerSummary,
+  act?: WorkerActivityResponse | null,
+): EnrichedWorkerSummary {
+  if (!act) return w
+  const proc = act.processSample ?? act.processMetrics ?? w.processMetrics ?? null
+  const vol = act.volumeSample ?? null
+  const host = act.hardwareSample ?? act.hostMetrics ?? w.hostMetrics ?? null
+  const mergedProcess =
+    proc || vol
+      ? {
+          cpuPercent: proc?.processCpuPercent ?? proc?.cpuPercent ?? null,
+          processCpuPercent: proc?.processCpuPercent ?? proc?.cpuPercent ?? null,
+          workingSetBytes: proc?.workingSetBytes ?? null,
+          stagingVolumeFreeBytes: vol?.availableFreeBytes ?? proc?.stagingVolumeFreeBytes ?? null,
+          stagingVolumeTotalBytes: vol?.totalSizeBytes ?? proc?.stagingVolumeTotalBytes ?? null,
+          gcGen0Delta: proc?.gcGen0Delta ?? null,
+          gcGen2Delta: proc?.gcGen2Delta ?? null,
+          sampledAtUtc: proc?.sampledAtUtc ?? vol?.sampledAtUtc ?? null,
+          isStale: Boolean(proc?.isStale || vol?.isStale),
+        }
+      : null
+  const mergedHost = host
+    ? {
+        cpuPercent: host.cpuLoadPercent ?? host.cpuPercent ?? null,
+        cpuLoadPercent: host.cpuLoadPercent ?? host.cpuPercent ?? null,
+        memoryTotalBytes: host.totalPhysicalMemoryBytes ?? host.memoryTotalBytes ?? null,
+        memoryUsedBytes:
+          host.memoryUsedBytes ??
+          (host.totalPhysicalMemoryBytes != null && host.availablePhysicalMemoryBytes != null
+            ? host.totalPhysicalMemoryBytes - host.availablePhysicalMemoryBytes
+            : null),
+        machineId: host.machineId ?? w.machineId ?? null,
+        sampledAtUtc: host.sampledAtUtc ?? null,
+        isStale: Boolean(host.isStale),
+      }
+    : null
+  const distinctRuns = new Set((act.activities ?? []).map((a) => a.runId).filter(Boolean)).size
+  const pkgs = act.plugins ?? act.loadedPackages ?? w.loadedPackages ?? []
+  return {
+    ...w,
+    activeRunCount: w.activeRunCount ?? distinctRuns,
+    leasedPendingCount: w.leasedPendingCount ?? act.totalLeasedPending ?? 0,
+    executingCount: w.executingCount ?? act.totalExecuting ?? 0,
+    browserActiveSessions: w.browserActiveSessions ?? act.activeBrowserSessions ?? null,
+    activeDownloads: w.activeDownloads ?? act.activeDownloads ?? null,
+    processMetrics: mergedProcess,
+    hostMetrics: mergedHost,
+    loadedPackages: pkgs,
+    telemetryUpdatedAtUtc: w.telemetryUpdatedAtUtc ?? act.telemetryUpdatedAtUtc ?? null,
+    isTelemetryStale: Boolean(w.isTelemetryStale || act.isStale),
+  }
+}
+
+const workers = computed<EnrichedWorkerSummary[]>(() => {
+  const rawWorkers = topology.value?.workers ?? []
+  const actById = new Map<string, WorkerActivityResponse>()
+  for (const act of topology.value?.workerActivities ?? []) {
+    actById.set(act.workerId, act)
+  }
+  return rawWorkers.map((w) => mergeWorkerWithActivity(w, actById.get(w.workerId)))
+})
 const partitions = computed<RuntimePartitionSummary[]>(() => topology.value?.partitions ?? [])
 
-const selectedWorker = computed<EnrichedWorkerSummary | null>(() =>
-  activeWorkerId.value ? workers.value.find((w) => w.workerId === activeWorkerId.value) ?? null : null,
+const selectedWorker = computed<EnrichedWorkerSummary | null>(() => {
+  if (!activeWorkerId.value) return null
+  const base = workers.value.find((w) => w.workerId === activeWorkerId.value) ?? null
+  if (!base) return null
+  return workerActivity.value && workerActivity.value.workerId === base.workerId
+    ? mergeWorkerWithActivity(base, workerActivity.value)
+    : base
+})
+
+const selectedWorkerPackages = computed(
+  () =>
+    workerActivity.value?.plugins ??
+    workerActivity.value?.loadedPackages ??
+    selectedWorker.value?.loadedPackages ??
+    [],
 )
 
 const distinctMachineCount = computed<number | null>(() => {
@@ -523,8 +599,8 @@ onMounted(refresh)
                     <code>{{ act.runId }}</code>
                   </RouterLink>
                 </td>
-                <td>{{ act.leasedPendingCount }}</td>
-                <td>{{ act.executingCount }}</td>
+                <td>{{ formatNumber(act.leasedPending ?? act.leasedPendingCount) }}</td>
+                <td>{{ formatNumber(act.executing ?? act.executingCount) }}</td>
                 <td>{{ formatNumber(act.activeBrowserSessions) }}</td>
                 <td>{{ formatNumber(act.activeDownloads) }}</td>
               </tr>
@@ -533,7 +609,7 @@ onMounted(refresh)
         </div>
       </div>
 
-      <div v-if="(workerActivity?.loadedPackages ?? selectedWorker.loadedPackages)?.length">
+      <div v-if="selectedWorkerPackages.length">
         <h4 class="sub-heading">节点实际加载包清单（含卸载/加载诊断）</h4>
         <div class="table-scroll">
           <table class="data-table">
@@ -547,13 +623,13 @@ onMounted(refresh)
             </thead>
             <tbody>
               <tr
-                v-for="lp in (workerActivity?.loadedPackages ?? selectedWorker.loadedPackages)"
+                v-for="lp in selectedWorkerPackages"
                 :key="`${lp.packageId}@${lp.version}`"
               >
                 <td><code>{{ lp.packageId }}</code></td>
                 <td><code>{{ lp.version }}</code></td>
                 <td><span class="badge" :class="stateBadgeClass(lp.state)">{{ lp.state }}</span></td>
-                <td>{{ lp.errorMessage || '-' }}</td>
+                <td>{{ lp.sanitizedError || lp.errorMessage || '-' }}</td>
               </tr>
             </tbody>
           </table>

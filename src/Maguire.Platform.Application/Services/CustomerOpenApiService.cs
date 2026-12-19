@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Maguire.Platform.Application.Contracts;
 using Maguire.Platform.Application.Ports;
 using Maguire.Platform.Domain.Entities;
@@ -29,7 +30,7 @@ public sealed class DefaultRealtimeSpiderInvoker(
         RealtimeExtractRequest request,
         CancellationToken ct = default)
     {
-        IRuntimeControlGateway gw = gatewayProvider.GetGateway(caller.App.RuntimeId);
+        IRuntimeControlGateway gw = await gatewayProvider.GetGatewayAsync(caller.App.RuntimeId, ct).ConfigureAwait(false);
         IReadOnlyList<SpiderArtifactRegistration> artifacts = await repository
             .ListSpiderArtifactsForRuntimeAsync(caller.App.RuntimeId, caller.App.TenantId, ct)
             .ConfigureAwait(false);
@@ -124,7 +125,7 @@ public sealed class DefaultRealtimeSpiderInvoker(
                     category = request.Category,
                     mode = "fallback-no-active-datasource",
                 }),
-                "Completed",
+                "Degraded",
                 null,
                 null,
                 $"No active authorized DataSource configured for step '{stepName}'.");
@@ -140,7 +141,7 @@ public sealed class DefaultRealtimeSpiderInvoker(
             {
                 return (
                     JsonSerializer.SerializeToElement(new { step = stepName, spiderId, query = request.Query, mode = "fallback-no-operation" }),
-                    "Completed",
+                    "Degraded",
                     null,
                     null,
                     $"Spider '{spiderId}' exposes no invocable operation.");
@@ -226,6 +227,7 @@ public sealed class CustomerOpenApiService : IDisposable
     private static readonly HashSet<string> ForbiddenCustomerFields = new(StringComparer.OrdinalIgnoreCase)
     {
         "targetUrl", "url", "uri", "baseUri", "internalUrl", "callbackUrl", "host", "endpoint", "tenantId", "runId",
+        "secretRef", "dataSourceId", "sourceId",
     };
 
     private readonly IOpenApiRepository _openApiRepo;
@@ -235,6 +237,7 @@ public sealed class CustomerOpenApiService : IDisposable
     private readonly ICustomerRateLimiter _rateLimiter;
     private readonly OpenApiAsyncJobBindingOptions _asyncJobOptions;
     private readonly TimeProvider _timeProvider;
+    private readonly IDataSourceSecretService? _secretService;
 
     public CustomerOpenApiService(
         IOpenApiRepository openApiRepo,
@@ -243,7 +246,8 @@ public sealed class CustomerOpenApiService : IDisposable
         IRealtimeSpiderInvoker? realtimeInvoker = null,
         OpenApiAsyncJobBindingOptions? asyncJobOptions = null,
         TimeProvider? timeProvider = null,
-        ICustomerRateLimiter? rateLimiter = null)
+        ICustomerRateLimiter? rateLimiter = null,
+        IDataSourceSecretService? secretService = null)
     {
         _openApiRepo = openApiRepo;
         _platformRepo = platformRepo;
@@ -252,6 +256,7 @@ public sealed class CustomerOpenApiService : IDisposable
         _asyncJobOptions = asyncJobOptions ?? new OpenApiAsyncJobBindingOptions();
         _timeProvider = timeProvider ?? TimeProvider.System;
         _rateLimiter = rateLimiter ?? AllowAllCustomerRateLimiter.Instance;
+        _secretService = secretService;
     }
 
     // ── Admin Endpoints (/api/platform/v1/*) ───────────────────────────────────
@@ -499,9 +504,10 @@ public sealed class CustomerOpenApiService : IDisposable
             string tzId = string.IsNullOrWhiteSpace(g.TimeZoneId) ? "UTC" : g.TimeZoneId.Trim();
             _ = ResolveTimeZoneOrThrow(tzId);
 
-            string[] allowedTenants = g.AllowedTenants is { Count: > 0 }
+            string[] cleanedTenants = g.AllowedTenants is { Count: > 0 }
                 ? g.AllowedTenants.Where(static t => !string.IsNullOrWhiteSpace(t)).Select(static t => t.Trim()).Distinct(StringComparer.Ordinal).ToArray()
-                : [app.TenantId];
+                : [];
+            string[] allowedTenants = cleanedTenants.Length > 0 ? cleanedTenants : [app.TenantId];
 
             normalized.Add(new ApiGrant(
                 GrantKey: ApiGrant.BuildKey(app.AppId, epId, ver),
@@ -615,28 +621,56 @@ public sealed class CustomerOpenApiService : IDisposable
 
     // ── Customer OpenAPI Document (/openapi/customer-data-v1.json) ─────────────
 
-    public async Task<string> BuildCustomerOpenApiDocumentJsonAsync(
+    public Task<string> BuildCustomerOpenApiDocumentJsonAsync(
         string? appId = null,
         string? rawApiKey = null,
+        CancellationToken ct = default) =>
+        BuildCustomerOpenApiDocumentJsonAsync(appId, rawApiKey, platformActor: null, ct);
+
+    public async Task<string> BuildCustomerOpenApiDocumentJsonAsync(
+        string? appId,
+        string? rawApiKey,
+        PlatformPrincipal? platformActor,
         CancellationToken ct = default)
     {
+        string? requestedAppId = string.IsNullOrWhiteSpace(appId) ? null : appId.Trim();
+
         if (!string.IsNullOrWhiteSpace(rawApiKey))
         {
             CustomerAuthContext caller = await AuthenticateCustomerKeyAsync(rawApiKey, ct).ConfigureAwait(false);
+            if (requestedAppId is not null &&
+                !string.Equals(requestedAppId, caller.App.AppId, StringComparison.Ordinal))
+            {
+                throw new PlatformForbiddenException(
+                    $"Customer API key does not grant access to OpenAPI specification for application '{requestedAppId}'.");
+            }
+
             IReadOnlyList<ApiGrant> grants = await _openApiRepo.ListGrantsByAppAsync(caller.App.AppId, ct).ConfigureAwait(false);
             return OpenApiEndpointCatalog.BuildCustomerOpenApiJson(grants, caller.App.Name);
         }
 
-        if (!string.IsNullOrWhiteSpace(appId))
+        if (platformActor is not null)
         {
-            ApiApplication? app = await _openApiRepo.GetAppAsync(appId.Trim(), ct).ConfigureAwait(false);
-            if (app is null)
+            if (requestedAppId is null)
             {
-                return OpenApiEndpointCatalog.BuildCustomerOpenApiJson([], "Unknown App");
+                return OpenApiEndpointCatalog.BuildCustomerOpenApiJson(null, null);
             }
+
+            // Match all P11 management routes (UsersManage) BEFORE DB lookup to prevent both RBAC bypass and 403-vs-404 enumeration oracle!
+            PlatformAuthorization.EnsurePermission(platformActor, PlatformPermission.UsersManage);
+
+            ApiApplication app = await _openApiRepo.GetAppAsync(requestedAppId, ct).ConfigureAwait(false)
+                ?? throw new PlatformNotFoundException($"API application '{requestedAppId}' was not found.");
+            PlatformAuthorization.ResolveAuthorizedTenant(platformActor, app.TenantId);
 
             IReadOnlyList<ApiGrant> grants = await _openApiRepo.ListGrantsByAppAsync(app.AppId, ct).ConfigureAwait(false);
             return OpenApiEndpointCatalog.BuildCustomerOpenApiJson(grants, app.Name);
+        }
+
+        if (requestedAppId is not null)
+        {
+            throw new PlatformUnauthorizedException(
+                "Authentication is required to inspect an application-scoped OpenAPI specification. Supply X-Maguire-Data-Key or an authorized Platform Bearer token.");
         }
 
         return OpenApiEndpointCatalog.BuildCustomerOpenApiJson(null, null);
@@ -789,9 +823,10 @@ public sealed class CustomerOpenApiService : IDisposable
         {
             req = ParseAndValidateStrictCustomerJson<RealtimeExtractRequest>(rawPayloadBytes);
         }
-        catch (PlatformDomainException)
+        catch (PlatformDomainException ex)
         {
-            await WriteCallLogAsync(caller, requestId, endpointId, version, 400, "ValidationError", (int)sw.ElapsedMilliseconds, now, ct: ct).ConfigureAwait(false);
+            (int errStatus, string errCode) = MapExceptionToHttpStatus(ex);
+            await WriteCallLogAsync(caller, requestId, endpointId, version, errStatus, errCode, (int)sw.ElapsedMilliseconds, now, ct: ct).ConfigureAwait(false);
             throw;
         }
 
@@ -801,36 +836,109 @@ public sealed class CustomerOpenApiService : IDisposable
             throw new PlatformValidationException("Field 'query' is required.");
         }
 
-        // Idempotency check BEFORE reserving quota — duplicate idempotent retries charge quota ONLY ONCE while writing their own access log!
+        // Atomic pending-row idempotency claim BEFORE reserving quota or invoking spider — prevents concurrent duplicate invocations & double-billing!
         string? normalizedIdem = string.IsNullOrWhiteSpace(idempotencyKey) ? null : idempotencyKey.Trim();
         string requestSha256 = Convert.ToHexStringLower(SHA256.HashData(rawPayloadBytes));
+        string? idemKey = null;
+        bool idemPendingClaimed = false;
+
         if (normalizedIdem is not null)
         {
-            string idemKey = ApiIdempotencyRecord.BuildKey(caller.App.AppId, endpointId, normalizedIdem);
-            ApiIdempotencyRecord? existing = await _openApiRepo.GetIdempotencyAsync(idemKey, ct).ConfigureAwait(false);
-            if (existing is not null)
+            idemKey = ApiIdempotencyRecord.BuildKey(caller.App.AppId, endpointId, normalizedIdem);
+            bool claimed = await _openApiRepo.TryInsertIdempotencyAsync(new ApiIdempotencyRecord(
+                IdemKey: idemKey,
+                AppId: caller.App.AppId,
+                EndpointId: endpointId,
+                IdempotencyKey: normalizedIdem,
+                RequestSha256: requestSha256,
+                RequestId: requestId,
+                HttpStatus: 0,
+                ResponseJson: string.Empty,
+                CreatedAtUtc: now), ct).ConfigureAwait(false);
+
+            if (!claimed)
             {
-                if (!FixedTimeEqualsHex(existing.RequestSha256, requestSha256))
+                ApiIdempotencyRecord? existing = await WaitForIdempotencyRecordAsync(idemKey, requestSha256, ct).ConfigureAwait(false);
+                if (existing is not null)
                 {
-                    await WriteCallLogAsync(caller, requestId, endpointId, version, 409, "IdempotencyConflict", (int)sw.ElapsedMilliseconds, now, ct: ct).ConfigureAwait(false);
-                    throw new PlatformConflictException("Idempotency-Key was already used with a different request payload.");
+                    if (!FixedTimeEqualsHex(existing.RequestSha256, requestSha256))
+                    {
+                        await WriteCallLogAsync(caller, requestId, endpointId, version, 409, "IdempotencyConflict", (int)sw.ElapsedMilliseconds, now, ct: ct).ConfigureAwait(false);
+                        throw new PlatformConflictException("Idempotency-Key was already used with a different request payload.");
+                    }
+
+                    if (existing.HttpStatus > 0 && !string.IsNullOrWhiteSpace(existing.ResponseJson))
+                    {
+                        RealtimeExtractResponseDto cached = JsonSerializer.Deserialize<RealtimeExtractResponseDto>(
+                            existing.ResponseJson,
+                            new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+                        await WriteCallLogAsync(
+                            caller, requestId, endpointId, version, existing.HttpStatus, "IdempotentReplay",
+                            (int)sw.ElapsedMilliseconds, now, invocationId: cached.InvocationId, completedAtUtc: _timeProvider.GetUtcNow(), ct: ct).ConfigureAwait(false);
+                        return cached;
+                    }
+
+                    await WriteCallLogAsync(caller, requestId, endpointId, version, 409, "IdempotencyInProgress", (int)sw.ElapsedMilliseconds, now, ct: ct).ConfigureAwait(false);
+                    throw new PlatformConflictException("A request with this Idempotency-Key is currently in progress. Retry shortly.");
                 }
 
-                RealtimeExtractResponseDto cached = JsonSerializer.Deserialize<RealtimeExtractResponseDto>(
-                    existing.ResponseJson,
-                    new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
-                await WriteCallLogAsync(
-                    caller, requestId, endpointId, version, existing.HttpStatus, "IdempotentReplay",
-                    (int)sw.ElapsedMilliseconds, now, invocationId: cached.InvocationId, completedAtUtc: _timeProvider.GetUtcNow(), ct: ct).ConfigureAwait(false);
-                return cached;
+                claimed = await _openApiRepo.TryInsertIdempotencyAsync(new ApiIdempotencyRecord(
+                    IdemKey: idemKey,
+                    AppId: caller.App.AppId,
+                    EndpointId: endpointId,
+                    IdempotencyKey: normalizedIdem,
+                    RequestSha256: requestSha256,
+                    RequestId: requestId,
+                    HttpStatus: 0,
+                    ResponseJson: string.Empty,
+                    CreatedAtUtc: _timeProvider.GetUtcNow()), ct).ConfigureAwait(false);
+                if (!claimed)
+                {
+                    await WriteCallLogAsync(caller, requestId, endpointId, version, 409, "IdempotencyInProgress", (int)sw.ElapsedMilliseconds, now, ct: ct).ConfigureAwait(false);
+                    throw new PlatformConflictException("A request with this Idempotency-Key is currently in progress. Retry shortly.");
+                }
             }
+
+            idemPendingClaimed = true;
         }
 
-        QuotaReservationResult quota = await ReserveQuotaOrThrowAsync(caller, grant, requestId, sw, now, ct).ConfigureAwait(false);
+        QuotaReservationResult quota;
+        try
+        {
+            quota = await ReserveQuotaOrThrowAsync(caller, grant, requestId, sw, now, ct).ConfigureAwait(false);
+        }
+        catch
+        {
+            if (idemPendingClaimed && idemKey is not null)
+            {
+                await _openApiRepo.DeletePendingIdempotencyAsync(idemKey, requestId, ct).ConfigureAwait(false);
+            }
 
+            throw;
+        }
+
+        bool invocationSucceeded = false;
         try
         {
             RealtimeSpiderInvocationOutcome outcome = await _realtimeInvoker.InvokeAsync(caller, req, ct).ConfigureAwait(false);
+            if (outcome.Steps.Count == 0)
+            {
+                throw new PlatformServiceUnavailableException("Realtime spider invocation produced no completed steps.");
+            }
+
+            // Strict success allowlist: ONLY Succeeded or Completed counts as success!
+            RealtimeSpiderStepResultDto? failedStep = outcome.Steps.FirstOrDefault(static s =>
+                !string.Equals(s.Status, "Succeeded", StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(s.Status, "Completed", StringComparison.OrdinalIgnoreCase));
+            if (failedStep is not null)
+            {
+                string detail = outcome.Warnings.Count > 0
+                    ? string.Join("; ", outcome.Warnings)
+                    : $"Realtime spider step '{failedStep.StepName}' ended with non-success status '{failedStep.Status}'.";
+                throw new PlatformServiceUnavailableException(detail);
+            }
+
+            invocationSucceeded = true;
             DateTimeOffset completedAt = _timeProvider.GetUtcNow();
             RealtimeExtractResponseDto response = new(
                 RequestId: requestId,
@@ -841,32 +949,11 @@ public sealed class CustomerOpenApiService : IDisposable
                 Warnings: outcome.Warnings,
                 OccurredAtUtc: completedAt);
 
-            if (normalizedIdem is not null)
+            if (idemPendingClaimed && idemKey is not null)
             {
                 string responseJson = JsonSerializer.Serialize(response, new JsonSerializerOptions(JsonSerializerDefaults.Web));
-                bool stored = await _openApiRepo.TryInsertIdempotencyAsync(new ApiIdempotencyRecord(
-                    IdemKey: ApiIdempotencyRecord.BuildKey(caller.App.AppId, endpointId, normalizedIdem),
-                    AppId: caller.App.AppId,
-                    EndpointId: endpointId,
-                    IdempotencyKey: normalizedIdem,
-                    RequestSha256: requestSha256,
-                    RequestId: requestId,
-                    HttpStatus: 200,
-                    ResponseJson: responseJson,
-                    CreatedAtUtc: completedAt), ct).ConfigureAwait(false);
-                if (!stored)
-                {
-                    ApiIdempotencyRecord? raced = await _openApiRepo.GetIdempotencyAsync(
-                        ApiIdempotencyRecord.BuildKey(caller.App.AppId, endpointId, normalizedIdem), ct).ConfigureAwait(false);
-                    if (raced is not null && FixedTimeEqualsHex(raced.RequestSha256, requestSha256))
-                    {
-                        await _openApiRepo.RefundQuotaAsync(quota.ReservedUsageKeys, completedAt, ct).ConfigureAwait(false);
-                        RealtimeExtractResponseDto cached = JsonSerializer.Deserialize<RealtimeExtractResponseDto>(
-                            raced.ResponseJson, new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
-                        await WriteCallLogAsync(caller, requestId, endpointId, version, raced.HttpStatus, "IdempotentReplay", (int)sw.ElapsedMilliseconds, now, invocationId: cached.InvocationId, completedAtUtc: completedAt, ct: ct).ConfigureAwait(false);
-                        return cached;
-                    }
-                }
+                await _openApiRepo.UpdateIdempotencyResponseAsync(idemKey, requestId, 200, responseJson, ct).ConfigureAwait(false);
+                idemPendingClaimed = false;
             }
 
             await WriteCallLogAsync(
@@ -881,7 +968,12 @@ public sealed class CustomerOpenApiService : IDisposable
         }
         catch (Exception ex)
         {
-            if (!grant.BillOnFailure)
+            if (!invocationSucceeded && idemPendingClaimed && idemKey is not null)
+            {
+                await _openApiRepo.DeletePendingIdempotencyAsync(idemKey, requestId, ct).ConfigureAwait(false);
+            }
+
+            if (!invocationSucceeded && !grant.BillOnFailure)
             {
                 await _openApiRepo.RefundQuotaAsync(quota.ReservedUsageKeys, _timeProvider.GetUtcNow(), ct).ConfigureAwait(false);
             }
@@ -906,33 +998,98 @@ public sealed class CustomerOpenApiService : IDisposable
 
         ApiGrant grant = await RequireGrantAndRateLimitAsync(caller, endpointId, version, requestId, sw, now, ct).ConfigureAwait(false);
 
-        AsyncJobSubmitRequest req = rawPayloadBytes.Length == 0
-            ? new AsyncJobSubmitRequest()
-            : ParseAndValidateStrictCustomerJson<AsyncJobSubmitRequest>(rawPayloadBytes);
+        AsyncJobSubmitRequest req;
+        try
+        {
+            req = rawPayloadBytes.Length == 0
+                ? new AsyncJobSubmitRequest()
+                : ParseAndValidateStrictCustomerJson<AsyncJobSubmitRequest>(rawPayloadBytes);
+        }
+        catch (PlatformDomainException ex)
+        {
+            (int errStatus, string errCode) = MapExceptionToHttpStatus(ex);
+            await WriteCallLogAsync(caller, requestId, endpointId, version, errStatus, errCode, (int)sw.ElapsedMilliseconds, now, ct: ct).ConfigureAwait(false);
+            throw;
+        }
 
         string? normalizedIdem = string.IsNullOrWhiteSpace(idempotencyKey) ? null : idempotencyKey.Trim();
         string requestSha256 = Convert.ToHexStringLower(SHA256.HashData(rawPayloadBytes));
+        string? idemKey = null;
+        bool idemPendingClaimed = false;
+
         if (normalizedIdem is not null)
         {
-            string idemKey = ApiIdempotencyRecord.BuildKey(caller.App.AppId, endpointId, normalizedIdem);
-            ApiIdempotencyRecord? existing = await _openApiRepo.GetIdempotencyAsync(idemKey, ct).ConfigureAwait(false);
-            if (existing is not null)
+            idemKey = ApiIdempotencyRecord.BuildKey(caller.App.AppId, endpointId, normalizedIdem);
+            bool claimed = await _openApiRepo.TryInsertIdempotencyAsync(new ApiIdempotencyRecord(
+                IdemKey: idemKey,
+                AppId: caller.App.AppId,
+                EndpointId: endpointId,
+                IdempotencyKey: normalizedIdem,
+                RequestSha256: requestSha256,
+                RequestId: requestId,
+                HttpStatus: 0,
+                ResponseJson: string.Empty,
+                CreatedAtUtc: now), ct).ConfigureAwait(false);
+
+            if (!claimed)
             {
-                if (!FixedTimeEqualsHex(existing.RequestSha256, requestSha256))
+                ApiIdempotencyRecord? existing = await WaitForIdempotencyRecordAsync(idemKey, requestSha256, ct).ConfigureAwait(false);
+                if (existing is not null)
                 {
-                    await WriteCallLogAsync(caller, requestId, endpointId, version, 409, "IdempotencyConflict", (int)sw.ElapsedMilliseconds, now, ct: ct).ConfigureAwait(false);
-                    throw new PlatformConflictException("Idempotency-Key was already used with a different request payload.");
+                    if (!FixedTimeEqualsHex(existing.RequestSha256, requestSha256))
+                    {
+                        await WriteCallLogAsync(caller, requestId, endpointId, version, 409, "IdempotencyConflict", (int)sw.ElapsedMilliseconds, now, ct: ct).ConfigureAwait(false);
+                        throw new PlatformConflictException("Idempotency-Key was already used with a different request payload.");
+                    }
+
+                    if (existing.HttpStatus > 0 && !string.IsNullOrWhiteSpace(existing.ResponseJson))
+                    {
+                        AsyncJobAcceptedResponseDto cached = JsonSerializer.Deserialize<AsyncJobAcceptedResponseDto>(
+                            existing.ResponseJson, new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+                        await WriteCallLogAsync(caller, requestId, endpointId, version, existing.HttpStatus, "IdempotentReplay", (int)sw.ElapsedMilliseconds, now, ct: ct).ConfigureAwait(false);
+                        return cached;
+                    }
+
+                    await WriteCallLogAsync(caller, requestId, endpointId, version, 409, "IdempotencyInProgress", (int)sw.ElapsedMilliseconds, now, ct: ct).ConfigureAwait(false);
+                    throw new PlatformConflictException("A request with this Idempotency-Key is currently in progress. Retry shortly.");
                 }
 
-                AsyncJobAcceptedResponseDto cached = JsonSerializer.Deserialize<AsyncJobAcceptedResponseDto>(
-                    existing.ResponseJson, new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
-                await WriteCallLogAsync(caller, requestId, endpointId, version, existing.HttpStatus, "IdempotentReplay", (int)sw.ElapsedMilliseconds, now, ct: ct).ConfigureAwait(false);
-                return cached;
+                claimed = await _openApiRepo.TryInsertIdempotencyAsync(new ApiIdempotencyRecord(
+                    IdemKey: idemKey,
+                    AppId: caller.App.AppId,
+                    EndpointId: endpointId,
+                    IdempotencyKey: normalizedIdem,
+                    RequestSha256: requestSha256,
+                    RequestId: requestId,
+                    HttpStatus: 0,
+                    ResponseJson: string.Empty,
+                    CreatedAtUtc: _timeProvider.GetUtcNow()), ct).ConfigureAwait(false);
+                if (!claimed)
+                {
+                    await WriteCallLogAsync(caller, requestId, endpointId, version, 409, "IdempotencyInProgress", (int)sw.ElapsedMilliseconds, now, ct: ct).ConfigureAwait(false);
+                    throw new PlatformConflictException("A request with this Idempotency-Key is currently in progress. Retry shortly.");
+                }
             }
+
+            idemPendingClaimed = true;
         }
 
-        QuotaReservationResult quota = await ReserveQuotaOrThrowAsync(caller, grant, requestId, sw, now, ct).ConfigureAwait(false);
+        QuotaReservationResult quota;
+        try
+        {
+            quota = await ReserveQuotaOrThrowAsync(caller, grant, requestId, sw, now, ct).ConfigureAwait(false);
+        }
+        catch
+        {
+            if (idemPendingClaimed && idemKey is not null)
+            {
+                await _openApiRepo.DeletePendingIdempotencyAsync(idemKey, requestId, ct).ConfigureAwait(false);
+            }
 
+            throw;
+        }
+
+        bool runCreated = false;
         try
         {
             // Resolve spider, version, operation & datasource strictly on the server for caller.App.TenantId!
@@ -949,7 +1106,7 @@ public sealed class CustomerOpenApiService : IDisposable
             string? spiderVersion = _asyncJobOptions.DefaultSpiderVersion ?? targetArtifact?.Version;
             string solutionId = _asyncJobOptions.DefaultSolutionId ?? "general";
 
-            IRuntimeControlGateway gw = _gatewayProvider.GetGateway(caller.App.RuntimeId);
+            IRuntimeControlGateway gw = await _gatewayProvider.GetGatewayAsync(caller.App.RuntimeId, ct).ConfigureAwait(false);
             string targetOp = _asyncJobOptions.DefaultOperation ?? req.Operation ?? "catalog.list";
             if (string.IsNullOrWhiteSpace(_asyncJobOptions.DefaultOperation) && string.IsNullOrWhiteSpace(req.Operation))
             {
@@ -969,7 +1126,9 @@ public sealed class CustomerOpenApiService : IDisposable
             IReadOnlyList<AuthorizedDataSource> dataSources = await _platformRepo
                 .ListDataSourcesAsync(caller.App.TenantId, ct)
                 .ConfigureAwait(false);
-            AuthorizedDataSource? activeDs = dataSources.FirstOrDefault(static d => d.IsActive);
+            AuthorizedDataSource? activeDs = !string.IsNullOrWhiteSpace(_asyncJobOptions.DefaultDataSourceId)
+                ? dataSources.FirstOrDefault(d => string.Equals(d.DataSourceId, _asyncJobOptions.DefaultDataSourceId, StringComparison.Ordinal))
+                : dataSources.FirstOrDefault(static d => d.IsActive);
             string? dataSourceId = _asyncJobOptions.DefaultDataSourceId ?? activeDs?.DataSourceId;
             string? defaultBaseUri = DefaultRealtimeSpiderInvoker.ResolveDefaultBaseUri(activeDs);
 
@@ -997,6 +1156,43 @@ public sealed class CustomerOpenApiService : IDisposable
                 taskInput = JsonSerializer.SerializeToElement(new { dataset = req.Dataset ?? "default", referenceCode = req.ReferenceCode });
             }
 
+            RejectPlaintextSigningSecretIfPresent(taskInput);
+
+            if (activeDs is { HasSigningSecret: true })
+            {
+                (AuthorizedDataSource ds, string? encryptedSecret)? dsWithSecret = await _platformRepo
+                    .GetDataSourceWithSecretAsync(activeDs.DataSourceId, ct)
+                    .ConfigureAwait(false);
+                AuthorizedDataSource dsRecord = dsWithSecret?.ds ?? activeDs;
+                string canonicalSecretRef = string.IsNullOrWhiteSpace(dsRecord.SecretRef)
+                    ? PlatformAuthorization.BuildDefaultDataSourceSecretRef(dsRecord.TenantId, dsRecord.DataSourceId)
+                    : PlatformAuthorization.ValidateAndNormalizeSecretRef(dsRecord.SecretRef);
+
+                if (_secretService is not null)
+                {
+                    string? resolvedSecret;
+                    try
+                    {
+                        resolvedSecret = _secretService.ResolveSecret(dsRecord, dsWithSecret?.encryptedSecret);
+                    }
+                    catch (Exception ex) when (ex is CryptographicException or FormatException or InvalidOperationException)
+                    {
+                        throw new PlatformValidationException(
+                            $"DataSource '{dsRecord.DataSourceId}' secret for secretRef '{canonicalSecretRef}' failed decryption: {ex.Message}");
+                    }
+
+                    if (string.IsNullOrWhiteSpace(resolvedSecret))
+                    {
+                        throw new PlatformValidationException(
+                            $"DataSource '{dsRecord.DataSourceId}' secret for secretRef '{canonicalSecretRef}' could not be resolved or decrypted.");
+                    }
+
+                    await gw.PutTenantSecretAsync(dsRecord.TenantId, canonicalSecretRef, resolvedSecret, ct).ConfigureAwait(false);
+                }
+
+                taskInput = AttachCanonicalSecretRef(taskInput, canonicalSecretRef);
+            }
+
             RuntimeTaskSubmissionDto[] tasks =
             [
                 new(
@@ -1018,6 +1214,13 @@ public sealed class CustomerOpenApiService : IDisposable
                 sourceKind: "CustomerApi",
                 planId: null,
                 ct: ct).ConfigureAwait(false);
+            runCreated = true;
+
+            AsyncJobAcceptedResponseDto response = new(
+                RequestId: requestId,
+                Status: "Accepted",
+                StatusUrl: $"/api/data/v1/jobs/{requestId}",
+                OccurredAtUtc: _timeProvider.GetUtcNow());
 
             await _platformRepo.UpsertRunBindingAsync(new ManagedRunBinding(
                 RunId: createdRun.RunId,
@@ -1035,25 +1238,11 @@ public sealed class CustomerOpenApiService : IDisposable
                 SourceKind: "CustomerApi",
                 PlanId: null), ct).ConfigureAwait(false);
 
-            AsyncJobAcceptedResponseDto response = new(
-                RequestId: requestId,
-                Status: "Accepted",
-                StatusUrl: $"/api/data/v1/jobs/{requestId}",
-                OccurredAtUtc: _timeProvider.GetUtcNow());
-
-            if (normalizedIdem is not null)
+            if (idemPendingClaimed && idemKey is not null)
             {
                 string responseJson = JsonSerializer.Serialize(response, new JsonSerializerOptions(JsonSerializerDefaults.Web));
-                await _openApiRepo.TryInsertIdempotencyAsync(new ApiIdempotencyRecord(
-                    IdemKey: ApiIdempotencyRecord.BuildKey(caller.App.AppId, endpointId, normalizedIdem),
-                    AppId: caller.App.AppId,
-                    EndpointId: endpointId,
-                    IdempotencyKey: normalizedIdem,
-                    RequestSha256: requestSha256,
-                    RequestId: requestId,
-                    HttpStatus: 202,
-                    ResponseJson: responseJson,
-                    CreatedAtUtc: response.OccurredAtUtc), ct).ConfigureAwait(false);
+                await _openApiRepo.UpdateIdempotencyResponseAsync(idemKey, requestId, 202, responseJson, ct).ConfigureAwait(false);
+                idemPendingClaimed = false;
             }
 
             await WriteCallLogAsync(
@@ -1067,7 +1256,13 @@ public sealed class CustomerOpenApiService : IDisposable
         }
         catch (Exception ex)
         {
-            if (!grant.BillOnFailure)
+            // Never delete idempotency fence or refund quota once a live Run has already been created on the Host!
+            if (!runCreated && idemPendingClaimed && idemKey is not null)
+            {
+                await _openApiRepo.DeletePendingIdempotencyAsync(idemKey, requestId, ct).ConfigureAwait(false);
+            }
+
+            if (!runCreated && !grant.BillOnFailure)
             {
                 await _openApiRepo.RefundQuotaAsync(quota.ReservedUsageKeys, _timeProvider.GetUtcNow(), ct).ConfigureAwait(false);
             }
@@ -1076,6 +1271,27 @@ public sealed class CustomerOpenApiService : IDisposable
             await WriteCallLogAsync(caller, requestId, endpointId, version, errStatus, errCode, (int)sw.ElapsedMilliseconds, now, ct: ct).ConfigureAwait(false);
             throw;
         }
+    }
+
+    private async Task<ApiIdempotencyRecord?> WaitForIdempotencyRecordAsync(string idemKey, string requestSha256, CancellationToken ct)
+    {
+        for (int attempt = 0; attempt < 60; attempt++)
+        {
+            ApiIdempotencyRecord? rec = await _openApiRepo.GetIdempotencyAsync(idemKey, ct).ConfigureAwait(false);
+            if (rec is null)
+            {
+                return null;
+            }
+
+            if (!FixedTimeEqualsHex(rec.RequestSha256, requestSha256) || rec.HttpStatus > 0)
+            {
+                return rec;
+            }
+
+            await Task.Delay(50, ct).ConfigureAwait(false);
+        }
+
+        return await _openApiRepo.GetIdempotencyAsync(idemKey, ct).ConfigureAwait(false);
     }
 
     private static (int HttpStatus, string BusinessStatus) MapExceptionToHttpStatus(Exception ex) => ex switch
@@ -1087,6 +1303,7 @@ public sealed class CustomerOpenApiService : IDisposable
         PlatformConflictException => (409, "Conflict"),
         PlatformRateLimitedException => (429, "RateLimited"),
         PlatformPayloadTooLargeException => (413, "PayloadTooLarge"),
+        PlatformServiceUnavailableException => (503, "DegradedFailure"),
         _ => (500, "ServerError"),
     };
 
@@ -1100,7 +1317,7 @@ public sealed class CustomerOpenApiService : IDisposable
         await RequireGrantOnlyAsync(caller, OpenApiEndpointCatalog.AsyncJobsEndpointId, OpenApiEndpointCatalog.VersionV1, ct).ConfigureAwait(false);
 
         ApiCallLog jobLog = await RequireOwnedJobLogAsync(caller, jobRequestId, ct).ConfigureAwait(false);
-        IRuntimeControlGateway gw = _gatewayProvider.GetGateway(jobLog.RuntimeId);
+        IRuntimeControlGateway gw = await _gatewayProvider.GetGatewayAsync(jobLog.RuntimeId, ct).ConfigureAwait(false);
 
         RuntimeRunDto? run = await gw.GetRunAsync(jobLog.RunId!, ct).ConfigureAwait(false);
         RuntimeRunProgressDto? progress = await gw.GetRunProgressAsync(jobLog.RunId!, ct).ConfigureAwait(false);
@@ -1166,7 +1383,7 @@ public sealed class CustomerOpenApiService : IDisposable
     {
         await RequireGrantOnlyAsync(caller, OpenApiEndpointCatalog.AsyncJobsEndpointId, OpenApiEndpointCatalog.VersionV1, ct).ConfigureAwait(false);
         ApiCallLog jobLog = await RequireOwnedJobLogAsync(caller, jobRequestId, ct).ConfigureAwait(false);
-        IRuntimeControlGateway gw = _gatewayProvider.GetGateway(jobLog.RuntimeId);
+        IRuntimeControlGateway gw = await _gatewayProvider.GetGatewayAsync(jobLog.RuntimeId, ct).ConfigureAwait(false);
         return await gw.OpenRunAssetContentAsync(jobLog.RunId!, referenceId, ct).ConfigureAwait(false);
     }
 
@@ -1193,6 +1410,10 @@ public sealed class CustomerOpenApiService : IDisposable
         return jobLog;
     }
 
+    private static bool IsTenantAllowed(ApiGrant grant, string tenantId) =>
+        grant.AllowedTenants is not { Count: > 0 } ||
+        grant.AllowedTenants.Any(t => string.Equals(t, tenantId, StringComparison.Ordinal));
+
     private async Task<ApiGrant> RequireGrantOnlyAsync(
         CustomerAuthContext caller,
         string endpointId,
@@ -1204,8 +1425,19 @@ public sealed class CustomerOpenApiService : IDisposable
             string.Equals(g.EndpointId, endpointId, StringComparison.Ordinal) &&
             string.Equals(g.Version, version, StringComparison.OrdinalIgnoreCase) &&
             g.Enabled);
-        return grant ?? throw new PlatformForbiddenException(
-            $"Application '{caller.App.AppId}' is not granted access to endpoint '{endpointId}' ({version}).");
+        if (grant is null)
+        {
+            throw new PlatformForbiddenException(
+                $"Application '{caller.App.AppId}' is not granted access to endpoint '{endpointId}' ({version}).");
+        }
+
+        if (!IsTenantAllowed(grant, caller.App.TenantId))
+        {
+            throw new PlatformForbiddenException(
+                $"Grant for endpoint '{endpointId}' ({version}) does not permit tenant '{caller.App.TenantId}'.");
+        }
+
+        return grant;
     }
 
     private async Task<ApiGrant> RequireGrantAndRateLimitAsync(
@@ -1227,6 +1459,12 @@ public sealed class CustomerOpenApiService : IDisposable
         {
             await WriteCallLogAsync(caller, requestId, endpointId, version, 403, "NotGranted", (int)sw.ElapsedMilliseconds, now, ct: ct).ConfigureAwait(false);
             throw new PlatformForbiddenException($"Application '{caller.App.AppId}' is not granted access to endpoint '{endpointId}' ({version}).");
+        }
+
+        if (!IsTenantAllowed(grant, caller.App.TenantId))
+        {
+            await WriteCallLogAsync(caller, requestId, endpointId, version, 403, "TenantNotAllowed", (int)sw.ElapsedMilliseconds, now, ct: ct).ConfigureAwait(false);
+            throw new PlatformForbiddenException($"Grant for endpoint '{endpointId}' ({version}) does not permit tenant '{caller.App.TenantId}'.");
         }
 
         if (grant.RateLimitPerMinute is > 0 &&
@@ -1310,9 +1548,77 @@ public sealed class CustomerOpenApiService : IDisposable
 
         using JsonDocument doc = JsonDocument.Parse(rawBytes);
         StrictJsonValidator.EnsureNoDuplicatePropertiesCaseInsensitive(doc.RootElement);
+        RejectPlaintextSigningSecretIfPresent(doc.RootElement);
         EnsureNoForbiddenCustomerOverrides(doc.RootElement);
         return doc.RootElement.Deserialize<T>(new JsonSerializerOptions(JsonSerializerDefaults.Web))
             ?? throw new PlatformValidationException("Request JSON body deserialized to null.");
+    }
+
+    private static void RejectPlaintextSigningSecretIfPresent(JsonElement element)
+    {
+        if (ContainsJsonPropertyRecursive(element, "signingSecret"))
+        {
+            throw new PlatformValidationException(
+                "Plaintext 'signingSecret' is forbidden in customer API inputs; configure an AuthorizedDataSource vault secret instead.");
+        }
+    }
+
+    private static bool ContainsJsonPropertyRecursive(JsonElement element, string propertyName)
+    {
+        switch (element.ValueKind)
+        {
+            case JsonValueKind.Object:
+                foreach (JsonProperty prop in element.EnumerateObject())
+                {
+                    if (string.Equals(prop.Name, propertyName, StringComparison.OrdinalIgnoreCase) ||
+                        ContainsJsonPropertyRecursive(prop.Value, propertyName))
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
+            case JsonValueKind.Array:
+                foreach (JsonElement item in element.EnumerateArray())
+                {
+                    if (ContainsJsonPropertyRecursive(item, propertyName))
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
+            default:
+                return false;
+        }
+    }
+
+    private static JsonElement AttachCanonicalSecretRef(JsonElement input, string canonicalSecretRef)
+    {
+        if (input.ValueKind != JsonValueKind.Object)
+        {
+            return input;
+        }
+
+        JsonObject? mutable = JsonNode.Parse(input.GetRawText()) as JsonObject;
+        if (mutable is null)
+        {
+            return input;
+        }
+
+        string[] existingSecretKeys = mutable
+            .Select(static kvp => kvp.Key)
+            .Where(static k =>
+                string.Equals(k, "secretRef", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(k, "signingSecret", StringComparison.OrdinalIgnoreCase))
+            .ToArray();
+        foreach (string key in existingSecretKeys)
+        {
+            mutable.Remove(key);
+        }
+
+        mutable["secretRef"] = canonicalSecretRef;
+        return JsonSerializer.SerializeToElement(mutable);
     }
 
     private static void EnsureNoForbiddenCustomerOverrides(JsonElement element)

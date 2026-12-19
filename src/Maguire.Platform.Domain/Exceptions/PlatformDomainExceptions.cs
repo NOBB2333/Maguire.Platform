@@ -23,3 +23,6 @@ public sealed class PlatformPayloadTooLargeException(string message)
 
 public sealed class PlatformRateLimitedException(string message)
     : PlatformDomainException(message);
+
+public sealed class PlatformServiceUnavailableException(string message)
+    : PlatformDomainException(message);

@@ -67,11 +67,21 @@ builder.Services.AddSingleton<IMonitoringSettingsProvider>(sp => new InMemoryMon
     initialCacheTtlSeconds: settings.ShortCacheTtlSeconds));
 builder.Services.AddSingleton<ICustomerCallMetricsReader, OpenApiCallMetricsReader>();
 builder.Services.AddSingleton<ICustomerRateLimiter, DotNetFixedWindowCustomerRateLimiter>();
-builder.Services.AddSingleton<CustomerOpenApiService>();
+builder.Services.AddSingleton(sp => new CustomerOpenApiService(
+    sp.GetRequiredService<IOpenApiRepository>(),
+    sp.GetRequiredService<IPlatformRepository>(),
+    sp.GetRequiredService<IRuntimeGatewayProvider>(),
+    rateLimiter: sp.GetRequiredService<ICustomerRateLimiter>(),
+    secretService: sp.GetRequiredService<IDataSourceSecretService>()));
 
 builder.Services.AddSingleton<PlatformAuthService>();
 builder.Services.AddSingleton<PlatformRuntimeRegistryService>();
-builder.Services.AddSingleton<PlatformSettingsService>();
+builder.Services.AddSingleton(sp => new PlatformSettingsService(
+    sp.GetRequiredService<IPlatformRepository>(),
+    sp.GetRequiredService<IPasswordHasher>(),
+    sp.GetRequiredService<IMonitoringSettingsProvider>(),
+    sp.GetRequiredService<IRuntimeGatewayProvider>(),
+    sp.GetRequiredService<PlatformAuthService>()));
 builder.Services.AddSingleton<MetricBucketSamplerService>();
 builder.Services.AddHostedService<MetricBucketSamplerHostedService>();
 builder.Services.AddSingleton<DataSourceGovernanceService>();
@@ -105,6 +115,15 @@ using (IServiceScope initScope = app.Services.CreateScope())
 {
     IPlatformRepository repo = initScope.ServiceProvider.GetRequiredService<IPlatformRepository>();
     await repo.EnsureInitializedAsync().ConfigureAwait(false);
+
+    Maguire.Platform.Domain.Entities.MonitoringSettingsRecord? persistedMonitoring =
+        await repo.GetMonitoringSettingsAsync().ConfigureAwait(false);
+    if (persistedMonitoring is not null)
+    {
+        initScope.ServiceProvider
+            .GetRequiredService<IMonitoringSettingsProvider>()
+            .ApplyPersistedSettings(persistedMonitoring);
+    }
 
     MultiRuntimeGatewayProvider runtimeProvider = initScope.ServiceProvider.GetRequiredService<MultiRuntimeGatewayProvider>();
     await runtimeProvider.SeedDefaultRuntimeIfMissingAsync().ConfigureAwait(false);

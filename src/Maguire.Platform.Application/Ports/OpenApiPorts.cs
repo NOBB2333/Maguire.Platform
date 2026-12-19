@@ -72,6 +72,8 @@ public interface IOpenApiRepository
 
     Task<ApiIdempotencyRecord?> GetIdempotencyAsync(string idemKey, CancellationToken ct = default);
     Task<bool> TryInsertIdempotencyAsync(ApiIdempotencyRecord record, CancellationToken ct = default);
+    Task UpdateIdempotencyResponseAsync(string idemKey, string requestId, int httpStatus, string responseJson, CancellationToken ct = default);
+    Task DeletePendingIdempotencyAsync(string idemKey, string requestId, CancellationToken ct = default);
 
     Task InsertCallLogAsync(ApiCallLog entry, CancellationToken ct = default);
     Task<ApiCallLog?> GetCallLogByRequestIdAsync(string requestId, CancellationToken ct = default);

@@ -23,7 +23,10 @@ public sealed class SpiderArtifactService(
     private const long MaxPackageUncompressedBytes = 256L * 1024L * 1024L;
     private const long MaxManifestBytes = 1024L * 1024L;
 
-    private IRuntimeControlGateway ActiveGateway => gatewayProvider?.CurrentGateway ?? runtimeGateway;
+    private Task<IRuntimeControlGateway> GetActiveGatewayAsync(CancellationToken ct) =>
+        gatewayProvider is not null
+            ? gatewayProvider.GetCurrentGatewayAsync(ct)
+            : Task.FromResult(runtimeGateway);
 
     private static readonly HashSet<string> IgnoredNoiseFiles = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -94,7 +97,8 @@ public sealed class SpiderArtifactService(
 
             try
             {
-                RuntimeSpiderVersionDto installed = await ActiveGateway.InstallSpiderAsync(
+                IRuntimeControlGateway gw = await GetActiveGatewayAsync(ct).ConfigureAwait(false);
+                RuntimeSpiderVersionDto installed = await gw.InstallSpiderAsync(
                     frozen.FrozenArchivePath,
                     request.Activate,
                     request.ActivationMode,
@@ -120,7 +124,7 @@ public sealed class SpiderArtifactService(
                 if (!createdNewReservation)
                 {
                     IReadOnlyList<SpiderArtifactRegistration> existingList = await repository
-                        .ListSpiderArtifactsAsync(tenantId, ct)
+                        .ListSpiderArtifactsForRuntimeAsync(runtimeId, tenantId, ct)
                         .ConfigureAwait(false);
                     SpiderArtifactRegistration? existing = existingList.FirstOrDefault(r =>
                         string.Equals(r.ArtifactId, artifactId, StringComparison.Ordinal));
@@ -261,9 +265,10 @@ public sealed class SpiderArtifactService(
                 .ReserveSpiderPackageVersionAsync(reservation, ct)
                 .ConfigureAwait(false);
 
+            string? copiedSharedPath = null;
             try
             {
-                IRuntimeControlGateway gw = ActiveGateway;
+                IRuntimeControlGateway gw = await GetActiveGatewayAsync(ct).ConfigureAwait(false);
                 RuntimeSpiderVersionDto installed;
                 string persistedSourcePath;
 
@@ -273,6 +278,7 @@ public sealed class SpiderArtifactService(
                     string safeName = $"{frozen.PackageId}-{frozen.Version}-{Guid.NewGuid():N}.spider";
                     string sharedPath = Path.Combine(Path.GetFullPath(sharedPackagesDirectory), safeName);
                     File.Copy(frozen.FrozenArchivePath, sharedPath, overwrite: false);
+                    copiedSharedPath = sharedPath;
                     persistedSourcePath = sharedPath;
                     installed = await gw.InstallSpiderAsync(sharedPath, activate, activationMode, ct).ConfigureAwait(false);
                 }
@@ -362,6 +368,7 @@ public sealed class SpiderArtifactService(
             }
             catch
             {
+                TryDeleteFile(copiedSharedPath);
                 if (createdNewReservation)
                 {
                     try
@@ -390,7 +397,7 @@ public sealed class SpiderArtifactService(
         PlatformAuthorization.EnsurePermission(actor, PlatformPermission.SpidersRead);
         string runtimeId = PlatformRuntimeContext.CurrentRuntimeId;
         string? tenantFilter = PlatformAuthorization.ResolveAuthorizedTenantFilter(actor, requestedTenantId);
-        IRuntimeControlGateway gw = ActiveGateway;
+        IRuntimeControlGateway gw = await GetActiveGatewayAsync(ct).ConfigureAwait(false);
         DateTimeOffset now = DateTimeOffset.UtcNow;
 
         IReadOnlyList<RuntimeSpiderVersionDto> hostVersions = await gw.ListSpidersAsync(null, ct).ConfigureAwait(false);
@@ -607,7 +614,7 @@ public sealed class SpiderArtifactService(
     {
         PlatformAuthorization.EnsurePermission(actor, PlatformPermission.SpidersRead);
         string runtimeId = PlatformRuntimeContext.CurrentRuntimeId;
-        IRuntimeControlGateway gw = ActiveGateway;
+        IRuntimeControlGateway gw = await GetActiveGatewayAsync(ct).ConfigureAwait(false);
         DateTimeOffset now = DateTimeOffset.UtcNow;
 
         IReadOnlyList<RuntimeSpiderVersionDto> versions = await ListSpidersAsync(actor, packageId, ct).ConfigureAwait(false);
@@ -712,7 +719,8 @@ public sealed class SpiderArtifactService(
         CancellationToken ct = default)
     {
         PlatformAuthorization.EnsurePermission(actor, PlatformPermission.SpidersRead);
-        IReadOnlyList<RuntimeSpiderVersionDto> runtimeSpiders = await ActiveGateway.ListSpidersAsync(packageId, ct).ConfigureAwait(false);
+        IRuntimeControlGateway gw = await GetActiveGatewayAsync(ct).ConfigureAwait(false);
+        IReadOnlyList<RuntimeSpiderVersionDto> runtimeSpiders = await gw.ListSpidersAsync(packageId, ct).ConfigureAwait(false);
         if (actor.IsPlatformAdmin)
         {
             return runtimeSpiders;
@@ -761,7 +769,8 @@ public sealed class SpiderArtifactService(
             }
         }
 
-        return await ActiveGateway.GetSpiderOperationsAsync(spiderId, version, ct).ConfigureAwait(false);
+        IRuntimeControlGateway gw = await GetActiveGatewayAsync(ct).ConfigureAwait(false);
+        return await gw.GetSpiderOperationsAsync(spiderId, version, ct).ConfigureAwait(false);
     }
 
     public async Task<RuntimeSpiderVersionControlResultDto> ControlSpiderVersionAsync(
@@ -795,7 +804,8 @@ public sealed class SpiderArtifactService(
             throw new PlatformForbiddenException($"Spider '{spiderId}' version '{version}' belongs to another tenant.");
         }
 
-        RuntimeSpiderVersionControlResultDto result = await ActiveGateway.ControlSpiderVersionAsync(
+        IRuntimeControlGateway gw = await GetActiveGatewayAsync(ct).ConfigureAwait(false);
+        RuntimeSpiderVersionControlResultDto result = await gw.ControlSpiderVersionAsync(
             spiderId,
             version,
             action,
@@ -1191,6 +1201,25 @@ public sealed class SpiderArtifactService(
             {
                 throw new PlatformValidationException($"Symlink escaping package root rejected: '{path}'.");
             }
+        }
+    }
+
+    private static void TryDeleteFile(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return;
+        }
+
+        try
+        {
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
+        catch
+        {
         }
     }
 

@@ -1101,13 +1101,7 @@ public sealed class PlatformLiveHostE2ETests
 
             if (Directory.Exists(tempRoot))
             {
-                try
-                {
-                    Directory.Delete(tempRoot, recursive: true);
-                }
-                catch
-                {
-                }
+                PlatformTestHarness.DeleteDirectoryWithSqliteCleanup(tempRoot);
             }
 
             await DropEphemeralPgDatabaseAsync(dbName);
@@ -1443,13 +1437,7 @@ public sealed class PlatformLiveHostE2ETests
 
             if (Directory.Exists(tempRoot))
             {
-                try
-                {
-                    Directory.Delete(tempRoot, recursive: true);
-                }
-                catch
-                {
-                }
+                PlatformTestHarness.DeleteDirectoryWithSqliteCleanup(tempRoot);
             }
 
             await DropEphemeralPgDatabaseAsync(dbName);
@@ -1646,13 +1634,7 @@ public sealed class PlatformLiveHostE2ETests
 
             if (Directory.Exists(tempRoot))
             {
-                try
-                {
-                    Directory.Delete(tempRoot, recursive: true);
-                }
-                catch
-                {
-                }
+                PlatformTestHarness.DeleteDirectoryWithSqliteCleanup(tempRoot);
             }
 
             await DropEphemeralPgDatabaseAsync(dbName);

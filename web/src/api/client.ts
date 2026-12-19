@@ -584,6 +584,8 @@ export const platformApi = {
       timeField: params?.timeField,
       fromUtc: params?.fromUtc,
       toUtc: params?.toUtc,
+      createdFromUtc: params?.fromUtc,
+      createdToUtc: params?.toUtc,
       cursor: params?.cursor,
       limit: params?.limit,
     })
@@ -1122,7 +1124,7 @@ export const platformApi = {
       name: string
       baseUrl: string
       credentialRef?: string
-      enabled: boolean
+      isEnabled: boolean
       isDefault?: boolean
     },
     options?: RequestOptions,
@@ -1140,7 +1142,7 @@ export const platformApi = {
       name: string
       baseUrl: string
       credentialRef: string
-      enabled: boolean
+      isEnabled: boolean
       isDefault: boolean
     }>,
     options?: RequestOptions,
@@ -1207,9 +1209,10 @@ export const platformApi = {
 
   patchMonitoringSettings(
     payload: Partial<{
-      platformSamplingIntervalSeconds: number
-      platformRetentionDays: number
-      platformCacheTtlSeconds: number
+      metricSamplingEnabled: boolean
+      samplingIntervalSeconds: number
+      metricRetentionDays: number
+      shortCacheTtlSeconds: number
     }>,
     options?: RequestOptions,
   ): Promise<MonitoringSettingsDto> {

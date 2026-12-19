@@ -134,7 +134,17 @@ const hasSampledHttpRate = computed(() => {
   return snapshot.value?.http.actualRps != null
 })
 
-watch(() => [workspace.contextEpoch.value, workspace.refreshTick.value, runIdFilter.value, spiderIdFilter.value], load)
+watch(
+  () => [
+    workspace.contextEpoch.value,
+    workspace.refreshTick.value,
+    runIdFilter.value,
+    spiderIdFilter.value,
+    workerIdFilter.value,
+    sourceIdFilter.value,
+  ],
+  load,
+)
 onMounted(load)
 </script>
 

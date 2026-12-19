@@ -53,15 +53,33 @@ const canControl = computed(
   () =>
     workspace.hasPermission('runs:control') &&
     !detail.value?.readOnly &&
+    !detail.value?.isReadOnly &&
     !detail.value?.binding?.readOnlyReason,
 )
 
+const effectiveSpiderId = computed(
+  () => detail.value?.binding?.spiderId ?? detail.value?.liveRun?.spiderId ?? detail.value?.run?.spiderId ?? '',
+)
+
+const effectiveSpiderVersion = computed(
+  () => detail.value?.binding?.spiderVersion ?? detail.value?.liveRun?.spiderVersion ?? detail.value?.run?.spiderVersion ?? '',
+)
+
+const effectivePlanId = computed(
+  () => detail.value?.planId ?? detail.value?.binding?.planId ?? detail.value?.liveRun?.planId ?? detail.value?.run?.planId ?? '',
+)
+
 const effectiveState = computed(
-  () => progress.value?.state ?? detail.value?.liveRun?.state ?? detail.value?.binding?.state ?? '-',
+  () => progress.value?.state ?? detail.value?.liveRun?.state ?? detail.value?.run?.state ?? detail.value?.binding?.state ?? '-',
 )
 
 const isSealed = computed(
-  () => progress.value?.isInputSealed ?? detail.value?.liveRun?.isInputSealed ?? detail.value?.binding?.isInputSealed ?? false,
+  () =>
+    progress.value?.isInputSealed ??
+    detail.value?.liveRun?.isInputSealed ??
+    detail.value?.run?.isInputSealed ??
+    detail.value?.binding?.isInputSealed ??
+    false,
 )
 
 function closeSse() {
@@ -174,9 +192,37 @@ async function submitAppend() {
   }
 }
 
-function openRerunModal() {
-  const baseInput = detail.value?.scrubbedInputPreview ?? {}
-  const { scrubbed, removedKeys } = scrubSecretsDeep(baseInput)
+async function openRerunModal() {
+  const id = currentRunId.value.trim()
+  const basePreview: Record<string, unknown> =
+    detail.value?.scrubbedInputPreview && Object.keys(detail.value.scrubbedInputPreview).length > 0
+      ? { ...detail.value.scrubbedInputPreview }
+      : {
+          sourceRunId: id,
+          spiderId: effectiveSpiderId.value || undefined,
+          spiderVersion: effectiveSpiderVersion.value || undefined,
+          solutionId: detail.value?.binding?.solutionId ?? detail.value?.liveRun?.solutionId ?? detail.value?.run?.solutionId ?? undefined,
+          dataSourceId: detail.value?.binding?.dataSourceId ?? undefined,
+          sealInput: true,
+        }
+
+  if (id && !detail.value?.scrubbedInputPreview) {
+    try {
+      const sampleTasks = await platformApi.getRunTasks(id, undefined, undefined, { limit: 5 })
+      if (sampleTasks.items.length > 0) {
+        basePreview.sampleTasks = sampleTasks.items.map((t) => ({
+          kind: t.kind,
+          targetName: t.targetName,
+          businessKey: t.businessKey ?? undefined,
+          sourceId: t.sourceId || undefined,
+        }))
+      }
+    } catch {
+      // keep run metadata summary if tasks lookup is unavailable
+    }
+  }
+
+  const { scrubbed, removedKeys } = scrubSecretsDeep(basePreview)
   scrubbedPreviewJson.value = JSON.stringify(scrubbed, null, 2)
   scrubbedRemovedKeys.value = removedKeys
   showRerunModal.value = true
@@ -194,8 +240,9 @@ async function confirmRerun() {
     if (!workspace.isCurrentEpoch(epoch)) return
     showRerunModal.value = false
     receipt.value = res
-    if (res.state !== 'pending_confirmation' && res.data?.binding?.runId) {
-      await router.push({ name: 'run-detail', params: { runId: res.data.binding.runId } })
+    const nextRunId = res.data?.binding?.runId ?? res.data?.liveRun?.runId ?? res.data?.run?.runId ?? res.data?.runId
+    if (res.state !== 'pending_confirmation' && nextRunId) {
+      await router.push({ name: 'run-detail', params: { runId: nextRunId } })
     }
   } catch (e) {
     if (!workspace.isCurrentEpoch(epoch) || isAbortLikeError(e)) return
@@ -283,13 +330,13 @@ onBeforeUnmount(closeSse)
               {{ effectiveState }}
             </span>
             <span v-if="detail?.isExternal" class="badge badge-purple" style="margin-left: 6px">外部 Run</span>
-            <span v-if="detail?.readOnly" class="badge badge-warn" style="margin-left: 6px">只读</span>
+            <span v-if="detail?.readOnly || detail?.isReadOnly" class="badge badge-warn" style="margin-left: 6px">只读</span>
           </h3>
           <p class="muted-note">
-            <span v-if="detail?.binding">
-              Spider: <code>{{ detail.binding.spiderId }}</code> @ <code>{{ detail.binding.spiderVersion }}</code>
-              · 来源: {{ detail.binding.sourceKind ?? 'Platform' }}
-              · 创建者: {{ detail.isExternal ? (detail.binding.createdBy || '外部调用方') : detail.binding.createdBy }}
+            <span v-if="effectiveSpiderId">
+              Spider: <code>{{ effectiveSpiderId }}</code> @ <code>{{ effectiveSpiderVersion || '-' }}</code>
+              · 来源: {{ detail?.sourceKind ?? detail?.binding?.sourceKind ?? detail?.liveRun?.sourceKind ?? (detail?.isExternal ? 'External' : 'PlatformManual') }}
+              · 创建者: {{ detail?.isExternal ? (detail?.createdBy || detail?.binding?.createdBy || '外部调用方') : (detail?.createdBy || detail?.binding?.createdBy || '-') }}
             </span>
             <span v-else>独立 URL 详情页，刷新不丢上下文；离开页面自动关闭 SSE 连接。</span>
           </p>
@@ -391,16 +438,16 @@ onBeforeUnmount(closeSse)
           结果与文件 (P10)
         </RouterLink>
         <RouterLink
-          v-if="detail?.binding?.spiderId"
+          v-if="effectiveSpiderId"
           class="btn"
-          :to="{ name: 'spider-detail', params: { spiderId: detail.binding.spiderId }, query: { version: detail.binding.spiderVersion } }"
+          :to="{ name: 'spider-detail', params: { spiderId: effectiveSpiderId }, query: effectiveSpiderVersion ? { version: effectiveSpiderVersion } : undefined }"
         >
           Spider 详情 (P02)
         </RouterLink>
         <RouterLink
-          v-if="detail?.binding?.planId"
+          v-if="effectivePlanId"
           class="btn"
-          :to="{ name: 'plan-detail', params: { planId: detail.binding.planId } }"
+          :to="{ name: 'plan-detail', params: { planId: effectivePlanId } }"
         >
           来源计划 (P05)
         </RouterLink>

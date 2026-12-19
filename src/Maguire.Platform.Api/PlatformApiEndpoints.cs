@@ -247,6 +247,25 @@ public static class PlatformApiEndpoints
                     return;
                 }
 
+                PlatformAuthService? authService = ctx.RequestServices.GetService<PlatformAuthService>();
+                if (authService is not null)
+                {
+                    PlatformPrincipal? livePrincipal = await authService
+                        .ResolveActivePrincipalAsync(principal, ctx.RequestAborted)
+                        .ConfigureAwait(false);
+                    if (livePrincipal is null)
+                    {
+                        await WriteProblemAsync(
+                            ctx,
+                            StatusCodes.Status401Unauthorized,
+                            "Unauthorized",
+                            "User account is inactive or no longer valid.").ConfigureAwait(false);
+                        return;
+                    }
+
+                    principal = livePrincipal;
+                }
+
                 ctx.Items[PrincipalItemKey] = principal;
             }
 
@@ -320,6 +339,10 @@ public static class PlatformApiEndpoints
                 catch (PlatformRateLimitedException ex)
                 {
                     return ProblemResult(StatusCodes.Status429TooManyRequests, "Too Many Requests", ex.Message, efiContext.HttpContext.Request.Path);
+                }
+                catch (PlatformServiceUnavailableException ex)
+                {
+                    return ProblemResult(StatusCodes.Status503ServiceUnavailable, "Service Unavailable", ex.Message, efiContext.HttpContext.Request.Path);
                 }
                 catch (PlatformValidationException ex)
                 {
@@ -445,6 +468,9 @@ public static class PlatformApiEndpoints
             string? planId,
             DateTimeOffset? createdFromUtc,
             DateTimeOffset? createdToUtc,
+            DateTimeOffset? fromUtc,
+            DateTimeOffset? toUtc,
+            string? timeField,
             string? cursor,
             int? limit,
             RunAndPlanManagementService svc,
@@ -457,11 +483,12 @@ public static class PlatformApiEndpoints
                 state,
                 sourceKind,
                 planId,
-                createdFromUtc,
-                createdToUtc,
+                createdFromUtc ?? fromUtc,
+                createdToUtc ?? toUtc,
                 cursor,
                 limit ?? 50,
-                ct).ConfigureAwait(false)));
+                ct,
+                timeField).ConfigureAwait(false)));
 
         api.MapPost("/runs", async (HttpContext ctx, LaunchRunRequest req, RunAndPlanManagementService svc, CancellationToken ct) =>
         {
@@ -785,6 +812,10 @@ public static class PlatformApiEndpoints
                 BusinessResultQueryAndExportService svc,
                 CancellationToken ct) =>
             {
+                PlatformPrincipal actor = GetPrincipal(ctx);
+                // Enforce RBAC and tenant ownership BEFORE writing 200 / Content-Type / Content-Disposition headers!
+                svc.AuthorizeExport(actor, tenantId);
+
                 string fmt = string.Equals(format, "ndjson", StringComparison.OrdinalIgnoreCase) ? "ndjson" : "csv";
                 ctx.Response.StatusCode = StatusCodes.Status200OK;
                 ctx.Response.ContentType = fmt == "ndjson"
@@ -793,7 +824,7 @@ public static class PlatformApiEndpoints
                 ctx.Response.Headers.ContentDisposition = $"attachment; filename=\"ecommerce-products.{fmt}\"";
 
                 await svc.ExportProductsToStreamAsync(
-                    GetPrincipal(ctx),
+                    actor,
                     tenantId,
                     category,
                     fmt,
@@ -923,6 +954,10 @@ public static class PlatformApiEndpoints
                 {
                     return ProblemResult(StatusCodes.Status413PayloadTooLarge, "Payload Too Large", ex.Message, efiContext.HttpContext.Request.Path);
                 }
+                catch (PlatformServiceUnavailableException ex)
+                {
+                    return ProblemResult(StatusCodes.Status503ServiceUnavailable, "Service Unavailable", ex.Message, efiContext.HttpContext.Request.Path);
+                }
                 catch (PlatformValidationException ex)
                 {
                     return ProblemResult(StatusCodes.Status400BadRequest, "Validation Error", ex.Message, efiContext.HttpContext.Request.Path);
@@ -990,12 +1025,44 @@ public static class PlatformApiEndpoints
         });
 
         // P11: Customer-Scoped OpenAPI 3.1 JSON & Scalar UI (structurally excludes /api/platform/v1/* and all secret keys!)
-        endpoints.MapGet("/openapi/customer-data-v1.json", async (HttpContext ctx, string? appId, CustomerOpenApiService svc, CancellationToken ct) =>
+        endpoints.MapGet("/openapi/customer-data-v1.json", async (
+            HttpContext ctx,
+            string? appId,
+            CustomerOpenApiService svc,
+            ITokenService tokenService,
+            PlatformAuthService authService,
+            CancellationToken ct) =>
         {
             try
             {
-                string? rawKey = ExtractCustomerApiKey(ctx);
-                string json = await svc.BuildCustomerOpenApiDocumentJsonAsync(appId, rawKey, ct).ConfigureAwait(false);
+                string? rawKey = ctx.Request.Headers["X-Maguire-Data-Key"].FirstOrDefault()?.Trim();
+                PlatformPrincipal? platformActor = null;
+
+                if (string.IsNullOrWhiteSpace(rawKey))
+                {
+                    string? authHeader = ctx.Request.Headers.Authorization.FirstOrDefault();
+                    if (!string.IsNullOrWhiteSpace(authHeader) &&
+                        authHeader.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
+                    {
+                        string bearer = authHeader["Bearer ".Length..].Trim();
+                        if (!string.IsNullOrWhiteSpace(bearer) &&
+                            tokenService.TryValidateToken(bearer, out PlatformPrincipal? parsed) &&
+                            parsed is not null)
+                        {
+                            platformActor = await authService.ResolveActivePrincipalAsync(parsed, ct).ConfigureAwait(false);
+                            if (platformActor is null)
+                            {
+                                return ProblemResult(StatusCodes.Status401Unauthorized, "Unauthorized", "User account is inactive or no longer valid.", ctx.Request.Path);
+                            }
+                        }
+                        else if (!string.IsNullOrWhiteSpace(bearer))
+                        {
+                            rawKey = bearer;
+                        }
+                    }
+                }
+
+                string json = await svc.BuildCustomerOpenApiDocumentJsonAsync(appId, rawKey, platformActor, ct).ConfigureAwait(false);
                 return Results.Text(json, "application/json; charset=utf-8");
             }
             catch (PlatformUnauthorizedException ex)
@@ -1006,15 +1073,16 @@ public static class PlatformApiEndpoints
             {
                 return ProblemResult(StatusCodes.Status403Forbidden, "Forbidden", ex.Message, ctx.Request.Path);
             }
+            catch (PlatformNotFoundException ex)
+            {
+                return ProblemResult(StatusCodes.Status404NotFound, "Not Found", ex.Message, ctx.Request.Path);
+            }
         });
 
-        endpoints.MapScalarApiReference("/scalar/customer", static (options, httpContext) =>
+        endpoints.MapScalarApiReference("/scalar/customer", static (options, _) =>
         {
             options.Title = "Maguire Customer Open Data API (v1)";
-            string? appId = httpContext.Request.Query["appId"].FirstOrDefault();
-            options.OpenApiRoutePattern = string.IsNullOrWhiteSpace(appId)
-                ? "/openapi/customer-data-v1.json"
-                : $"/openapi/customer-data-v1.json?appId={Uri.EscapeDataString(appId.Trim())}";
+            options.OpenApiRoutePattern = "/openapi/customer-data-v1.json";
         });
 
         return endpoints;

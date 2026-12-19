@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Maguire.Platform.Application.Contracts;
 using Maguire.Platform.Application.Ports;
 using Maguire.Platform.Domain.Entities;
@@ -9,10 +10,84 @@ namespace Maguire.Platform.Application.Services;
 public sealed class PlatformAuthService(
     IPlatformRepository repository,
     IPasswordHasher passwordHasher,
-    ITokenService tokenService)
+    ITokenService tokenService,
+    TimeProvider? timeProvider = null,
+    TimeSpan? userStateCacheTtl = null)
 {
     private const string DummyPasswordSalt = "AAAAAAAAAAAAAAAAAAAAAA==";
     private const string DummyPasswordHash = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+
+    private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
+    private readonly TimeSpan _userStateCacheTtl = userStateCacheTtl ?? TimeSpan.FromSeconds(5);
+    private readonly ConcurrentDictionary<string, CachedUserState> _userStateCache = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, long> _userInvalidationVersions = new(StringComparer.Ordinal);
+
+    private sealed record CachedUserState(PlatformUser? User, DateTimeOffset ExpiresAtUtc, long Version);
+
+    public async Task<PlatformPrincipal?> ResolveActivePrincipalAsync(
+        PlatformPrincipal tokenPrincipal,
+        CancellationToken ct = default)
+    {
+        DateTimeOffset now = _timeProvider.GetUtcNow();
+        long currentVersion = _userInvalidationVersions.GetValueOrDefault(tokenPrincipal.UserId, 0L);
+        PlatformUser? user;
+        if (_userStateCache.TryGetValue(tokenPrincipal.UserId, out CachedUserState? cached) &&
+            cached.Version == currentVersion &&
+            now < cached.ExpiresAtUtc)
+        {
+            user = cached.User;
+        }
+        else
+        {
+            long versionBeforeRead = _userInvalidationVersions.GetValueOrDefault(tokenPrincipal.UserId, 0L);
+            user = await repository.GetUserByIdAsync(tokenPrincipal.UserId, ct).ConfigureAwait(false);
+            long versionAfterRead = _userInvalidationVersions.GetValueOrDefault(tokenPrincipal.UserId, 0L);
+            if (versionAfterRead == versionBeforeRead)
+            {
+                _userStateCache[tokenPrincipal.UserId] = new CachedUserState(
+                    user,
+                    _timeProvider.GetUtcNow().Add(_userStateCacheTtl),
+                    versionBeforeRead);
+            }
+            else
+            {
+                // An invalidation raced with our DB read — re-read once so this caller gets fresh state without caching a stale snapshot!
+                long retryVersion = _userInvalidationVersions.GetValueOrDefault(tokenPrincipal.UserId, 0L);
+                user = await repository.GetUserByIdAsync(tokenPrincipal.UserId, ct).ConfigureAwait(false);
+                if (_userInvalidationVersions.GetValueOrDefault(tokenPrincipal.UserId, 0L) == retryVersion)
+                {
+                    _userStateCache[tokenPrincipal.UserId] = new CachedUserState(
+                        user,
+                        _timeProvider.GetUtcNow().Add(_userStateCacheTtl),
+                        retryVersion);
+                }
+            }
+        }
+
+        if (user is null || !user.IsActive)
+        {
+            return null;
+        }
+
+        IReadOnlySet<string> livePermissions = PlatformRolePermissions.GetPermissions(user.Role);
+        return new PlatformPrincipal(
+            user.UserId,
+            user.Username,
+            user.Role,
+            user.TenantId,
+            livePermissions,
+            user.DisplayName);
+    }
+
+    public void InvalidateUserCache(string userId)
+    {
+        if (!string.IsNullOrWhiteSpace(userId))
+        {
+            string normalized = userId.Trim();
+            _userInvalidationVersions.AddOrUpdate(normalized, 1L, static (_, current) => current + 1L);
+            _userStateCache.TryRemove(normalized, out _);
+        }
+    }
 
     public async Task<IssuedTokenResult> LoginAsync(LoginRequest request, CancellationToken ct = default)
     {
@@ -81,6 +156,7 @@ public sealed class PlatformAuthService(
             CreatedAtUtc: DateTimeOffset.UtcNow);
 
         await repository.UpsertUserAsync(created, ct).ConfigureAwait(false);
+        InvalidateUserCache(created.UserId);
         await PlatformAuthorization.WriteAuditAsync(
             repository,
             actor,
@@ -136,6 +212,7 @@ public sealed class PlatformAuthService(
         try
         {
             await repository.UpsertUserAsync(user, ct).ConfigureAwait(false);
+            InvalidateUserCache(user.UserId);
         }
         catch (PlatformConflictException)
         {
@@ -154,5 +231,6 @@ public sealed class PlatformAuthService(
             user.DisplayName,
             user.Role.ToString(),
             user.TenantId,
-            PlatformRolePermissions.GetPermissions(user.Role).OrderBy(static p => p, StringComparer.Ordinal).ToArray());
+            PlatformRolePermissions.GetPermissions(user.Role).OrderBy(static p => p, StringComparer.Ordinal).ToArray(),
+            user.IsActive);
 }

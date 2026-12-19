@@ -290,6 +290,7 @@ public sealed class SqlSugarPlatformRepository(SqlSugarPlatformDbContext context
     {
         await context.EnsureInitializedAsync(ct).ConfigureAwait(false);
         string table = SpiderArtifactTableName();
+        string runtimeId = NormalizeRuntimeId(reservation.RuntimeId);
         bool createdNew = false;
 
         await ExecuteInTransactionAsync(async txDb =>
@@ -298,20 +299,21 @@ public sealed class SqlSugarPlatformRepository(SqlSugarPlatformDbContext context
             {
                 await txDb.Ado.ExecuteCommandAsync(
                     "SELECT pg_advisory_xact_lock(hashtext(@lockKey));",
-                    new SugarParameter[] { new("@lockKey", $"platform.spider_pkg::{reservation.PackageId}") }).ConfigureAwait(false);
+                    new SugarParameter[] { new("@lockKey", $"platform.spider_pkg::{runtimeId}::{reservation.PackageId}") }).ConfigureAwait(false);
             }
 
             List<string> otherTenants = await txDb.Ado.SqlQueryAsync<string>(
-                $"SELECT tenantid FROM {table} WHERE (packageid = @packageid OR artifactid = @artifactid) AND tenantid <> @tenantid LIMIT 1;",
+                $"SELECT tenantid FROM {table} WHERE runtimeid = @runtimeid AND (packageid = @packageid OR artifactid = @artifactid) AND tenantid <> @tenantid LIMIT 1;",
                 new SugarParameter[]
                 {
+                    new("@runtimeid", runtimeId),
                     new("@packageid", reservation.PackageId),
                     new("@artifactid", reservation.ArtifactId),
                     new("@tenantid", reservation.TenantId),
                 }).ConfigureAwait(false);
             if (otherTenants.Count > 0)
             {
-                throw new PlatformForbiddenException($"Spider package '{reservation.PackageId}' belongs to another tenant.");
+                throw new PlatformForbiddenException($"Spider package '{reservation.PackageId}' on runtime '{runtimeId}' belongs to another tenant.");
             }
 
             int inserted = await txDb.Ado.ExecuteCommandAsync(
@@ -329,6 +331,7 @@ public sealed class SqlSugarPlatformRepository(SqlSugarPlatformDbContext context
                 BuildSpiderArtifactParameters(
                     reservation with
                     {
+                        RuntimeId = runtimeId,
                         LifecycleState = "Reserving",
                         IsDefaultActive = false,
                         Revision = 0,
@@ -421,33 +424,69 @@ public sealed class SqlSugarPlatformRepository(SqlSugarPlatformDbContext context
     public async Task UpsertRunBindingAsync(ManagedRunBinding binding, CancellationToken ct = default)
     {
         await context.EnsureInitializedAsync(ct).ConfigureAwait(false);
-        PlatformRunRegistryRow row = new()
-        {
-            RunId = binding.RunId,
-            TenantId = binding.TenantId,
-            SolutionId = binding.SolutionId,
-            SpiderId = binding.SpiderId,
-            SpiderVersion = binding.SpiderVersion,
-            DataSourceId = binding.DataSourceId,
-            State = binding.State,
-            IsInputSealed = binding.IsInputSealed,
-            CreatedBy = binding.CreatedBy,
-            CreatedAtUtc = SqlSugarEcommerceResultRepository.ToStorageUtcTimestamp(binding.CreatedAtUtc),
-            UpdatedAtUtc = SqlSugarEcommerceResultRepository.ToStorageUtcTimestamp(binding.UpdatedAtUtc),
-            RuntimeId = string.IsNullOrWhiteSpace(binding.RuntimeId) ? "default" : binding.RuntimeId,
-            SourceKind = binding.SourceKind,
-            PlanId = binding.PlanId,
-        };
-        await ExecuteWriteAsync(
-            () => context.Db.Storageable(row).ExecuteCommandAsync(ct),
+        string runtimeId = NormalizeRuntimeId(binding.RuntimeId);
+        string bindingKey = BuildRuntimeBindingKey(runtimeId, binding.RunId);
+        string table = RunRegistryTableName();
+        DateTime createdUtc = SqlSugarEcommerceResultRepository.ToStorageUtcTimestamp(binding.CreatedAtUtc);
+        DateTime updatedUtc = SqlSugarEcommerceResultRepository.ToStorageUtcTimestamp(binding.UpdatedAtUtc);
+
+        int rows = await ExecuteWriteWithResultAsync(
+            () => context.Db.Ado.ExecuteCommandAsync(
+                $"""
+                INSERT INTO {table} (
+                    bindingkey, runid, tenantid, solutionid, spiderid, spiderversion, datasourceid,
+                    state, isinputsealed, createdby, createdatutc, updatedatutc, runtimeid, sourcekind, planid)
+                VALUES (
+                    @bindingkey, @runid, @tenantid, @solutionid, @spiderid, @spiderversion, @datasourceid,
+                    @state, @isinputsealed, @createdby, @createdatutc, @updatedatutc, @runtimeid, @sourcekind, @planid)
+                ON CONFLICT (bindingkey) DO UPDATE
+                SET solutionid = EXCLUDED.solutionid,
+                    spiderid = EXCLUDED.spiderid,
+                    spiderversion = EXCLUDED.spiderversion,
+                    datasourceid = EXCLUDED.datasourceid,
+                    state = EXCLUDED.state,
+                    isinputsealed = EXCLUDED.isinputsealed,
+                    updatedatutc = EXCLUDED.updatedatutc,
+                    sourcekind = EXCLUDED.sourcekind,
+                    planid = EXCLUDED.planid
+                WHERE {table}.tenantid = EXCLUDED.tenantid;
+                """,
+                new SugarParameter[]
+                {
+                    new("@bindingkey", bindingKey),
+                    new("@runid", binding.RunId.Trim()),
+                    new("@tenantid", binding.TenantId),
+                    new("@solutionid", binding.SolutionId),
+                    new("@spiderid", binding.SpiderId),
+                    new("@spiderversion", binding.SpiderVersion),
+                    NullableStringParam("@datasourceid", binding.DataSourceId),
+                    new("@state", binding.State),
+                    new("@isinputsealed", binding.IsInputSealed, System.Data.DbType.Boolean),
+                    new("@createdby", binding.CreatedBy),
+                    new("@createdatutc", createdUtc),
+                    new("@updatedatutc", updatedUtc),
+                    new("@runtimeid", runtimeId),
+                    NullableStringParam("@sourcekind", binding.SourceKind),
+                    NullableStringParam("@planid", binding.PlanId),
+                }),
             ct).ConfigureAwait(false);
+
+        if (rows == 0)
+        {
+            throw new PlatformForbiddenException($"Run '{binding.RunId}' on runtime '{runtimeId}' belongs to another tenant.");
+        }
     }
 
-    public async Task<ManagedRunBinding?> GetRunBindingAsync(string runId, CancellationToken ct = default)
+    public Task<ManagedRunBinding?> GetRunBindingAsync(string runId, CancellationToken ct = default) =>
+        GetRunBindingAsync(PlatformRuntimeContext.CurrentRuntimeId, runId, ct);
+
+    public async Task<ManagedRunBinding?> GetRunBindingAsync(string runtimeId, string runId, CancellationToken ct = default)
     {
         await context.EnsureInitializedAsync(ct).ConfigureAwait(false);
+        string rt = NormalizeRuntimeId(runtimeId);
+        string bindingKey = BuildRuntimeBindingKey(rt, runId);
         PlatformRunRegistryRow? row = await context.Db.Queryable<PlatformRunRegistryRow>()
-            .Where(r => r.RunId == runId)
+            .Where(r => r.BindingKey == bindingKey || (r.RuntimeId == rt && r.RunId == runId))
             .FirstAsync(ct)
             .ConfigureAwait(false);
         return row is null ? null : ToDomain(row);
@@ -461,7 +500,7 @@ public sealed class SqlSugarPlatformRepository(SqlSugarPlatformDbContext context
             return [];
         }
 
-        string rt = string.IsNullOrWhiteSpace(runtimeId) ? "default" : runtimeId.Trim();
+        string rt = NormalizeRuntimeId(runtimeId);
         string[] ids = runIds.Distinct(StringComparer.Ordinal).ToArray();
         List<PlatformRunRegistryRow> rows = await context.Db.Queryable<PlatformRunRegistryRow>()
             .Where(r => r.RuntimeId == rt && ids.Contains(r.RunId))
@@ -470,10 +509,19 @@ public sealed class SqlSugarPlatformRepository(SqlSugarPlatformDbContext context
         return rows.Select(ToDomain).ToArray();
     }
 
-    public async Task<IReadOnlyList<ManagedRunBinding>> ListRunBindingsAsync(string? tenantId, int limit, CancellationToken ct = default)
+    public Task<IReadOnlyList<ManagedRunBinding>> ListRunBindingsAsync(string? tenantId, int limit, CancellationToken ct = default) =>
+        ListRunBindingsAsync(null, tenantId, limit, ct);
+
+    public async Task<IReadOnlyList<ManagedRunBinding>> ListRunBindingsAsync(string? runtimeId, string? tenantId, int limit, CancellationToken ct = default)
     {
         await context.EnsureInitializedAsync(ct).ConfigureAwait(false);
         var query = context.Db.Queryable<PlatformRunRegistryRow>();
+        if (!string.IsNullOrWhiteSpace(runtimeId))
+        {
+            string rt = runtimeId.Trim();
+            query = query.Where(r => r.RuntimeId == rt);
+        }
+
         if (!string.IsNullOrWhiteSpace(tenantId))
         {
             query = query.Where(r => r.TenantId == tenantId);
@@ -490,31 +538,96 @@ public sealed class SqlSugarPlatformRepository(SqlSugarPlatformDbContext context
     public async Task UpsertPlanBindingAsync(ManagedPlanBinding binding, CancellationToken ct = default)
     {
         await context.EnsureInitializedAsync(ct).ConfigureAwait(false);
-        PlatformPlanRegistryRow row = new()
+        string runtimeId = NormalizeRuntimeId(binding.RuntimeId);
+        string bindingKey = BuildRuntimeBindingKey(runtimeId, binding.PlanId);
+        string table = PlanRegistryTableName();
+        DateTime createdUtc = SqlSugarEcommerceResultRepository.ToStorageUtcTimestamp(binding.CreatedAtUtc);
+        DateTime updatedUtc = SqlSugarEcommerceResultRepository.ToStorageUtcTimestamp(binding.UpdatedAtUtc);
+
+        int rows = await ExecuteWriteWithResultAsync(
+            () => context.Db.Ado.ExecuteCommandAsync(
+                $"""
+                INSERT INTO {table} (
+                    bindingkey, planid, tenantid, spiderid, datasourceid, targetoperation,
+                    createdby, createdatutc, updatedatutc, runtimeid)
+                VALUES (
+                    @bindingkey, @planid, @tenantid, @spiderid, @datasourceid, @targetoperation,
+                    @createdby, @createdatutc, @updatedatutc, @runtimeid)
+                ON CONFLICT (bindingkey) DO UPDATE
+                SET spiderid = EXCLUDED.spiderid,
+                    datasourceid = EXCLUDED.datasourceid,
+                    targetoperation = EXCLUDED.targetoperation,
+                    updatedatutc = EXCLUDED.updatedatutc
+                WHERE {table}.tenantid = EXCLUDED.tenantid;
+                """,
+                new SugarParameter[]
+                {
+                    new("@bindingkey", bindingKey),
+                    new("@planid", binding.PlanId.Trim()),
+                    new("@tenantid", binding.TenantId),
+                    new("@spiderid", binding.SpiderId),
+                    NullableStringParam("@datasourceid", binding.DataSourceId),
+                    NullableStringParam("@targetoperation", binding.TargetOperation),
+                    new("@createdby", binding.CreatedBy),
+                    new("@createdatutc", createdUtc),
+                    new("@updatedatutc", updatedUtc),
+                    new("@runtimeid", runtimeId),
+                }),
+            ct).ConfigureAwait(false);
+
+        if (rows == 0)
         {
-            PlanId = binding.PlanId,
-            TenantId = binding.TenantId,
-            SpiderId = binding.SpiderId,
-            DataSourceId = binding.DataSourceId,
-            TargetOperation = binding.TargetOperation,
-            CreatedBy = binding.CreatedBy,
-            CreatedAtUtc = SqlSugarEcommerceResultRepository.ToStorageUtcTimestamp(binding.CreatedAtUtc),
-            UpdatedAtUtc = SqlSugarEcommerceResultRepository.ToStorageUtcTimestamp(binding.UpdatedAtUtc),
-            RuntimeId = string.IsNullOrWhiteSpace(binding.RuntimeId) ? "default" : binding.RuntimeId,
+            throw new PlatformForbiddenException($"Plan '{binding.PlanId}' on runtime '{runtimeId}' belongs to another tenant.");
+        }
+    }
+
+    public Task<ManagedPlanBinding?> GetPlanBindingAsync(string planId, CancellationToken ct = default) =>
+        GetPlanBindingAsync(PlatformRuntimeContext.CurrentRuntimeId, planId, ct);
+
+    public async Task<ManagedPlanBinding?> GetPlanBindingAsync(string runtimeId, string planId, CancellationToken ct = default)
+    {
+        await context.EnsureInitializedAsync(ct).ConfigureAwait(false);
+        string rt = NormalizeRuntimeId(runtimeId);
+        string bindingKey = BuildRuntimeBindingKey(rt, planId);
+        PlatformPlanRegistryRow? row = await context.Db.Queryable<PlatformPlanRegistryRow>()
+            .Where(p => p.BindingKey == bindingKey || (p.RuntimeId == rt && p.PlanId == planId))
+            .FirstAsync(ct)
+            .ConfigureAwait(false);
+        return row is null ? null : ToDomain(row);
+    }
+
+    public async Task<MonitoringSettingsRecord?> GetMonitoringSettingsAsync(CancellationToken ct = default)
+    {
+        await context.EnsureInitializedAsync(ct).ConfigureAwait(false);
+        PlatformMonitoringSettingsRow? row = await context.Db.Queryable<PlatformMonitoringSettingsRow>()
+            .Where(s => s.SettingsKey == "global")
+            .FirstAsync(ct)
+            .ConfigureAwait(false);
+        return row is null
+            ? null
+            : new MonitoringSettingsRecord(
+                row.MetricSamplingEnabled,
+                row.SamplingIntervalSeconds,
+                row.MetricRetentionDays,
+                row.ShortCacheTtlSeconds,
+                AsUtcOffset(row.UpdatedAtUtc));
+    }
+
+    public async Task UpsertMonitoringSettingsAsync(MonitoringSettingsRecord settings, CancellationToken ct = default)
+    {
+        await context.EnsureInitializedAsync(ct).ConfigureAwait(false);
+        PlatformMonitoringSettingsRow row = new()
+        {
+            SettingsKey = "global",
+            MetricSamplingEnabled = settings.MetricSamplingEnabled,
+            SamplingIntervalSeconds = Math.Clamp(settings.SamplingIntervalSeconds, 10, 3600),
+            MetricRetentionDays = Math.Clamp(settings.MetricRetentionDays, 1, 365),
+            ShortCacheTtlSeconds = Math.Clamp(settings.ShortCacheTtlSeconds, 1, 10),
+            UpdatedAtUtc = SqlSugarEcommerceResultRepository.ToStorageUtcTimestamp(settings.UpdatedAtUtc),
         };
         await ExecuteWriteAsync(
             () => context.Db.Storageable(row).ExecuteCommandAsync(ct),
             ct).ConfigureAwait(false);
-    }
-
-    public async Task<ManagedPlanBinding?> GetPlanBindingAsync(string planId, CancellationToken ct = default)
-    {
-        await context.EnsureInitializedAsync(ct).ConfigureAwait(false);
-        PlatformPlanRegistryRow? row = await context.Db.Queryable<PlatformPlanRegistryRow>()
-            .Where(p => p.PlanId == planId)
-            .FirstAsync(ct)
-            .ConfigureAwait(false);
-        return row is null ? null : ToDomain(row);
     }
 
     public async Task<IReadOnlyList<ManagedPlanBinding>> ListPlanBindingsAsync(string? runtimeId, string? tenantId, CancellationToken ct = default)
@@ -843,15 +956,7 @@ public sealed class SqlSugarPlatformRepository(SqlSugarPlatformDbContext context
             try
             {
                 T result = await action(txContext).ConfigureAwait(false);
-                if (txContext.AbortedByDuplicateInbox)
-                {
-                    await txDb.Ado.RollbackTranAsync().ConfigureAwait(false);
-                }
-                else
-                {
-                    await txDb.Ado.CommitTranAsync().ConfigureAwait(false);
-                }
-
+                await txDb.Ado.CommitTranAsync().ConfigureAwait(false);
                 return result;
             }
             catch
@@ -1009,11 +1114,23 @@ public sealed class SqlSugarPlatformRepository(SqlSugarPlatformDbContext context
     private string SpiderArtifactTableName() =>
         context.Provider == PlatformDbProvider.PostgreSql ? "platform.spider_artifacts" : "platform_spider_artifact";
 
+    private string RunRegistryTableName() =>
+        context.Provider == PlatformDbProvider.PostgreSql ? "platform.run_registry" : "platform_run_registry";
+
+    private string PlanRegistryTableName() =>
+        context.Provider == PlatformDbProvider.PostgreSql ? "platform.plan_registry" : "platform_plan_registry";
+
     private string AlertRuleTableName() =>
         context.Provider == PlatformDbProvider.PostgreSql ? "platform.alert_rules" : "platform_alert_rule";
 
     private string MetricBucketTableName() =>
         context.Provider == PlatformDbProvider.PostgreSql ? "platform.metric_buckets" : "platform_metric_bucket";
+
+    private static string NormalizeRuntimeId(string? runtimeId) =>
+        string.IsNullOrWhiteSpace(runtimeId) ? PlatformRuntimeContext.DefaultRuntimeId : runtimeId.Trim();
+
+    private static string BuildRuntimeBindingKey(string runtimeId, string entityId) =>
+        $"{NormalizeRuntimeId(runtimeId)}::{entityId.Trim()}";
 
     private static bool IsUncommittedDataSourceReservation(PlatformDataSourceRow row) =>
         row.PolicyRevision == 0 && !row.IsActive && string.Equals(row.Name, "__reserving__", StringComparison.Ordinal);
@@ -1036,7 +1153,7 @@ public sealed class SqlSugarPlatformRepository(SqlSugarPlatformDbContext context
             new("@registeredby", artifact.RegisteredBy),
             new("@createdatutc", SqlSugarEcommerceResultRepository.ToStorageUtcTimestamp(artifact.CreatedAtUtc)),
             new("@updatedatutc", SqlSugarEcommerceResultRepository.ToStorageUtcTimestamp(artifact.UpdatedAtUtc)),
-            new("@runtimeid", string.IsNullOrWhiteSpace(artifact.RuntimeId) ? "default" : artifact.RuntimeId),
+            new("@runtimeid", NormalizeRuntimeId(artifact.RuntimeId)),
             new("@spideridsjson", JsonSerializer.Serialize(
                 artifact.SpiderIds is { Count: > 0 }
                     ? artifact.SpiderIds
@@ -1065,8 +1182,6 @@ public sealed class SqlSugarPlatformRepository(SqlSugarPlatformDbContext context
 
     private sealed class SqlSugarWebhookTransactionContext(ISqlSugarClient txDb, PlatformDbProvider provider) : IWebhookTransactionContext
     {
-        public bool AbortedByDuplicateInbox { get; private set; }
-
         public async Task<bool> TryInsertInboxAsync(
             string inboxId,
             string eventId,
@@ -1074,32 +1189,29 @@ public sealed class SqlSugarPlatformRepository(SqlSugarPlatformDbContext context
             string tenantId,
             CancellationToken ct = default)
         {
-            bool exists = await txDb.Queryable<PlatformWebhookInboxRow>()
-                .Where(w => w.InboxId == inboxId)
-                .AnyAsync(ct)
-                .ConfigureAwait(false);
-            if (exists)
-            {
-                return false;
-            }
+            DateTime receivedAtUtc = SqlSugarEcommerceResultRepository.ToStorageUtcTimestamp(DateTimeOffset.UtcNow);
+            string sql = provider == PlatformDbProvider.PostgreSql
+                ? """
+                  INSERT INTO platform.webhook_inbox (inboxid, eventid, eventtype, tenantid, receivedatutc)
+                  VALUES (@inboxid, @eventid, @eventtype, @tenantid, @receivedatutc)
+                  ON CONFLICT (inboxid) DO NOTHING;
+                  """
+                : """
+                  INSERT OR IGNORE INTO platform_webhook_inbox (inboxid, eventid, eventtype, tenantid, receivedatutc)
+                  VALUES (@inboxid, @eventid, @eventtype, @tenantid, @receivedatutc);
+                  """;
 
-            try
-            {
-                await txDb.Insertable(new PlatformWebhookInboxRow
+            int affected = await txDb.Ado.ExecuteCommandAsync(
+                sql,
+                new SugarParameter[]
                 {
-                    InboxId = inboxId,
-                    EventId = eventId,
-                    EventType = eventType,
-                    TenantId = tenantId,
-                    ReceivedAtUtc = SqlSugarEcommerceResultRepository.ToStorageUtcTimestamp(DateTimeOffset.UtcNow),
-                }).ExecuteCommandAsync(ct).ConfigureAwait(false);
-                return true;
-            }
-            catch (Exception ex) when (IsUniqueConstraintViolation(ex))
-            {
-                AbortedByDuplicateInbox = true;
-                return false;
-            }
+                    new("@inboxid", inboxId),
+                    new("@eventid", eventId),
+                    new("@eventtype", eventType),
+                    new("@tenantid", tenantId),
+                    new("@receivedatutc", receivedAtUtc),
+                }).ConfigureAwait(false);
+            return affected > 0;
         }
 
         public Task<MonotonicProductUpsertOutcome> UpsertMonotonicProductSnapshotAsync(

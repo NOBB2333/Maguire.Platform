@@ -43,6 +43,7 @@ public sealed class SqlSugarPlatformDbContext : IDisposable
         typeof(PlatformApiQuotaUsageRow),
         typeof(PlatformApiIdempotencyRow),
         typeof(PlatformApiCallLogRow),
+        typeof(PlatformMonitoringSettingsRow),
     ];
 
     private static readonly Type[] EcommerceEntityTypes =
@@ -57,11 +58,19 @@ public sealed class SqlSugarPlatformDbContext : IDisposable
         new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase)
         {
             ["platform_spider_artifact"] = new(StringComparer.OrdinalIgnoreCase) { "runtimeid", "spideridsjson" },
-            ["platform_run_registry"] = new(StringComparer.OrdinalIgnoreCase) { "runtimeid", "sourcekind", "planid" },
-            ["platform_plan_registry"] = new(StringComparer.OrdinalIgnoreCase) { "runtimeid" },
+            ["platform_run_registry"] = new(StringComparer.OrdinalIgnoreCase) { "bindingkey", "runtimeid", "sourcekind", "planid" },
+            ["platform_plan_registry"] = new(StringComparer.OrdinalIgnoreCase) { "bindingkey", "runtimeid" },
             ["platform_alert_rule"] = new(StringComparer.OrdinalIgnoreCase) { "runtimeid", "windowseconds", "distincttargetsonly" },
             ["platform_alert_incident"] = new(StringComparer.OrdinalIgnoreCase) { "runtimeid", "targetkey", "status", "occurrencecount", "firstoccurredatutc", "lastoccurredatutc", "acknowledgedby", "acknowledgedatutc", "resolvedatutc" },
             ["platform_audit_log"] = new(StringComparer.OrdinalIgnoreCase) { "runtimeid" },
+        };
+
+    // Legacy single-runtime primary keys before surrogate BindingKey (RuntimeId::EntityId) upgrade.
+    private static readonly IReadOnlyDictionary<string, string[]> LegacyPrimaryKeyFallback =
+        new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["platform_run_registry"] = ["runid"],
+            ["platform_plan_registry"] = ["planid"],
         };
 
     private static readonly IReadOnlyDictionary<string, string> PgSchemaTableMap = new Dictionary<string, string>(StringComparer.Ordinal)
@@ -86,6 +95,7 @@ public sealed class SqlSugarPlatformDbContext : IDisposable
         ["platform_api_quota_usage"] = "platform.api_quota_usage",
         ["platform_api_idempotency"] = "platform.api_idempotency",
         ["platform_api_call_log"] = "platform.api_call_logs",
+        ["platform_monitoring_settings"] = "platform.monitoring_settings",
         ["ecommerce_product_snapshot"] = "ecommerce.product_snapshot",
         ["ecommerce_price_history"] = "ecommerce.price_history",
     };
@@ -496,6 +506,9 @@ public sealed class SqlSugarPlatformDbContext : IDisposable
                     await Db.Ado.ExecuteCommandAsync(
                         "PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;",
                         Array.Empty<SugarParameter>()).ConfigureAwait(false);
+                    // Upgrade legacy SQLite run/plan registry tables BEFORE InitTables so SqlSugar never attempts an unsupported ALTER TABLE ADD PRIMARY KEY!
+                    await UpgradeSqliteRunRegistryToBindingKeyIfLegacyAsync(Db).ConfigureAwait(false);
+                    await UpgradeSqlitePlanRegistryToBindingKeyIfLegacyAsync(Db).ConfigureAwait(false);
                     Db.CodeFirst.InitTables(ActiveEntityTypes);
                     await EnsureSqliteAdditiveColumnsAndIndexesAsync(Db).ConfigureAwait(false);
                     await Db.Ado.ExecuteCommandAsync(
@@ -610,8 +623,15 @@ public sealed class SqlSugarPlatformDbContext : IDisposable
                 Array.Empty<SugarParameter>()).ConfigureAwait(false);
         }
 
+        await UpgradePgTableToRuntimeBindingKeyAsync(tx, "platform", "run_registry", "runid").ConfigureAwait(false);
+        await UpgradePgTableToRuntimeBindingKeyAsync(tx, "platform", "plan_registry", "planid").ConfigureAwait(false);
+
         await tx.Ado.ExecuteCommandAsync(
             """
+            CREATE UNIQUE INDEX IF NOT EXISTS ux_platform_run_registry_runtime_run
+                ON platform.run_registry (runtimeid, runid);
+            CREATE UNIQUE INDEX IF NOT EXISTS ux_platform_plan_registry_runtime_plan
+                ON platform.plan_registry (runtimeid, planid);
             CREATE UNIQUE INDEX IF NOT EXISTS ux_platform_metric_buckets_key
                 ON platform.metric_buckets (runtimeid, tenantid, metricname, dimensionkey, bucketstartutc);
             CREATE INDEX IF NOT EXISTS ix_platform_alert_window_events_lookup
@@ -628,6 +648,8 @@ public sealed class SqlSugarPlatformDbContext : IDisposable
                 ON platform.api_grants (appid);
             CREATE INDEX IF NOT EXISTS ix_platform_api_call_logs_lookup
                 ON platform.api_call_logs (occurredatutc, appid, endpointid);
+            CREATE INDEX IF NOT EXISTS ix_platform_api_call_logs_keyset
+                ON platform.api_call_logs (occurredatutc DESC, calllogid DESC);
             CREATE INDEX IF NOT EXISTS ix_platform_api_call_logs_req
                 ON platform.api_call_logs (requestid);
             CREATE INDEX IF NOT EXISTS ix_platform_api_call_logs_runtime_tenant
@@ -636,7 +658,54 @@ public sealed class SqlSugarPlatformDbContext : IDisposable
             Array.Empty<SugarParameter>()).ConfigureAwait(false);
     }
 
-    private static async Task EnsureSqliteAdditiveColumnsAndIndexesAsync(ISqlSugarClient db)
+    private static async Task UpgradePgTableToRuntimeBindingKeyAsync(
+        SqlSugarClient tx,
+        string schema,
+        string table,
+        string entityIdColumn)
+    {
+        string qualified = $"{QuoteIdent(schema)}.{QuoteIdent(table)}";
+        List<PgColumnInfo> cols = await QueryPgColumnsAsync(tx, schema, table).ConfigureAwait(false);
+        bool hasBindingKey = cols.Any(static c => string.Equals(c.ColumnName, "bindingkey", StringComparison.OrdinalIgnoreCase));
+        if (!hasBindingKey)
+        {
+            await tx.Ado.ExecuteCommandAsync(
+                $"ALTER TABLE {qualified} ADD COLUMN IF NOT EXISTS bindingkey VARCHAR(200);",
+                Array.Empty<SugarParameter>()).ConfigureAwait(false);
+            await tx.Ado.ExecuteCommandAsync(
+                $"UPDATE {qualified} SET bindingkey = COALESCE(NULLIF(TRIM(runtimeid), ''), 'default') || '::' || {QuoteIdent(entityIdColumn)} WHERE bindingkey IS NULL OR bindingkey = '';",
+                Array.Empty<SugarParameter>()).ConfigureAwait(false);
+            await tx.Ado.ExecuteCommandAsync(
+                $"ALTER TABLE {qualified} ALTER COLUMN bindingkey SET NOT NULL;",
+                Array.Empty<SugarParameter>()).ConfigureAwait(false);
+        }
+
+        List<string> currentPk = await QueryPrimaryKeyColumnsAsync(tx, schema, table).ConfigureAwait(false);
+        if (!currentPk.SequenceEqual(["bindingkey"], StringComparer.OrdinalIgnoreCase))
+        {
+            List<string> pkNames = await tx.Ado.SqlQueryAsync<string>(
+                """
+                SELECT conname
+                FROM pg_constraint
+                WHERE conrelid = to_regclass(@qual)
+                  AND contype = 'p';
+                """,
+                new SugarParameter[] { new("@qual", qualified) }).ConfigureAwait(false);
+
+            foreach (string pkName in pkNames)
+            {
+                await tx.Ado.ExecuteCommandAsync(
+                    $"ALTER TABLE {qualified} DROP CONSTRAINT {QuoteIdent(pkName)};",
+                    Array.Empty<SugarParameter>()).ConfigureAwait(false);
+            }
+
+            await tx.Ado.ExecuteCommandAsync(
+                $"ALTER TABLE {qualified} ADD PRIMARY KEY (bindingkey);",
+                Array.Empty<SugarParameter>()).ConfigureAwait(false);
+        }
+    }
+
+    private async Task EnsureSqliteAdditiveColumnsAndIndexesAsync(ISqlSugarClient db)
     {
         Dictionary<string, HashSet<string>> tableColumns = new(StringComparer.OrdinalIgnoreCase);
         foreach ((_, string sqliteTable, string column, _, string sqliteDef) in AdditiveColumnDefinitions)
@@ -661,6 +730,10 @@ public sealed class SqlSugarPlatformDbContext : IDisposable
 
         await db.Ado.ExecuteCommandAsync(
             """
+            CREATE UNIQUE INDEX IF NOT EXISTS ux_platform_run_registry_runtime_run
+                ON platform_run_registry (runtimeid, runid);
+            CREATE UNIQUE INDEX IF NOT EXISTS ux_platform_plan_registry_runtime_plan
+                ON platform_plan_registry (runtimeid, planid);
             CREATE UNIQUE INDEX IF NOT EXISTS ux_platform_metric_bucket_key
                 ON platform_metric_bucket (runtimeid, tenantid, metricname, dimensionkey, bucketstartutc);
             CREATE INDEX IF NOT EXISTS ix_platform_alert_window_event_lookup
@@ -677,12 +750,148 @@ public sealed class SqlSugarPlatformDbContext : IDisposable
                 ON platform_api_grant (appid);
             CREATE INDEX IF NOT EXISTS ix_platform_api_call_log_lookup
                 ON platform_api_call_log (occurredatutc, appid, endpointid);
+            CREATE INDEX IF NOT EXISTS ix_platform_api_call_log_keyset
+                ON platform_api_call_log (occurredatutc DESC, calllogid DESC);
             CREATE INDEX IF NOT EXISTS ix_platform_api_call_log_req
                 ON platform_api_call_log (requestid);
             CREATE INDEX IF NOT EXISTS ix_platform_api_call_log_runtime_tenant
                 ON platform_api_call_log (runtimeid, tenantid, occurredatutc);
             """,
             Array.Empty<SugarParameter>()).ConfigureAwait(false);
+    }
+
+    private async Task UpgradeSqliteRunRegistryToBindingKeyIfLegacyAsync(ISqlSugarClient db)
+    {
+        List<string> cols = await db.Ado.SqlQueryAsync<string>(
+            "SELECT name FROM pragma_table_info('platform_run_registry');",
+            Array.Empty<SugarParameter>()).ConfigureAwait(false);
+        if (cols.Count == 0 || cols.Contains("bindingkey", StringComparer.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        string runtimeExpr = cols.Contains("runtimeid", StringComparer.OrdinalIgnoreCase)
+            ? "COALESCE(NULLIF(TRIM(RuntimeId), ''), 'default')"
+            : "'default'";
+        string sourceKindExpr = cols.Contains("sourcekind", StringComparer.OrdinalIgnoreCase) ? "SourceKind" : "NULL";
+        string planIdExpr = cols.Contains("planid", StringComparer.OrdinalIgnoreCase) ? "PlanId" : "NULL";
+
+        using SqlSugarClient tx = CreateTransactionalClient();
+        await tx.Ado.ExecuteCommandAsync("PRAGMA busy_timeout=5000;", Array.Empty<SugarParameter>()).ConfigureAwait(false);
+        await tx.Ado.BeginTranAsync().ConfigureAwait(false);
+        try
+        {
+            await tx.Ado.ExecuteCommandAsync(
+                $"""
+                DROP TABLE IF EXISTS platform_run_registry__u5_new;
+                CREATE TABLE platform_run_registry__u5_new (
+                    BindingKey TEXT PRIMARY KEY NOT NULL,
+                    RunId TEXT NOT NULL,
+                    TenantId TEXT NOT NULL,
+                    SolutionId TEXT NOT NULL,
+                    SpiderId TEXT NOT NULL,
+                    SpiderVersion TEXT NOT NULL,
+                    DataSourceId TEXT NULL,
+                    State TEXT NOT NULL,
+                    IsInputSealed INTEGER NOT NULL,
+                    CreatedBy TEXT NOT NULL,
+                    CreatedAtUtc TEXT NOT NULL,
+                    UpdatedAtUtc TEXT NOT NULL,
+                    RuntimeId TEXT NOT NULL DEFAULT 'default',
+                    SourceKind TEXT NULL,
+                    PlanId TEXT NULL
+                );
+                INSERT INTO platform_run_registry__u5_new (
+                    BindingKey, RunId, TenantId, SolutionId, SpiderId, SpiderVersion, DataSourceId,
+                    State, IsInputSealed, CreatedBy, CreatedAtUtc, UpdatedAtUtc, RuntimeId, SourceKind, PlanId)
+                SELECT
+                    {runtimeExpr} || '::' || TRIM(RunId),
+                    TRIM(RunId), TenantId, SolutionId, SpiderId, SpiderVersion, DataSourceId,
+                    State, IsInputSealed, CreatedBy, CreatedAtUtc, UpdatedAtUtc,
+                    {runtimeExpr}, {sourceKindExpr}, {planIdExpr}
+                FROM platform_run_registry;
+                DROP TABLE platform_run_registry;
+                ALTER TABLE platform_run_registry__u5_new RENAME TO platform_run_registry;
+                """,
+                Array.Empty<SugarParameter>()).ConfigureAwait(false);
+            await tx.Ado.CommitTranAsync().ConfigureAwait(false);
+        }
+        catch
+        {
+            try
+            {
+                await tx.Ado.RollbackTranAsync().ConfigureAwait(false);
+            }
+            catch
+            {
+            }
+
+            throw;
+        }
+    }
+
+    private async Task UpgradeSqlitePlanRegistryToBindingKeyIfLegacyAsync(ISqlSugarClient db)
+    {
+        List<string> cols = await db.Ado.SqlQueryAsync<string>(
+            "SELECT name FROM pragma_table_info('platform_plan_registry');",
+            Array.Empty<SugarParameter>()).ConfigureAwait(false);
+        if (cols.Count == 0 || cols.Contains("bindingkey", StringComparer.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        string runtimeExpr = cols.Contains("runtimeid", StringComparer.OrdinalIgnoreCase)
+            ? "COALESCE(NULLIF(TRIM(RuntimeId), ''), 'default')"
+            : "'default'";
+        string targetOpExpr = cols.Contains("targetoperation", StringComparer.OrdinalIgnoreCase) ? "TargetOperation" : "NULL";
+
+        using SqlSugarClient tx = CreateTransactionalClient();
+        await tx.Ado.ExecuteCommandAsync("PRAGMA busy_timeout=5000;", Array.Empty<SugarParameter>()).ConfigureAwait(false);
+        await tx.Ado.BeginTranAsync().ConfigureAwait(false);
+        try
+        {
+            await tx.Ado.ExecuteCommandAsync(
+                $"""
+                DROP TABLE IF EXISTS platform_plan_registry__u5_new;
+                CREATE TABLE platform_plan_registry__u5_new (
+                    BindingKey TEXT PRIMARY KEY NOT NULL,
+                    PlanId TEXT NOT NULL,
+                    TenantId TEXT NOT NULL,
+                    SpiderId TEXT NOT NULL,
+                    DataSourceId TEXT NULL,
+                    TargetOperation TEXT NULL,
+                    CreatedBy TEXT NOT NULL,
+                    CreatedAtUtc TEXT NOT NULL,
+                    UpdatedAtUtc TEXT NOT NULL,
+                    RuntimeId TEXT NOT NULL DEFAULT 'default'
+                );
+                INSERT INTO platform_plan_registry__u5_new (
+                    BindingKey, PlanId, TenantId, SpiderId, DataSourceId, TargetOperation,
+                    CreatedBy, CreatedAtUtc, UpdatedAtUtc, RuntimeId)
+                SELECT
+                    {runtimeExpr} || '::' || TRIM(PlanId),
+                    TRIM(PlanId), TenantId, SpiderId, DataSourceId, {targetOpExpr},
+                    CreatedBy, CreatedAtUtc, UpdatedAtUtc,
+                    {runtimeExpr}
+                FROM platform_plan_registry;
+                DROP TABLE platform_plan_registry;
+                ALTER TABLE platform_plan_registry__u5_new RENAME TO platform_plan_registry;
+                """,
+                Array.Empty<SugarParameter>()).ConfigureAwait(false);
+            await tx.Ado.CommitTranAsync().ConfigureAwait(false);
+        }
+        catch
+        {
+            try
+            {
+                await tx.Ado.RollbackTranAsync().ConfigureAwait(false);
+            }
+            catch
+            {
+            }
+
+            throw;
+        }
     }
 
     private static (List<EntityColumnExpectation> Columns, List<string> PrimaryKeyColumns) ResolveExpectedEntitySchema(
@@ -760,6 +969,11 @@ public sealed class SqlSugarPlatformDbContext : IDisposable
                 {
                     pks.Add(colName);
                 }
+            }
+
+            if (pks.Count == 0 && LegacyPrimaryKeyFallback.TryGetValue(legacyTable, out string[]? legacyFallbackPk))
+            {
+                pks.AddRange(legacyFallbackPk);
             }
 
             return (cols, pks);
@@ -881,7 +1095,10 @@ public sealed class SqlSugarPlatformDbContext : IDisposable
         (List<EntityColumnExpectation> expectedCols, List<string> expectedPkCols) = ResolveExpectedEntitySchema(legacyTable);
 
         List<string> newPk = await QueryPrimaryKeyColumnsAsync(migrationTx, targetSchema, targetTable).ConfigureAwait(false);
-        if (newPk.Count == 0 || !newPk.SequenceEqual(expectedPkCols, StringComparer.OrdinalIgnoreCase))
+        bool matchesExpectedPk = newPk.Count > 0 && newPk.SequenceEqual(expectedPkCols, StringComparer.OrdinalIgnoreCase);
+        bool matchesUpgradedBindingKeyPk = newPk.SequenceEqual(["bindingkey"], StringComparer.OrdinalIgnoreCase) &&
+                                           LegacyPrimaryKeyFallback.ContainsKey(legacyTable);
+        if (!matchesExpectedPk && !matchesUpgradedBindingKeyPk)
         {
             throw new InvalidOperationException(
                 $"Target table '{targetQualified}' is missing or has an incompatible primary key constraint (found=[{string.Join(",", newPk)}], expected=[{string.Join(",", expectedPkCols)}]).");

@@ -189,10 +189,7 @@ public sealed class PlatformUnitTests
         }
         finally
         {
-            if (Directory.Exists(tempDir))
-            {
-                Directory.Delete(tempDir, recursive: true);
-            }
+            PlatformTestHarness.DeleteDirectoryWithSqliteCleanup(tempDir);
         }
     }
 
@@ -509,10 +506,7 @@ public sealed class PlatformUnitTests
         }
         finally
         {
-            if (Directory.Exists(tempDir))
-            {
-                Directory.Delete(tempDir, recursive: true);
-            }
+            PlatformTestHarness.DeleteDirectoryWithSqliteCleanup(tempDir);
         }
     }
 
@@ -798,10 +792,7 @@ public sealed class PlatformUnitTests
         }
         finally
         {
-            if (Directory.Exists(tempDir))
-            {
-                Directory.Delete(tempDir, recursive: true);
-            }
+            PlatformTestHarness.DeleteDirectoryWithSqliteCleanup(tempDir);
         }
     }
 
@@ -876,10 +867,7 @@ public sealed class PlatformUnitTests
         }
         finally
         {
-            if (Directory.Exists(tempDir))
-            {
-                Directory.Delete(tempDir, recursive: true);
-            }
+            PlatformTestHarness.DeleteDirectoryWithSqliteCleanup(tempDir);
         }
     }
 
@@ -1024,10 +1012,7 @@ public sealed class PlatformUnitTests
         }
         finally
         {
-            if (Directory.Exists(tempDir))
-            {
-                Directory.Delete(tempDir, recursive: true);
-            }
+            PlatformTestHarness.DeleteDirectoryWithSqliteCleanup(tempDir);
         }
     }
 
@@ -1124,10 +1109,7 @@ public sealed class PlatformUnitTests
         }
         finally
         {
-            if (Directory.Exists(tempDir))
-            {
-                Directory.Delete(tempDir, recursive: true);
-            }
+            PlatformTestHarness.DeleteDirectoryWithSqliteCleanup(tempDir);
         }
     }
 
@@ -1209,10 +1191,7 @@ public sealed class PlatformUnitTests
         }
         finally
         {
-            if (Directory.Exists(tempDir))
-            {
-                Directory.Delete(tempDir, recursive: true);
-            }
+            PlatformTestHarness.DeleteDirectoryWithSqliteCleanup(tempDir);
         }
     }
 
@@ -1311,10 +1290,7 @@ public sealed class PlatformUnitTests
         }
         finally
         {
-            if (Directory.Exists(tempDir))
-            {
-                Directory.Delete(tempDir, recursive: true);
-            }
+            PlatformTestHarness.DeleteDirectoryWithSqliteCleanup(tempDir);
         }
     }
 
@@ -1380,10 +1356,7 @@ public sealed class PlatformUnitTests
         }
         finally
         {
-            if (Directory.Exists(tempDir))
-            {
-                Directory.Delete(tempDir, recursive: true);
-            }
+            PlatformTestHarness.DeleteDirectoryWithSqliteCleanup(tempDir);
         }
     }
 
@@ -1508,10 +1481,7 @@ public sealed class PlatformUnitTests
         }
         finally
         {
-            if (Directory.Exists(tempDir))
-            {
-                Directory.Delete(tempDir, recursive: true);
-            }
+            PlatformTestHarness.DeleteDirectoryWithSqliteCleanup(tempDir);
         }
     }
 
@@ -1607,10 +1577,7 @@ public sealed class PlatformUnitTests
         }
         finally
         {
-            if (Directory.Exists(tempDir))
-            {
-                Directory.Delete(tempDir, recursive: true);
-            }
+            PlatformTestHarness.DeleteDirectoryWithSqliteCleanup(tempDir);
         }
     }
 

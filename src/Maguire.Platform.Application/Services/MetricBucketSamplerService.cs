@@ -70,7 +70,7 @@ public sealed class MetricBucketSamplerService(
 
     private async Task<int> SampleRuntimeAsync(string runtimeId, DateTimeOffset bucketStart, CancellationToken ct)
     {
-        IRuntimeControlGateway gateway = gatewayProvider.GetGateway(runtimeId);
+        IRuntimeControlGateway gateway = await gatewayProvider.GetGatewayAsync(runtimeId, ct).ConfigureAwait(false);
         HostCapabilitiesDto caps = await gateway.GetCapabilitiesAsync(ct).ConfigureAwait(false);
         int written = 0;
 

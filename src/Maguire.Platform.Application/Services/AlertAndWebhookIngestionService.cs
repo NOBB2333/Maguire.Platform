@@ -29,7 +29,10 @@ public sealed partial class AlertAndWebhookIngestionService(
     private readonly Func<IReadOnlyList<Uri>>? _trustedCallbackUrisProvider = trustedCallbackUrisProvider;
     private readonly bool _ecommerceEnabled = ecommerceEnabled;
 
-    private IRuntimeControlGateway ActiveGateway => gatewayProvider?.CurrentGateway ?? runtimeGateway;
+    private Task<IRuntimeControlGateway> GetActiveGatewayAsync(CancellationToken ct) =>
+        gatewayProvider is not null
+            ? gatewayProvider.GetCurrentGatewayAsync(ct)
+            : Task.FromResult(runtimeGateway);
 
     public async Task<JsonElement> RegisterSubscriptionAsync(
         PlatformPrincipal actor,
@@ -51,6 +54,7 @@ public sealed partial class AlertAndWebhookIngestionService(
             throw new PlatformValidationException("Subscription Destination must be an absolute HTTP(S) URI.");
         }
 
+        IRuntimeControlGateway gw = await GetActiveGatewayAsync(ct).ConfigureAwait(false);
         IReadOnlyList<Uri> trustedUris = _trustedCallbackUrisProvider?.Invoke() ?? [];
         string effectiveSecretRef;
         if (string.IsNullOrWhiteSpace(request.SecretRef))
@@ -61,7 +65,7 @@ public sealed partial class AlertAndWebhookIngestionService(
                     "Default or reserved Platform webhook signing secret may only target the configured Platform callback URI.");
             }
 
-            await ActiveGateway.PutTenantSecretAsync(tenantId, PlatformWebhookSigningSecretRef, webhookSecret, ct).ConfigureAwait(false);
+            await gw.PutTenantSecretAsync(tenantId, PlatformWebhookSigningSecretRef, webhookSecret, ct).ConfigureAwait(false);
             effectiveSecretRef = PlatformWebhookSigningSecretRef;
         }
         else
@@ -81,7 +85,7 @@ public sealed partial class AlertAndWebhookIngestionService(
                         $"SecretRef '{normalizedRef}' uses a reserved Platform secret prefix.");
                 }
 
-                await ActiveGateway.PutTenantSecretAsync(tenantId, PlatformWebhookSigningSecretRef, webhookSecret, ct).ConfigureAwait(false);
+                await gw.PutTenantSecretAsync(tenantId, PlatformWebhookSigningSecretRef, webhookSecret, ct).ConfigureAwait(false);
                 effectiveSecretRef = PlatformWebhookSigningSecretRef;
             }
             else
@@ -90,7 +94,7 @@ public sealed partial class AlertAndWebhookIngestionService(
             }
         }
 
-        JsonElement created = await ActiveGateway.CreateSubscriptionAsync(
+        JsonElement created = await gw.CreateSubscriptionAsync(
             request.SubscriptionId.Trim(),
             tenantId,
             "Webhook",
@@ -308,11 +312,12 @@ public sealed partial class AlertAndWebhookIngestionService(
             eventSpiderId = null;
         }
 
+        string runtimeId = PlatformRuntimeContext.CurrentRuntimeId;
         string runId = TryGetString(root, "runId")?.Trim() ?? string.Empty;
         string tenantId;
         if (!string.IsNullOrWhiteSpace(runId))
         {
-            ManagedRunBinding? binding = await repository.GetRunBindingAsync(runId, ct).ConfigureAwait(false);
+            ManagedRunBinding? binding = await repository.GetRunBindingAsync(runtimeId, runId, ct).ConfigureAwait(false);
             if (binding is not null)
             {
                 if (payloadTenantId is not null && !string.Equals(payloadTenantId, binding.TenantId, StringComparison.Ordinal))
@@ -336,7 +341,6 @@ public sealed partial class AlertAndWebhookIngestionService(
                 ?? throw new PlatformValidationException("Webhook payload must include a non-empty 'tenantId'.");
         }
 
-        string runtimeId = PlatformRuntimeContext.CurrentRuntimeId;
         bool isProductEvent = _ecommerceEnabled && string.Equals(eventType, "ecommerce.product.collected", StringComparison.Ordinal);
         string? sku = null;
         string title = string.Empty;
@@ -395,7 +399,7 @@ public sealed partial class AlertAndWebhookIngestionService(
             sku = TryGetString(root, "sku");
         }
 
-        string inboxId = $"{tenantId}::{eventId}";
+        string inboxId = BuildWebhookInboxId(runtimeId, tenantId, eventId);
         string rawPayloadJson = Encoding.UTF8.GetString(bodyUtf8.Span);
         string? rootTaskId = TryGetString(root, "taskId");
 
@@ -567,6 +571,18 @@ public sealed partial class AlertAndWebhookIngestionService(
                 Sku: sku,
                 IncidentsCreated: incidentsCreated);
         }, ct).ConfigureAwait(false);
+    }
+
+    private static string BuildWebhookInboxId(string runtimeId, string tenantId, string eventId)
+    {
+        string raw = $"{runtimeId}::{tenantId}::{eventId}";
+        if (raw.Length <= 256)
+        {
+            return raw;
+        }
+
+        string hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(raw)));
+        return $"{runtimeId}:sha256:{hash}";
     }
 
     public static bool VerifyHmacSha256Signature(

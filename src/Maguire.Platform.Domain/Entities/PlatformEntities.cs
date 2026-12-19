@@ -181,3 +181,10 @@ public sealed record AlertWindowEvent(
     string DistinctEntityId,
     string EventId,
     DateTimeOffset OccurredAtUtc);
+
+public sealed record MonitoringSettingsRecord(
+    bool MetricSamplingEnabled,
+    int SamplingIntervalSeconds,
+    int MetricRetentionDays,
+    int ShortCacheTtlSeconds,
+    DateTimeOffset UpdatedAtUtc);

@@ -152,7 +152,7 @@ public sealed class PlatformRuntimeRegistryService(
         gatewayProvider.Invalidate(normalizedId);
         try
         {
-            IRuntimeControlGateway gw = gatewayProvider.GetGateway(normalizedId);
+            IRuntimeControlGateway gw = await gatewayProvider.GetGatewayAsync(normalizedId, ct).ConfigureAwait(false);
             HostCapabilitiesDto caps = await gw.GetCapabilitiesAsync(ct).ConfigureAwait(false);
             string capsJson = caps.RawJson.GetRawText();
 

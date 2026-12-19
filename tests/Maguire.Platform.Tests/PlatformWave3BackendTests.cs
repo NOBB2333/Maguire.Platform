@@ -718,10 +718,7 @@ public sealed class PlatformWave3BackendTests
             }
 
             await DropEphemeralPgDatabaseAsync(dbName);
-            if (Directory.Exists(tempDir))
-            {
-                Directory.Delete(tempDir, recursive: true);
-            }
+            PlatformTestHarness.DeleteDirectoryWithSqliteCleanup(tempDir);
         }
     }
 
@@ -773,10 +770,7 @@ public sealed class PlatformWave3BackendTests
         public void Dispose()
         {
             Db.Dispose();
-            if (Directory.Exists(_dir))
-            {
-                Directory.Delete(_dir, recursive: true);
-            }
+            PlatformTestHarness.DeleteDirectoryWithSqliteCleanup(_dir);
         }
     }
 

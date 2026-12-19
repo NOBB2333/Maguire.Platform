@@ -244,7 +244,7 @@ public sealed class SqlSugarOpenApiRepository(SqlSugarPlatformDbContext context)
         DateTime nowStorage = ToStorage(nowUtc);
         string table = QuotaTableName();
 
-        QuotaReservationResult result = new(true, null, []);
+        QuotaReservationResult result = new(false, null, []);
         await ExecuteInTransactionAsync(async txDb =>
         {
             List<string> reservedKeys = [];
@@ -303,7 +303,8 @@ public sealed class SqlSugarOpenApiRepository(SqlSugarPlatformDbContext context)
 
                 if (affected == 0)
                 {
-                    // Throw sentinel to guarantee transaction rollback of daily reservation too!
+                    // Explicitly deny BEFORE throwing rollback sentinel so daily usage is rolled back AND Allowed == false!
+                    result = new QuotaReservationResult(false, "MonthlyQuotaExceeded", []);
                     throw new MonthlyQuotaRollbackException();
                 }
 
@@ -393,6 +394,32 @@ public sealed class SqlSugarOpenApiRepository(SqlSugarPlatformDbContext context)
         return rows > 0;
     }
 
+    public async Task UpdateIdempotencyResponseAsync(
+        string idemKey,
+        string requestId,
+        int httpStatus,
+        string responseJson,
+        CancellationToken ct = default)
+    {
+        await context.EnsureInitializedAsync(ct).ConfigureAwait(false);
+        await WriteAsync(() => context.Db.Updateable<PlatformApiIdempotencyRow>()
+            .SetColumns(r => r.HttpStatus == httpStatus)
+            .SetColumns(r => r.ResponseJson == responseJson)
+            .Where(r => r.IdemKey == idemKey && r.RequestId == requestId)
+            .ExecuteCommandAsync(ct), ct).ConfigureAwait(false);
+    }
+
+    public async Task DeletePendingIdempotencyAsync(
+        string idemKey,
+        string requestId,
+        CancellationToken ct = default)
+    {
+        await context.EnsureInitializedAsync(ct).ConfigureAwait(false);
+        await WriteAsync(() => context.Db.Deleteable<PlatformApiIdempotencyRow>()
+            .Where(r => r.IdemKey == idemKey && r.RequestId == requestId && r.HttpStatus == 0)
+            .ExecuteCommandAsync(ct), ct).ConfigureAwait(false);
+    }
+
     public async Task InsertCallLogAsync(ApiCallLog entry, CancellationToken ct = default)
     {
         await context.EnsureInitializedAsync(ct).ConfigureAwait(false);
@@ -455,7 +482,7 @@ public sealed class SqlSugarOpenApiRepository(SqlSugarPlatformDbContext context)
     {
         await context.EnsureInitializedAsync(ct).ConfigureAwait(false);
         int bounded = Math.Clamp(limit, 1, 200);
-        int offset = DecodeCursorOffset(cursor);
+        (DateTimeOffset? cursorOccurredAt, string? cursorCallLogId) = DecodeKeysetCursor(cursor);
 
         var query = context.Db.Queryable<PlatformApiCallLogRow>();
         if (!string.IsNullOrWhiteSpace(tenantId))
@@ -495,17 +522,27 @@ public sealed class SqlSugarOpenApiRepository(SqlSugarPlatformDbContext context)
             query = query.Where(l => l.OccurredAtUtc < toStorage);
         }
 
+        if (cursorOccurredAt.HasValue && !string.IsNullOrEmpty(cursorCallLogId))
+        {
+            DateTime cursorStorage = ToStorage(cursorOccurredAt.Value);
+            string cid = cursorCallLogId;
+            query = query.Where(
+                "(occurredatutc < @cursorTime OR (occurredatutc = @cursorTime AND calllogid < @cursorId))",
+                new { cursorTime = cursorStorage, cursorId = cid });
+        }
+
         List<PlatformApiCallLogRow> rows = await query
             .OrderByDescending(l => l.OccurredAtUtc)
             .OrderByDescending(l => l.CallLogId)
-            .Skip(offset)
             .Take(bounded + 1)
             .ToListAsync(ct)
             .ConfigureAwait(false);
 
         bool hasMore = rows.Count > bounded;
         ApiCallLog[] items = rows.Take(bounded).Select(ToDomain).ToArray();
-        string? nextCursor = hasMore ? EncodeCursorOffset(offset + bounded) : null;
+        string? nextCursor = hasMore && items.Length > 0
+            ? EncodeKeysetCursor(items[^1].OccurredAtUtc, items[^1].CallLogId)
+            : null;
         return (items, nextCursor, hasMore);
     }
 
@@ -652,24 +689,34 @@ public sealed class SqlSugarOpenApiRepository(SqlSugarPlatformDbContext context)
     private static DateTimeOffset AsUtcOffset(DateTime dt) =>
         SqlSugarEcommerceResultRepository.AsUtcOffset(dt);
 
-    private static string EncodeCursorOffset(int offset) =>
-        Convert.ToBase64String(Encoding.UTF8.GetBytes($"off:{offset.ToString(CultureInfo.InvariantCulture)}"));
+    private static string EncodeKeysetCursor(DateTimeOffset occurredAtUtc, string callLogId) =>
+        Convert.ToBase64String(Encoding.UTF8.GetBytes(
+            $"ks:{occurredAtUtc.UtcDateTime.Ticks.ToString(CultureInfo.InvariantCulture)}:{callLogId}"));
 
-    private static int DecodeCursorOffset(string? cursor)
+    private static (DateTimeOffset? OccurredAtUtc, string? CallLogId) DecodeKeysetCursor(string? cursor)
     {
         if (string.IsNullOrWhiteSpace(cursor))
         {
-            return 0;
+            return (null, null);
         }
 
         try
         {
             string raw = Encoding.UTF8.GetString(Convert.FromBase64String(cursor.Trim()));
-            if (raw.StartsWith("off:", StringComparison.Ordinal) &&
-                int.TryParse(raw[4..], NumberStyles.Integer, CultureInfo.InvariantCulture, out int off) &&
-                off >= 0)
+            if (raw.StartsWith("ks:", StringComparison.Ordinal))
             {
-                return off;
+                int secondColon = raw.IndexOf(':', 3);
+                if (secondColon > 3 &&
+                    long.TryParse(raw[3..secondColon], NumberStyles.Integer, CultureInfo.InvariantCulture, out long ticks) &&
+                    ticks >= DateTime.MinValue.Ticks &&
+                    ticks <= DateTime.MaxValue.Ticks)
+                {
+                    string id = raw[(secondColon + 1)..];
+                    if (!string.IsNullOrWhiteSpace(id))
+                    {
+                        return (new DateTimeOffset(ticks, TimeSpan.Zero), id);
+                    }
+                }
             }
         }
         catch (FormatException)

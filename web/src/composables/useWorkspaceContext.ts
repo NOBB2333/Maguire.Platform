@@ -78,6 +78,17 @@ function parseBoolFlag(obj: Record<string, unknown>, ...keys: string[]): boolean
   return undefined
 }
 
+function hasFeatureFlag(obj: Record<string, unknown>, ...featureNames: string[]): boolean {
+  const features = obj.features
+  if (!Array.isArray(features)) return false
+  const lower = new Set(
+    features
+      .filter((f): f is string => typeof f === 'string')
+      .map((f) => f.trim().toLowerCase()),
+  )
+  return featureNames.some((n) => lower.has(n.toLowerCase()))
+}
+
 function parseCapabilitiesFromOverview(overview: RuntimeMonitoringOverview): RuntimeCapabilityFlags {
   const raw = overview.capabilities ?? {}
   const product = typeof raw.product === 'string' && raw.product.trim() ? raw.product : 'Maguire'
@@ -88,19 +99,27 @@ function parseCapabilitiesFromOverview(overview: RuntimeMonitoringOverview): Run
     : null
 
   const supportsRunCatalog =
-    parseBoolFlag(raw, 'supportsRunCatalog', 'runCatalog', 'f01') ?? false
+    parseBoolFlag(raw, 'supportsRunCatalog', 'runCatalog', 'f01') ??
+    hasFeatureFlag(raw, 'runs-catalog', 'run-catalog')
   const supportsFailuresCatalog =
-    parseBoolFlag(raw, 'supportsFailuresCatalog', 'failuresCatalog', 'f01') ?? false
+    parseBoolFlag(raw, 'supportsFailuresCatalog', 'failuresCatalog', 'f01') ??
+    hasFeatureFlag(raw, 'failures-catalog')
   const supportsPlanExecutions =
-    parseBoolFlag(raw, 'supportsPlanExecutions', 'planExecutions', 'f02') ?? false
+    parseBoolFlag(raw, 'supportsPlanExecutions', 'planExecutions', 'f02') ??
+    hasFeatureFlag(raw, 'plan-executions', 'plans-catalog')
   const supportsResourcesSnapshot =
-    parseBoolFlag(raw, 'supportsResourcesSnapshot', 'resourcesSnapshot', 'f03') ?? false
+    parseBoolFlag(raw, 'supportsResourcesSnapshot', 'resourcesSnapshot', 'f03') ??
+    hasFeatureFlag(raw, 'resources-snapshot')
   const supportsWorkerRunActivity =
-    parseBoolFlag(raw, 'supportsWorkerRunActivity', 'workerRunActivity', 'f04') ?? false
+    parseBoolFlag(raw, 'supportsWorkerRunActivity', 'supportsWorkerActivity', 'workerRunActivity', 'f04') ??
+    (hasFeatureFlag(raw, 'worker-activity', 'run-workers') ||
+      (parseBoolFlag(raw, 'supportsWorkerActivity') === true && parseBoolFlag(raw, 'supportsRunWorkers') !== false))
   const supportsRunAssets =
-    parseBoolFlag(raw, 'supportsRunAssets', 'runAssets', 'f05') ?? false
+    parseBoolFlag(raw, 'supportsRunAssets', 'runAssets', 'f05') ??
+    hasFeatureFlag(raw, 'run-assets')
   const supportsPackageUpload =
-    parseBoolFlag(raw, 'supportsPackageUpload', 'packageUpload', 'f06') ?? false
+    parseBoolFlag(raw, 'supportsPackageUpload', 'packageUpload', 'f06') ??
+    hasFeatureFlag(raw, 'package-uploads', 'package-upload')
 
   let ecommerceEnabled = parseBoolFlag(raw, 'ecommerceEnabled')
   if (ecommerceEnabled === undefined && raw.solutions && typeof raw.solutions === 'object') {

@@ -13,7 +13,10 @@ public sealed class DataSourceGovernanceService(
     IRuntimeGatewayProvider? gatewayProvider = null,
     IPlatformShortCache? shortCache = null)
 {
-    private IRuntimeControlGateway ActiveGateway => gatewayProvider?.CurrentGateway ?? runtimeGateway;
+    private Task<IRuntimeControlGateway> GetActiveGatewayAsync(CancellationToken ct) =>
+        gatewayProvider is not null
+            ? gatewayProvider.GetCurrentGatewayAsync(ct)
+            : Task.FromResult(runtimeGateway);
     public async Task<AuthorizedDataSource> RegisterOrUpdateDataSourceAsync(
         PlatformPrincipal actor,
         RegisterDataSourceRequest request,
@@ -78,7 +81,8 @@ public sealed class DataSourceGovernanceService(
                 secretRef = PlatformAuthorization.ValidateAndNormalizeSecretRef(secretRef);
             }
 
-            RuntimeResourcePolicyDto policy = await ActiveGateway.UpsertResourcePolicyAsync(
+            IRuntimeControlGateway gw = await GetActiveGatewayAsync(ct).ConfigureAwait(false);
+            RuntimeResourcePolicyDto policy = await gw.UpsertResourcePolicyAsync(
                 scope: "Source",
                 scopeId: dsId,
                 maxConcurrency: request.MaxConcurrency,
@@ -89,7 +93,7 @@ public sealed class DataSourceGovernanceService(
 
             if (plaintextSecretForVault is not null && !string.IsNullOrWhiteSpace(secretRef))
             {
-                await ActiveGateway.PutTenantSecretAsync(tenantId, secretRef, plaintextSecretForVault, ct).ConfigureAwait(false);
+                await gw.PutTenantSecretAsync(tenantId, secretRef, plaintextSecretForVault, ct).ConfigureAwait(false);
             }
 
             DateTimeOffset now = DateTimeOffset.UtcNow;

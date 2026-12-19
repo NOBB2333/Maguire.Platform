@@ -5,6 +5,7 @@ export interface PlatformUserSummary {
   role: string
   tenantId: string
   permissions: string[]
+  isActive?: boolean
 }
 
 export interface IssuedTokenResult {
@@ -139,13 +140,29 @@ export interface RuntimeRunProgress {
   throughputPerSecond?: number | null
 }
 
+export interface RuntimeRunCatalogTaskCounts {
+  succeededCount: number
+  deadCount: number
+  activeTaskCount: number
+  totalMaterializedTaskCount: number
+  countsSampledAtUtc: string
+}
+
 export interface ManagedRunSummary {
-  binding: ManagedRunBinding
+  binding?: ManagedRunBinding | null
   liveRun?: RuntimeRunDto | null
+  run?: RuntimeRunDto | null
   liveProgress?: RuntimeRunProgress | null
+  taskCounts?: RuntimeRunCatalogTaskCounts | null
+  runtimeId?: string | null
+  runId?: string | null
   isExternal?: boolean
+  createdBy?: string | null
+  isReadOnly?: boolean
   readOnly?: boolean
   readOnlyReason?: string | null
+  sourceKind?: string | null
+  planId?: string | null
   sourceAttribution?: string | null
 }
 
@@ -620,12 +637,19 @@ export interface RunFilterParams {
 }
 
 export interface RunDetailResponse {
+  runtimeId?: string | null
   binding?: ManagedRunBinding | null
   liveRun?: RuntimeRunDto | null
+  run?: RuntimeRunDto | null
   liveProgress?: RuntimeRunProgress | null
+  progress?: RuntimeRunProgress | null
   isExternal?: boolean
+  createdBy?: string | null
+  isReadOnly?: boolean
   readOnly?: boolean
   readOnlyReason?: string | null
+  sourceKind?: string | null
+  planId?: string | null
   scrubbedInputPreview?: Record<string, unknown> | null
   asOfUtc?: string | null
   coverage?: CoverageKind
@@ -770,6 +794,7 @@ export interface BatchReplayResult {
 // P07 Cluster & Topology
 export interface WorkerProcessMetrics {
   cpuPercent?: number | null
+  processCpuPercent?: number | null
   workingSetBytes?: number | null
   stagingVolumeFreeBytes?: number | null
   stagingVolumeTotalBytes?: number | null
@@ -779,21 +804,37 @@ export interface WorkerProcessMetrics {
   isStale?: boolean
 }
 
+export interface WorkerLocalVolumeSample {
+  sampledAtUtc?: string | null
+  volumeRoot?: string | null
+  availableFreeBytes?: number | null
+  totalSizeBytes?: number | null
+  isStale?: boolean
+  sanitizedError?: string | null
+}
+
 export interface WorkerHostMetrics {
   cpuPercent?: number | null
+  cpuLoadPercent?: number | null
   memoryUsedBytes?: number | null
   memoryTotalBytes?: number | null
+  totalPhysicalMemoryBytes?: number | null
+  availablePhysicalMemoryBytes?: number | null
   machineId?: string | null
   sampledAtUtc?: string | null
   isStale?: boolean
+  sanitizedError?: string | null
 }
 
 export interface WorkerLoadedPackage {
   packageId: string
   version: string
   contentHash?: string | null
+  spiderIds?: string[]
   state: string
+  sanitizedError?: string | null
   errorMessage?: string | null
+  confirmedAtUtc?: string | null
 }
 
 export interface EnrichedWorkerSummary extends RuntimeWorkerSummary {
@@ -834,6 +875,7 @@ export interface ClusterTopologyEdge {
 export interface ClusterTopologyResponse {
   workers: EnrichedWorkerSummary[]
   partitions: RuntimePartitionSummary[]
+  workerActivities?: WorkerActivityResponse[]
   nodes: ClusterTopologyNode[]
   edges: ClusterTopologyEdge[]
   coverage: CoverageKind
@@ -844,24 +886,39 @@ export interface ClusterTopologyResponse {
 
 export interface WorkerActivityEntry {
   runId: string
+  tenantId?: string | null
   spiderId: string
   spiderVersion?: string | null
   stage?: string | null
-  leasedPendingCount: number
-  executingCount: number
+  leasedPending?: number | null
+  leasedPendingCount?: number | null
+  executing?: number | null
+  executingCount?: number | null
   activeBrowserSessions?: number | null
   activeDownloads?: number | null
+  lastActivityAtUtc?: string | null
 }
 
 export interface WorkerActivityResponse {
   workerId: string
   incarnation?: number | null
   state: string
-  asOfUtc: string
+  isStale?: boolean
+  lastSeenUtc?: string | null
+  telemetryUpdatedAtUtc?: string | null
+  asOfUtc?: string | null
   coverage: CoverageKind
+  totalLeasedPending?: number | null
+  totalExecuting?: number | null
+  activeBrowserSessions?: number | null
+  activeDownloads?: number | null
+  processSample?: WorkerProcessMetrics | null
+  volumeSample?: WorkerLocalVolumeSample | null
+  hardwareSample?: WorkerHostMetrics | null
   processMetrics?: WorkerProcessMetrics | null
   hostMetrics?: WorkerHostMetrics | null
-  loadedPackages: WorkerLoadedPackage[]
+  plugins?: WorkerLoadedPackage[]
+  loadedPackages?: WorkerLoadedPackage[]
   activities: WorkerActivityEntry[]
 }
 
@@ -1160,23 +1217,31 @@ export interface RuntimeSettingsRecord {
   runtimeId: string
   name: string
   baseUrl: string
+  authKind?: string | null
+  hasCredential?: boolean
   credentialRef?: string | null
-  enabled: boolean
+  isEnabled: boolean
+  enabled?: boolean
   isDefault: boolean
+  lastHealthState?: string | null
   healthState?: string | null
   lastTestedAtUtc?: string | null
   schemaVersion?: number | null
   capabilitiesSummary?: string | null
+  updatedAtUtc?: string | null
 }
 
 export interface RuntimeConnectionTestResult {
   runtimeId: string
   healthy: boolean
+  healthState?: string | null
   schemaVersion?: number | null
   callerScope?: string | null
-  capabilities: Record<string, boolean>
+  capabilities?: Record<string, unknown> | null
+  capabilityFlags?: Record<string, boolean>
   latencyMs?: number | null
   message?: string | null
+  error?: string | null
   testedAtUtc: string
 }
 
@@ -1187,14 +1252,29 @@ export interface PlatformRoleRecord {
   updatedAtUtc?: string | null
 }
 
+export interface MonitoringSettingFlagDto {
+  key: string
+  name?: string
+  value: string
+  source: string
+  readOnly: boolean
+  description?: string | null
+}
+
 export interface MonitoringSettingsDto {
-  platformSamplingIntervalSeconds: number
-  platformRetentionDays: number
-  platformCacheTtlSeconds: number
+  runtimeId?: string
+  metricSamplingEnabled?: boolean
+  samplingIntervalSeconds: number
+  metricRetentionDays: number
+  shortCacheTtlSeconds: number
+  platformSamplingIntervalSeconds?: number
+  platformRetentionDays?: number
+  platformCacheTtlSeconds?: number
   hostHardwareSamplingEnabled?: boolean | null
   hostProcessSamplingIntervalSeconds?: number | null
-  hostReadOnlyFlags?: Record<string, string | number | boolean | null>
+  hostReadOnlyFlags?: MonitoringSettingFlagDto[]
   effectiveSources?: Record<string, string>
+  updatedAtUtc?: string | null
 }
 
 export interface UpdateUserRequest {

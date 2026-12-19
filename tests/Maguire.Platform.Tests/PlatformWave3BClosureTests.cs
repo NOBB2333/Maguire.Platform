@@ -185,13 +185,18 @@ public sealed class PlatformWave3BClosureTests
         await svc.RevokeKeyAsync(Admin, appA.AppId, createdKeyA.Key.KeyId, ct);
         await Assert.ThrowsAsync<PlatformUnauthorizedException>(() => svc.AuthenticateCustomerKeyAsync(createdKeyA.PlainSecretOnce, ct));
 
-        // 14. Customer-scoped OpenAPI JSON excludes ALL /api/platform/v1/* and real keys!
-        string docB = await svc.BuildCustomerOpenApiDocumentJsonAsync(appId: appB.AppId, ct: ct);
+        // 14. Customer-scoped OpenAPI JSON requires valid auth for appId and excludes ALL /api/platform/v1/* and real keys!
+        await Assert.ThrowsAsync<PlatformUnauthorizedException>(() => svc.BuildCustomerOpenApiDocumentJsonAsync(appId: appB.AppId, ct: ct));
+        await Assert.ThrowsAsync<PlatformForbiddenException>(() => svc.BuildCustomerOpenApiDocumentJsonAsync(appId: appA.AppId, rawApiKey: createdKeyB.PlainSecretOnce, ct: ct));
+        string docB = await svc.BuildCustomerOpenApiDocumentJsonAsync(appId: appB.AppId, rawApiKey: createdKeyB.PlainSecretOnce, ct: ct);
         Assert.Contains("/api/data/v1/catalog/items", docB, StringComparison.Ordinal);
         Assert.Contains("/api/data/v1/jobs", docB, StringComparison.Ordinal);
         Assert.DoesNotContain("/api/data/v1/realtime/extract", docB, StringComparison.Ordinal); // Not granted to appB!
         Assert.DoesNotContain("/api/platform/v1/", docB, StringComparison.Ordinal);
         Assert.DoesNotContain("mk_live_", docB, StringComparison.Ordinal);
+        string docBAsAdmin = await svc.BuildCustomerOpenApiDocumentJsonAsync(appId: appB.AppId, rawApiKey: null, platformActor: Admin, ct: ct);
+        Assert.Contains("/api/data/v1/catalog/items", docBAsAdmin, StringComparison.Ordinal);
+        Assert.DoesNotContain("/api/data/v1/realtime/extract", docBAsAdmin, StringComparison.Ordinal);
 
         // 15. Real ICustomerCallMetricsReader wired into ClusterObservabilityService!
         ClusterObservabilityService obs = new(h.Repo, gw, gwProvider, callMetricsReader: new OpenApiCallMetricsReader(h.OpenApiRepo), ecommerceEnabled: false);
@@ -279,11 +284,21 @@ public sealed class PlatformWave3BClosureTests
             Assert.Equal(1, statuses.Count(s => s == HttpStatusCode.OK));
             Assert.Equal(3, statuses.Count(s => s == HttpStatusCode.TooManyRequests));
 
-            // .NET built-in FixedWindowRateLimiter: 2nd request within 1 minute hits 429!
+            // Missing active DataSource -> 503 ServiceUnavailable with quota refunded (BillOnFailure=false),
+            // while .NET built-in FixedWindowRateLimiter still rate-limits the 2nd request within 1 minute with 429!
             using (HttpRequestMessage rt1 = new(HttpMethod.Post, "/api/data/v1/realtime/extract") { Content = JsonContent.Create(new { query = "alpha", includeEnrichment = true }) })
             {
                 rt1.Headers.TryAddWithoutValidation("X-Maguire-Data-Key", plainKey);
-                Assert.Equal(HttpStatusCode.OK, (await customer.SendAsync(rt1, ct)).StatusCode);
+                Assert.Equal(HttpStatusCode.ServiceUnavailable, (await customer.SendAsync(rt1, ct)).StatusCode);
+            }
+
+            await using (NpgsqlConnection pgCheck = new(pgConn))
+            {
+                await pgCheck.OpenAsync(ct);
+                Assert.Equal(0L, await ExecuteScalarInt64Async(
+                    pgCheck,
+                    "SELECT COALESCE(SUM(usedcount), 0) FROM platform.api_quota_usage WHERE appid = 'pg-app-a' AND endpointid = 'data.realtime.extract';",
+                    ct));
             }
 
             using (HttpRequestMessage rt2 = new(HttpMethod.Post, "/api/data/v1/realtime/extract") { Content = JsonContent.Create(new { query = "beta", includeEnrichment = false }) })
@@ -292,8 +307,16 @@ public sealed class PlatformWave3BClosureTests
                 Assert.Equal(HttpStatusCode.TooManyRequests, (await customer.SendAsync(rt2, ct)).StatusCode);
             }
 
-            // OpenAPI customer JSON & Scalar UI verification
-            string openApiJson = await (await customer.GetAsync("/openapi/customer-data-v1.json?appId=pg-app-a", ct)).Content.ReadAsStringAsync(ct);
+            // OpenAPI customer JSON & Scalar UI verification (anonymous ?appId= MUST return 401; key/admin returns app-scoped doc!)
+            Assert.Equal(HttpStatusCode.Unauthorized, (await customer.GetAsync("/openapi/customer-data-v1.json?appId=pg-app-a", ct)).StatusCode);
+            HttpResponseMessage genericOpenApiResp = await customer.GetAsync("/openapi/customer-data-v1.json", ct);
+            Assert.Equal(HttpStatusCode.OK, genericOpenApiResp.StatusCode);
+
+            using HttpRequestMessage openApiReq = new(HttpMethod.Get, "/openapi/customer-data-v1.json?appId=pg-app-a");
+            openApiReq.Headers.TryAddWithoutValidation("X-Maguire-Data-Key", plainKey);
+            HttpResponseMessage openApiResp = await customer.SendAsync(openApiReq, ct);
+            Assert.Equal(HttpStatusCode.OK, openApiResp.StatusCode);
+            string openApiJson = await openApiResp.Content.ReadAsStringAsync(ct);
             Assert.Contains("/api/data/v1/catalog/items", openApiJson, StringComparison.Ordinal);
             Assert.Contains("/api/data/v1/realtime/extract", openApiJson, StringComparison.Ordinal);
             Assert.DoesNotContain("/api/data/v1/jobs", openApiJson, StringComparison.Ordinal);
@@ -311,12 +334,13 @@ public sealed class PlatformWave3BClosureTests
             Assert.True(callsPage.GetProperty("items").GetArrayLength() >= 6);
             JsonElement callsSummary = await GetJsonAsync(admin, "/api/platform/v1/calls/summary?appId=pg-app-a", ct);
             Assert.Equal(4, callsSummary.GetProperty("rateLimited429Count").GetInt64());
-            Assert.Equal(2, callsSummary.GetProperty("completedCount").GetInt64());
+            Assert.Equal(1, callsSummary.GetProperty("completedCount").GetInt64());
+            Assert.Equal(1, callsSummary.GetProperty("error5xxCount").GetInt64());
 
             JsonElement dash = await GetJsonAsync(admin, "/api/platform/v1/dashboard/overview", ct);
             Assert.True(dash.GetProperty("stages").TryGetProperty("onlineWorkers", out _));
             Assert.True(dash.GetProperty("governance").GetProperty("customerApiRequests").GetInt64() >= 6);
-            Assert.True(dash.GetProperty("governance").GetProperty("customerApiErrors").GetInt64() >= 4);
+            Assert.True(dash.GetProperty("governance").GetProperty("customerApiErrors").GetInt64() >= 5);
             JsonElement trends = await GetJsonAsync(admin, "/api/platform/v1/dashboard/trends", ct);
             Assert.Equal(JsonValueKind.Array, trends.GetProperty("buckets").ValueKind);
 
@@ -680,10 +704,7 @@ public sealed class PlatformWave3BClosureTests
             await DropEphemeralPgDatabaseAsync(dbPlat);
             await DropEphemeralPgDatabaseAsync(dbA);
             await DropEphemeralPgDatabaseAsync(dbB);
-            if (Directory.Exists(tempRoot))
-            {
-                Directory.Delete(tempRoot, recursive: true);
-            }
+            PlatformTestHarness.DeleteDirectoryWithSqliteCleanup(tempRoot);
         }
     }
 
@@ -802,10 +823,7 @@ public sealed class PlatformWave3BClosureTests
                 await hostProc.DisposeAsync();
             }
 
-            if (Directory.Exists(tempRoot))
-            {
-                Directory.Delete(tempRoot, recursive: true);
-            }
+            PlatformTestHarness.DeleteDirectoryWithSqliteCleanup(tempRoot);
         }
     }
 
@@ -1130,10 +1148,7 @@ public sealed class PlatformWave3BClosureTests
         public void Dispose()
         {
             Db.Dispose();
-            if (Directory.Exists(_dir))
-            {
-                Directory.Delete(_dir, recursive: true);
-            }
+            PlatformTestHarness.DeleteDirectoryWithSqliteCleanup(_dir);
         }
     }
 

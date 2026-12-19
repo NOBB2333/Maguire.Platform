@@ -598,19 +598,24 @@ onMounted(refresh)
               </tr>
             </thead>
             <tbody>
-              <tr v-for="r in dashboard?.recentRuns ?? []" :key="r.binding.runId">
+              <tr v-for="r in dashboard?.recentRuns ?? []" :key="r.binding?.runId ?? r.liveRun?.runId ?? r.run?.runId ?? r.runId ?? ''">
                 <td>
-                  <RouterLink class="link-btn" :to="{ name: 'run-detail', params: { runId: r.binding.runId } }">
-                    <code>{{ r.binding.runId }}</code>
+                  <RouterLink
+                    v-if="r.binding?.runId ?? r.liveRun?.runId ?? r.run?.runId ?? r.runId"
+                    class="link-btn"
+                    :to="{ name: 'run-detail', params: { runId: (r.binding?.runId ?? r.liveRun?.runId ?? r.run?.runId ?? r.runId) as string } }"
+                  >
+                    <code>{{ r.binding?.runId ?? r.liveRun?.runId ?? r.run?.runId ?? r.runId }}</code>
                   </RouterLink>
+                  <code v-else>-</code>
                 </td>
-                <td>{{ r.binding.spiderId }}</td>
+                <td>{{ r.binding?.spiderId ?? r.liveRun?.spiderId ?? r.run?.spiderId ?? '-' }}</td>
                 <td>
-                  <span class="badge" :class="stateBadgeClass(r.liveProgress?.state ?? r.binding.state)">
-                    {{ r.liveProgress?.state ?? r.binding.state }}
+                  <span class="badge" :class="stateBadgeClass(r.liveProgress?.state ?? r.liveRun?.state ?? r.run?.state ?? r.binding?.state ?? '-')">
+                    {{ r.liveProgress?.state ?? r.liveRun?.state ?? r.run?.state ?? r.binding?.state ?? '-' }}
                   </span>
                 </td>
-                <td>{{ formatUtc(r.binding.startedAtUtc ?? r.liveRun?.startedAtUtc ?? null) }}</td>
+                <td>{{ formatUtc(r.binding?.startedAtUtc ?? r.liveRun?.startedAtUtc ?? r.run?.startedAtUtc ?? null) }}</td>
               </tr>
               <tr v-if="!dashboard?.recentRuns?.length">
                 <td colspan="4" class="muted-inline">暂无最近运行记录</td>

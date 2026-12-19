@@ -1,10 +1,14 @@
 <script setup lang="ts">
 import type { Options } from 'highcharts'
-import { computed, onMounted, reactive, ref } from 'vue'
-import { platformApi } from '../api/client'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { isAbortLikeError, platformApi } from '../api/client'
 import MetricChart from '../components/charts/MetricChart.vue'
+import { useWorkspaceContext } from '../composables/useWorkspaceContext'
 import type { EcommercePriceHistory, EcommerceProductSnapshot } from '../types/platform'
 import { formatUtc } from '../utils/format'
+
+const workspace = useWorkspaceContext()
+const canViewRuns = computed(() => workspace.hasPermission('runs:read'))
 
 const products = ref<EcommerceProductSnapshot[]>([])
 const totalCount = ref(0)
@@ -44,14 +48,15 @@ const priceHistoryChartOptions = computed<Options>(() => {
           y: h.newPrice,
           custom: {
             detail: `Run ${h.runId} · ${formatUtc(h.changedAtUtc)}`,
-            drilldown: h.runId
-              ? {
-                  targetRouteName: 'run-detail',
-                  params: { runId: h.runId },
-                  sourceCard: 'ecommerce-price-history',
-                  label: `${selectedSku.value} ${h.newPrice} ${h.currency}`,
-                }
-              : undefined,
+            drilldown:
+              canViewRuns.value && h.runId
+                ? {
+                    targetRouteName: 'run-detail',
+                    params: { runId: h.runId },
+                    sourceCard: 'ecommerce-price-history',
+                    label: `${selectedSku.value} ${h.newPrice} ${h.currency}`,
+                  }
+                : undefined,
           },
         })),
       },
@@ -60,6 +65,7 @@ const priceHistoryChartOptions = computed<Options>(() => {
 })
 
 async function load() {
+  const epoch = workspace.contextEpoch.value
   loading.value = true
   error.value = ''
   try {
@@ -75,12 +81,16 @@ async function load() {
       page: filter.page,
       pageSize: filter.pageSize,
     })
+    if (!workspace.isCurrentEpoch(epoch)) return
     products.value = res.items
     totalCount.value = res.totalCount
   } catch (e) {
+    if (!workspace.isCurrentEpoch(epoch) || isAbortLikeError(e)) return
     error.value = (e as Error).message
   } finally {
-    loading.value = false
+    if (workspace.isCurrentEpoch(epoch)) {
+      loading.value = false
+    }
   }
 }
 
@@ -130,6 +140,18 @@ async function exportFile(format: 'csv' | 'ndjson') {
     error.value = (e as Error).message
   }
 }
+
+watch(
+  () => [workspace.contextEpoch.value, workspace.refreshTick.value],
+  ([nextEpoch], [prevEpoch]) => {
+    if (nextEpoch !== prevEpoch) {
+      selectedSku.value = ''
+      priceHistory.value = []
+      filter.page = 1
+    }
+    void load()
+  },
+)
 
 onMounted(load)
 </script>
@@ -240,9 +262,14 @@ onMounted(load)
               <td>{{ h.newPrice }}</td>
               <td>{{ h.currency }}</td>
               <td>
-                <RouterLink class="link-btn" :to="{ name: 'run-detail', params: { runId: h.runId } }">
+                <RouterLink
+                  v-if="canViewRuns && h.runId"
+                  class="link-btn"
+                  :to="{ name: 'run-detail', params: { runId: h.runId } }"
+                >
                   <code>{{ h.runId }}</code>
                 </RouterLink>
+                <code v-else>{{ h.runId }}</code>
               </td>
               <td><code>{{ h.eventId }}</code></td>
               <td>{{ formatUtc(h.changedAtUtc) }}</td>
