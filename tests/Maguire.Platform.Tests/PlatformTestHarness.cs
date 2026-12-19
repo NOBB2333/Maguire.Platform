@@ -283,7 +283,8 @@ internal static class PlatformTestHarness
         string seedUsersJson,
         CancellationToken ct,
         int? fixedPort = null,
-        string? processTimeZone = null)
+        string? processTimeZone = null,
+        bool ecommerceEnabled = false)
     {
         int port = fixedPort ?? AllocateFreeLoopbackPort();
         string url = $"http://127.0.0.1:{port.ToString(CultureInfo.InvariantCulture)}";
@@ -306,6 +307,7 @@ internal static class PlatformTestHarness
         psi.Environment["Platform__TokenSigningSecret"] = tokenSigningSecret;
         psi.Environment["Platform__WebhookSecret"] = webhookSecret;
         psi.Environment["Platform__SeedUsersJson"] = seedUsersJson;
+        psi.Environment["Solutions__Ecommerce__Enabled"] = ecommerceEnabled ? "true" : "false";
         if (!string.IsNullOrWhiteSpace(processTimeZone))
         {
             psi.Environment["TZ"] = processTimeZone;
@@ -470,22 +472,29 @@ internal static class PlatformTestHarness
 
     public static async Task DropEphemeralPgDatabaseAsync(string dbName)
     {
-        try
+        NpgsqlConnectionStringBuilder adminCsb = new(GetPgConnectionBase()) { Pooling = false };
+        string adminConn = adminCsb.ConnectionString;
+        Exception? lastError = null;
+        for (int attempt = 0; attempt < 15; attempt++)
         {
-            string baseConn = GetPgConnectionBase();
-            await using NpgsqlConnection admin = new(baseConn);
-            await admin.OpenAsync(CancellationToken.None).ConfigureAwait(false);
-            await using NpgsqlCommand termCmd = new(
-                "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = @db AND pid <> pg_backend_pid();",
-                admin);
-            termCmd.Parameters.AddWithValue("db", dbName);
-            await termCmd.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
-
-            await using NpgsqlCommand dropCmd = new($"DROP DATABASE IF EXISTS \"{dbName}\";", admin);
-            await dropCmd.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
+            try
+            {
+                await using NpgsqlConnection admin = new(adminConn);
+                await admin.OpenAsync(CancellationToken.None).ConfigureAwait(false);
+                await using NpgsqlCommand dropCmd = new($"DROP DATABASE IF EXISTS \"{dbName}\" WITH (FORCE);", admin);
+                await dropCmd.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
+                return;
+            }
+            catch (Exception ex)
+            {
+                lastError = ex;
+                await Task.Delay(150 + (attempt * 100)).ConfigureAwait(false);
+            }
         }
-        catch
+
+        if (lastError is not null)
         {
+            Console.Error.WriteLine($"[DropEphemeralPgDatabaseAsync] Failed to drop '{dbName}' after 15 attempts: {lastError.Message}");
         }
     }
 
@@ -743,5 +752,17 @@ internal static class PlatformTestHarness
         public Task<JsonElement> DrainWorkerAsync(string workerId, CancellationToken ct = default) => throw new NotSupportedException();
         public Task<JsonElement> CreateSubscriptionAsync(string subscriptionId, string tenantId, string kind, string destination, string? secretRef, string? eventTypeFilter, bool isActive, CancellationToken ct = default) => throw new NotSupportedException();
         public Task PutTenantSecretAsync(string tenantId, string secretRef, string secretValue, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<HostCapabilitiesDto> GetCapabilitiesAsync(CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<RuntimeRunsCatalogPageDto> QueryRunsAsync(string? tenantId = null, string? spiderId = null, string? spiderVersion = null, IReadOnlyList<string>? states = null, string? sourceKind = null, string? planId = null, DateTimeOffset? createdFromUtc = null, DateTimeOffset? createdToUtc = null, string? cursor = null, int limit = 50, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<RuntimeRunsSummaryDto> GetRunsSummaryAsync(string? tenantId = null, string? spiderId = null, string? spiderVersion = null, IReadOnlyList<string>? states = null, string? sourceKind = null, string? planId = null, DateTimeOffset? createdFromUtc = null, DateTimeOffset? createdToUtc = null, IReadOnlyList<string>? spiderIds = null, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<RuntimeFailuresCatalogPageDto> QueryFailuresAsync(string mode = "current", string? tenantId = null, string? runId = null, string? spiderId = null, string? businessKey = null, string? eventKind = null, DateTimeOffset? fromUtc = null, DateTimeOffset? toUtc = null, string? cursor = null, int limit = 50, bool includeSummary = true, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<RuntimePlansCatalogPageDto> QueryPlansAsync(string? tenantId = null, string? spiderId = null, bool? enabled = null, string? cursor = null, int limit = 50, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<RuntimePlanExecutionsPageDto> GetPlanExecutionsAsync(string planId, DateTimeOffset? fromUtc = null, DateTimeOffset? toUtc = null, string? cursor = null, int limit = 50, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<RuntimeResourcesSnapshotDto> GetResourcesSnapshotAsync(string? scope = null, string? scopeId = null, string? tenantId = null, string? workerId = null, string? runId = null, string? stage = null, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<RuntimeWorkerActivityResponseDto?> GetWorkerActivityAsync(string workerId, string? stage = null, string? spiderId = null, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<RuntimeRunWorkersResponseDto> GetRunWorkersAsync(string runId, string? stage = null, string? spiderId = null, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<RuntimeRunAssetsPageDto> GetRunAssetsAsync(string runId, string? cursor = null, int limit = 50, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<RuntimeAssetContentHandle?> OpenRunAssetContentAsync(string runId, long referenceId, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<RuntimeSpiderVersionDto> UploadSpiderPackageAsync(Stream packageStream, string fileName, bool activate = false, string? activationMode = null, CancellationToken ct = default) => throw new NotSupportedException();
     }
 }

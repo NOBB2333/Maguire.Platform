@@ -16,11 +16,12 @@ public sealed class PlatformDatabaseOptions
 {
     public PlatformDbProvider Provider { get; init; } = PlatformDbProvider.PostgreSql;
     public required string ConnectionString { get; init; }
+    public bool EcommerceEnabled { get; init; }
 }
 
 public sealed class SqlSugarPlatformDbContext : IDisposable
 {
-    private static readonly Type[] PlatformEntityTypes =
+    private static readonly Type[] CorePlatformEntityTypes =
     [
         typeof(PlatformUserRow),
         typeof(PlatformRoleRow),
@@ -32,9 +33,36 @@ public sealed class SqlSugarPlatformDbContext : IDisposable
         typeof(PlatformAlertIncidentRow),
         typeof(PlatformAuditLogRow),
         typeof(PlatformWebhookInboxRow),
+        typeof(PlatformRuntimeConnectionRow),
+        typeof(PlatformMetricBucketRow),
+        typeof(PlatformAlertWindowEventRow),
+        typeof(PlatformApiClientRow),
+        typeof(PlatformApiAppRow),
+        typeof(PlatformApiKeyRow),
+        typeof(PlatformApiGrantRow),
+        typeof(PlatformApiQuotaUsageRow),
+        typeof(PlatformApiIdempotencyRow),
+        typeof(PlatformApiCallLogRow),
+    ];
+
+    private static readonly Type[] EcommerceEntityTypes =
+    [
         typeof(EcommerceProductSnapshotRow),
         typeof(EcommercePriceHistoryRow),
     ];
+
+    // Columns added incrementally after V7 baseline — ignored during legacy public.* table compatibility checks
+    // and ensured via idempotent ALTER TABLE ... ADD COLUMN IF NOT EXISTS (PG) / PRAGMA table_info (SQLite).
+    private static readonly IReadOnlyDictionary<string, HashSet<string>> AdditiveLegacyColumns =
+        new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["platform_spider_artifact"] = new(StringComparer.OrdinalIgnoreCase) { "runtimeid", "spideridsjson" },
+            ["platform_run_registry"] = new(StringComparer.OrdinalIgnoreCase) { "runtimeid", "sourcekind", "planid" },
+            ["platform_plan_registry"] = new(StringComparer.OrdinalIgnoreCase) { "runtimeid" },
+            ["platform_alert_rule"] = new(StringComparer.OrdinalIgnoreCase) { "runtimeid", "windowseconds", "distincttargetsonly" },
+            ["platform_alert_incident"] = new(StringComparer.OrdinalIgnoreCase) { "runtimeid", "targetkey", "status", "occurrencecount", "firstoccurredatutc", "lastoccurredatutc", "acknowledgedby", "acknowledgedatutc", "resolvedatutc" },
+            ["platform_audit_log"] = new(StringComparer.OrdinalIgnoreCase) { "runtimeid" },
+        };
 
     private static readonly IReadOnlyDictionary<string, string> PgSchemaTableMap = new Dictionary<string, string>(StringComparer.Ordinal)
     {
@@ -48,9 +76,47 @@ public sealed class SqlSugarPlatformDbContext : IDisposable
         ["platform_alert_incident"] = "platform.alert_incidents",
         ["platform_audit_log"] = "platform.audit_logs",
         ["platform_webhook_inbox"] = "platform.webhook_inbox",
+        ["platform_runtime_connection"] = "platform.runtime_connections",
+        ["platform_metric_bucket"] = "platform.metric_buckets",
+        ["platform_alert_window_event"] = "platform.alert_window_events",
+        ["platform_api_client"] = "platform.api_clients",
+        ["platform_api_app"] = "platform.api_apps",
+        ["platform_api_key"] = "platform.api_keys",
+        ["platform_api_grant"] = "platform.api_grants",
+        ["platform_api_quota_usage"] = "platform.api_quota_usage",
+        ["platform_api_idempotency"] = "platform.api_idempotency",
+        ["platform_api_call_log"] = "platform.api_call_logs",
         ["ecommerce_product_snapshot"] = "ecommerce.product_snapshot",
         ["ecommerce_price_history"] = "ecommerce.price_history",
     };
+
+    private static readonly (string PgTable, string SqliteTable, string Column, string PgDef, string SqliteDef)[] AdditiveColumnDefinitions =
+    [
+        ("platform.spider_artifacts", "platform_spider_artifact", "runtimeid", "VARCHAR(64) NOT NULL DEFAULT 'default'", "TEXT NOT NULL DEFAULT 'default'"),
+        ("platform.spider_artifacts", "platform_spider_artifact", "spideridsjson", "TEXT NOT NULL DEFAULT '[]'", "TEXT NOT NULL DEFAULT '[]'"),
+        ("platform.run_registry", "platform_run_registry", "runtimeid", "VARCHAR(64) NOT NULL DEFAULT 'default'", "TEXT NOT NULL DEFAULT 'default'"),
+        ("platform.run_registry", "platform_run_registry", "sourcekind", "VARCHAR(64) NULL", "TEXT NULL"),
+        ("platform.run_registry", "platform_run_registry", "planid", "VARCHAR(128) NULL", "TEXT NULL"),
+        ("platform.plan_registry", "platform_plan_registry", "runtimeid", "VARCHAR(64) NOT NULL DEFAULT 'default'", "TEXT NOT NULL DEFAULT 'default'"),
+        ("platform.alert_rules", "platform_alert_rule", "runtimeid", "VARCHAR(64) NULL", "TEXT NULL"),
+        ("platform.alert_rules", "platform_alert_rule", "windowseconds", "INTEGER NOT NULL DEFAULT 300", "INTEGER NOT NULL DEFAULT 300"),
+        ("platform.alert_rules", "platform_alert_rule", "distincttargetsonly", "BOOLEAN NOT NULL DEFAULT TRUE", "INTEGER NOT NULL DEFAULT 1"),
+        ("platform.alert_incidents", "platform_alert_incident", "runtimeid", "VARCHAR(64) NOT NULL DEFAULT 'default'", "TEXT NOT NULL DEFAULT 'default'"),
+        ("platform.alert_incidents", "platform_alert_incident", "targetkey", "VARCHAR(256) NOT NULL DEFAULT ''", "TEXT NOT NULL DEFAULT ''"),
+        ("platform.alert_incidents", "platform_alert_incident", "status", "VARCHAR(32) NOT NULL DEFAULT 'Open'", "TEXT NOT NULL DEFAULT 'Open'"),
+        ("platform.alert_incidents", "platform_alert_incident", "occurrencecount", "INTEGER NOT NULL DEFAULT 1", "INTEGER NOT NULL DEFAULT 1"),
+        ("platform.alert_incidents", "platform_alert_incident", "firstoccurredatutc", "TIMESTAMP(6) WITHOUT TIME ZONE NOT NULL DEFAULT (NOW() AT TIME ZONE 'UTC')", "TEXT NOT NULL DEFAULT '1970-01-01 00:00:00'"),
+        ("platform.alert_incidents", "platform_alert_incident", "lastoccurredatutc", "TIMESTAMP(6) WITHOUT TIME ZONE NOT NULL DEFAULT (NOW() AT TIME ZONE 'UTC')", "TEXT NOT NULL DEFAULT '1970-01-01 00:00:00'"),
+        ("platform.alert_incidents", "platform_alert_incident", "acknowledgedby", "VARCHAR(128) NULL", "TEXT NULL"),
+        ("platform.alert_incidents", "platform_alert_incident", "acknowledgedatutc", "TIMESTAMP(6) WITHOUT TIME ZONE NULL", "TEXT NULL"),
+        ("platform.alert_incidents", "platform_alert_incident", "resolvedatutc", "TIMESTAMP(6) WITHOUT TIME ZONE NULL", "TEXT NULL"),
+        ("platform.audit_logs", "platform_audit_log", "runtimeid", "VARCHAR(64) NOT NULL DEFAULT 'default'", "TEXT NOT NULL DEFAULT 'default'"),
+    ];
+
+    private Type[] ActiveEntityTypes =>
+        _options.EcommerceEnabled
+            ? [.. CorePlatformEntityTypes, .. EcommerceEntityTypes]
+            : CorePlatformEntityTypes;
 
     private readonly PlatformDatabaseOptions _options;
     private readonly SemaphoreSlim _initLock = new(1, 1);
@@ -165,8 +231,11 @@ public sealed class SqlSugarPlatformDbContext : IDisposable
                             "SELECT pg_advisory_xact_lock(hashtext('maguire.platform.schema_migration.v2'));",
                             Array.Empty<SugarParameter>()).ConfigureAwait(false);
 
+                        string createSchemasSql = _options.EcommerceEnabled
+                            ? "CREATE SCHEMA IF NOT EXISTS platform; CREATE SCHEMA IF NOT EXISTS ecommerce;"
+                            : "CREATE SCHEMA IF NOT EXISTS platform;";
                         await migrationTx.Ado.ExecuteCommandAsync(
-                            "CREATE SCHEMA IF NOT EXISTS platform; CREATE SCHEMA IF NOT EXISTS ecommerce;",
+                            createSchemasSql,
                             Array.Empty<SugarParameter>()).ConfigureAwait(false);
 
                         // Step 2: Discover legacy public tables and all existing mapped target tables, and acquire
@@ -179,6 +248,11 @@ public sealed class SqlSugarPlatformDbContext : IDisposable
                         List<(string LegacyTable, string TargetSchema, string TargetTable, string TargetQualified)> mappedPairs = [];
                         foreach ((string legacyTable, string targetQualified) in PgSchemaTableMap)
                         {
+                            if (!_options.EcommerceEnabled && targetQualified.StartsWith("ecommerce.", StringComparison.Ordinal))
+                            {
+                                continue;
+                            }
+
                             int dotIdx = targetQualified.IndexOf('.');
                             string targetSchema = targetQualified[..dotIdx];
                             string targetTable = targetQualified[(dotIdx + 1)..];
@@ -364,13 +438,16 @@ public sealed class SqlSugarPlatformDbContext : IDisposable
                             "SELECT pg_advisory_xact_lock(hashtext('maguire.platform.schema_bootstrap.v2'));",
                             Array.Empty<SugarParameter>()).ConfigureAwait(false);
 
+                        string schemaFilter = _options.EcommerceEnabled
+                            ? "('platform', 'ecommerce')"
+                            : "('platform')";
                         List<string> currentTables = await bootstrapTx.Ado.SqlQueryAsync<string>(
-                            "SELECT table_schema || '.' || table_name FROM information_schema.tables WHERE table_type = 'BASE TABLE' AND table_schema IN ('platform', 'ecommerce');",
+                            $"SELECT table_schema || '.' || table_name FROM information_schema.tables WHERE table_type = 'BASE TABLE' AND table_schema IN {schemaFilter};",
                             Array.Empty<SugarParameter>()).ConfigureAwait(false);
                         HashSet<string> existingSet = new(currentTables, StringComparer.OrdinalIgnoreCase);
 
                         List<Type> missingTypes = [];
-                        foreach (Type entityType in PlatformEntityTypes)
+                        foreach (Type entityType in ActiveEntityTypes)
                         {
                             string? mappedName = ResolvePgTableName(entityType);
                             if (mappedName is null || !existingSet.Contains(mappedName))
@@ -383,6 +460,8 @@ public sealed class SqlSugarPlatformDbContext : IDisposable
                         {
                             bootstrapTx.CodeFirst.InitTables([.. missingTypes]);
                         }
+
+                        await EnsurePgAdditiveColumnsAndIndexesAsync(bootstrapTx).ConfigureAwait(false);
 
                         await bootstrapTx.Ado.ExecuteCommandAsync(
                             "CREATE UNIQUE INDEX IF NOT EXISTS ux_platform_users_username_lower ON platform.users (LOWER(username));",
@@ -417,7 +496,8 @@ public sealed class SqlSugarPlatformDbContext : IDisposable
                     await Db.Ado.ExecuteCommandAsync(
                         "PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;",
                         Array.Empty<SugarParameter>()).ConfigureAwait(false);
-                    Db.CodeFirst.InitTables(PlatformEntityTypes);
+                    Db.CodeFirst.InitTables(ActiveEntityTypes);
+                    await EnsureSqliteAdditiveColumnsAndIndexesAsync(Db).ConfigureAwait(false);
                     await Db.Ado.ExecuteCommandAsync(
                         "CREATE UNIQUE INDEX IF NOT EXISTS ux_platform_user_username_lower ON platform_user (LOWER(username));",
                         Array.Empty<SugarParameter>()).ConfigureAwait(false);
@@ -521,10 +601,96 @@ public sealed class SqlSugarPlatformDbContext : IDisposable
         bool LegacyIsTimestamptz,
         bool TargetIsTimestamptz);
 
+    private static async Task EnsurePgAdditiveColumnsAndIndexesAsync(SqlSugarClient tx)
+    {
+        foreach ((string pgTable, _, string column, string pgDef, _) in AdditiveColumnDefinitions)
+        {
+            await tx.Ado.ExecuteCommandAsync(
+                $"ALTER TABLE {pgTable} ADD COLUMN IF NOT EXISTS {column} {pgDef};",
+                Array.Empty<SugarParameter>()).ConfigureAwait(false);
+        }
+
+        await tx.Ado.ExecuteCommandAsync(
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS ux_platform_metric_buckets_key
+                ON platform.metric_buckets (runtimeid, tenantid, metricname, dimensionkey, bucketstartutc);
+            CREATE INDEX IF NOT EXISTS ix_platform_alert_window_events_lookup
+                ON platform.alert_window_events (runtimeid, tenantid, ruleid, groupkey, occurredatutc);
+            CREATE UNIQUE INDEX IF NOT EXISTS ux_platform_api_keys_secret_sha256
+                ON platform.api_keys (secretsha256);
+            CREATE UNIQUE INDEX IF NOT EXISTS ux_platform_api_keys_prefix
+                ON platform.api_keys (keyprefix);
+            CREATE INDEX IF NOT EXISTS ix_platform_api_keys_app
+                ON platform.api_keys (appid);
+            CREATE INDEX IF NOT EXISTS ix_platform_api_apps_client
+                ON platform.api_apps (clientid);
+            CREATE INDEX IF NOT EXISTS ix_platform_api_grants_app
+                ON platform.api_grants (appid);
+            CREATE INDEX IF NOT EXISTS ix_platform_api_call_logs_lookup
+                ON platform.api_call_logs (occurredatutc, appid, endpointid);
+            CREATE INDEX IF NOT EXISTS ix_platform_api_call_logs_req
+                ON platform.api_call_logs (requestid);
+            CREATE INDEX IF NOT EXISTS ix_platform_api_call_logs_runtime_tenant
+                ON platform.api_call_logs (runtimeid, tenantid, occurredatutc);
+            """,
+            Array.Empty<SugarParameter>()).ConfigureAwait(false);
+    }
+
+    private static async Task EnsureSqliteAdditiveColumnsAndIndexesAsync(ISqlSugarClient db)
+    {
+        Dictionary<string, HashSet<string>> tableColumns = new(StringComparer.OrdinalIgnoreCase);
+        foreach ((_, string sqliteTable, string column, _, string sqliteDef) in AdditiveColumnDefinitions)
+        {
+            if (!tableColumns.TryGetValue(sqliteTable, out HashSet<string>? existingCols))
+            {
+                List<string> cols = await db.Ado.SqlQueryAsync<string>(
+                    $"SELECT name FROM pragma_table_info('{sqliteTable}');",
+                    Array.Empty<SugarParameter>()).ConfigureAwait(false);
+                existingCols = new HashSet<string>(cols, StringComparer.OrdinalIgnoreCase);
+                tableColumns[sqliteTable] = existingCols;
+            }
+
+            if (!existingCols.Contains(column))
+            {
+                await db.Ado.ExecuteCommandAsync(
+                    $"ALTER TABLE {sqliteTable} ADD COLUMN {column} {sqliteDef};",
+                    Array.Empty<SugarParameter>()).ConfigureAwait(false);
+                existingCols.Add(column);
+            }
+        }
+
+        await db.Ado.ExecuteCommandAsync(
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS ux_platform_metric_bucket_key
+                ON platform_metric_bucket (runtimeid, tenantid, metricname, dimensionkey, bucketstartutc);
+            CREATE INDEX IF NOT EXISTS ix_platform_alert_window_event_lookup
+                ON platform_alert_window_event (runtimeid, tenantid, ruleid, groupkey, occurredatutc);
+            CREATE UNIQUE INDEX IF NOT EXISTS ux_platform_api_key_secret_sha256
+                ON platform_api_key (secretsha256);
+            CREATE UNIQUE INDEX IF NOT EXISTS ux_platform_api_key_prefix
+                ON platform_api_key (keyprefix);
+            CREATE INDEX IF NOT EXISTS ix_platform_api_key_app
+                ON platform_api_key (appid);
+            CREATE INDEX IF NOT EXISTS ix_platform_api_app_client
+                ON platform_api_app (clientid);
+            CREATE INDEX IF NOT EXISTS ix_platform_api_grant_app
+                ON platform_api_grant (appid);
+            CREATE INDEX IF NOT EXISTS ix_platform_api_call_log_lookup
+                ON platform_api_call_log (occurredatutc, appid, endpointid);
+            CREATE INDEX IF NOT EXISTS ix_platform_api_call_log_req
+                ON platform_api_call_log (requestid);
+            CREATE INDEX IF NOT EXISTS ix_platform_api_call_log_runtime_tenant
+                ON platform_api_call_log (runtimeid, tenantid, occurredatutc);
+            """,
+            Array.Empty<SugarParameter>()).ConfigureAwait(false);
+    }
+
     private static (List<EntityColumnExpectation> Columns, List<string> PrimaryKeyColumns) ResolveExpectedEntitySchema(
         string legacyTable)
     {
-        foreach (Type entityType in PlatformEntityTypes)
+        Type[] allTypes = [.. CorePlatformEntityTypes, .. EcommerceEntityTypes];
+        AdditiveLegacyColumns.TryGetValue(legacyTable, out HashSet<string>? additiveSet);
+        foreach (Type entityType in allTypes)
         {
             SugarTable? tableAttr = entityType.GetCustomAttribute<SugarTable>();
             if (tableAttr is null || !string.Equals(tableAttr.TableName, legacyTable, StringComparison.OrdinalIgnoreCase))
@@ -543,6 +709,10 @@ public sealed class SqlSugarPlatformDbContext : IDisposable
                 }
 
                 string colName = (colAttr?.ColumnName ?? prop.Name).ToLowerInvariant();
+                if (additiveSet is not null && additiveSet.Contains(colName))
+                {
+                    continue;
+                }
                 bool isPk = colAttr is { IsPrimaryKey: true };
                 bool isNullable = !isPk && (colAttr is { IsNullable: true } || Nullable.GetUnderlyingType(prop.PropertyType) is not null);
                 Type coreType = Nullable.GetUnderlyingType(prop.PropertyType) ?? prop.PropertyType;
@@ -718,13 +888,16 @@ public sealed class SqlSugarPlatformDbContext : IDisposable
         }
 
         List<PgColumnInfo> newCols = await QueryPgColumnsAsync(migrationTx, targetSchema, targetTable).ConfigureAwait(false);
-        if (newCols.Count == 0 || newCols.Count != expectedCols.Count)
+        AdditiveLegacyColumns.TryGetValue(legacyTable, out HashSet<string>? additiveCols);
+        Dictionary<string, PgColumnInfo> newColLookup = newCols.ToDictionary(static c => c.ColumnName, StringComparer.OrdinalIgnoreCase);
+        int nonAdditiveNewCount = additiveCols is null
+            ? newCols.Count
+            : newCols.Count(c => !additiveCols.Contains(c.ColumnName));
+        if (nonAdditiveNewCount == 0 || nonAdditiveNewCount != expectedCols.Count)
         {
             throw new InvalidOperationException(
                 $"Target table '{targetQualified}' has incompatible column count ({newCols.Count} vs expected {expectedCols.Count}).");
         }
-
-        Dictionary<string, PgColumnInfo> newColLookup = newCols.ToDictionary(static c => c.ColumnName, StringComparer.OrdinalIgnoreCase);
         List<string> targetTimestamptzCols = [];
         foreach (EntityColumnExpectation exp in expectedCols)
         {

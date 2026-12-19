@@ -43,7 +43,8 @@ public sealed class PlatformPostgresIntegrationTests
                 tokenSigningSecret,
                 webhookSecret,
                 seedUsersJson,
-                ct);
+                ct,
+                ecommerceEnabled: true);
 
             using HttpClient client = new() { BaseAddress = new Uri(platformProc.HttpUrl) };
             string token = await LoginAsync(client, "op-a", "OpA#Password1", ct);
@@ -382,7 +383,8 @@ public sealed class PlatformPostgresIntegrationTests
                 tokenSigningSecret,
                 webhookSecret,
                 seedUsersJson,
-                ct);
+                ct,
+                ecommerceEnabled: true);
 
             using HttpClient client = new() { BaseAddress = new Uri(platformProc.HttpUrl) };
             string token = await LoginAsync(client, "op-a", "OpA#Password1", ct);
@@ -635,6 +637,7 @@ public sealed class PlatformPostgresIntegrationTests
             {
                 Provider = PlatformDbProvider.PostgreSql,
                 ConnectionString = pgConn,
+                EcommerceEnabled = true,
             }))
             {
                 SqlSugarPlatformRepository platformRepo = new(db);
@@ -680,6 +683,7 @@ public sealed class PlatformPostgresIntegrationTests
             {
                 Provider = PlatformDbProvider.PostgreSql,
                 ConnectionString = pgConn,
+                EcommerceEnabled = true,
             });
             SqlSugarPlatformRepository restartedRepo = new(restartedDb);
             SqlSugarEcommerceResultRepository restartedEcom = new(restartedDb);
@@ -787,6 +791,7 @@ public sealed class PlatformPostgresIntegrationTests
             {
                 Provider = PlatformDbProvider.PostgreSql,
                 ConnectionString = pgConn,
+                EcommerceEnabled = true,
             });
             SqlSugarPlatformRepository platformRepo = new(db);
 
@@ -839,6 +844,7 @@ public sealed class PlatformPostgresIntegrationTests
             {
                 Provider = PlatformDbProvider.PostgreSql,
                 ConnectionString = pgConn,
+                EcommerceEnabled = true,
             });
             SqlSugarPlatformRepository platformRepo = new(db);
 
@@ -908,6 +914,7 @@ public sealed class PlatformPostgresIntegrationTests
             {
                 Provider = PlatformDbProvider.PostgreSql,
                 ConnectionString = pgConn,
+                EcommerceEnabled = true,
             });
             SqlSugarPlatformRepository platformRepo = new(db);
 
@@ -962,6 +969,7 @@ public sealed class PlatformPostgresIntegrationTests
                 {
                     Provider = PlatformDbProvider.PostgreSql,
                     ConnectionString = conflictConn,
+                    EcommerceEnabled = true,
                 });
                 SqlSugarPlatformRepository conflictRepo = new(conflictDb);
 
@@ -999,8 +1007,8 @@ public sealed class PlatformPostgresIntegrationTests
                 await cmd.ExecuteNonQueryAsync(ct);
             }
 
-            using SqlSugarPlatformDbContext db1 = new(new PlatformDatabaseOptions { Provider = PlatformDbProvider.PostgreSql, ConnectionString = parallelConn });
-            using SqlSugarPlatformDbContext db2 = new(new PlatformDatabaseOptions { Provider = PlatformDbProvider.PostgreSql, ConnectionString = parallelConn });
+            using SqlSugarPlatformDbContext db1 = new(new PlatformDatabaseOptions { Provider = PlatformDbProvider.PostgreSql, ConnectionString = parallelConn, EcommerceEnabled = true });
+            using SqlSugarPlatformDbContext db2 = new(new PlatformDatabaseOptions { Provider = PlatformDbProvider.PostgreSql, ConnectionString = parallelConn, EcommerceEnabled = true });
             using Barrier startBarrier = new(2);
 
             Task t1 = Task.Run(async () =>
@@ -1060,6 +1068,7 @@ public sealed class PlatformPostgresIntegrationTests
             {
                 Provider = PlatformDbProvider.PostgreSql,
                 ConnectionString = pgConn,
+                EcommerceEnabled = true,
             });
             SqlSugarPlatformRepository platformRepo = new(db);
 
@@ -1149,6 +1158,7 @@ public sealed class PlatformPostgresIntegrationTests
             {
                 Provider = PlatformDbProvider.PostgreSql,
                 ConnectionString = pgConn,
+                EcommerceEnabled = true,
             });
             SqlSugarPlatformRepository platformRepo = new(db);
 
@@ -1272,7 +1282,8 @@ public sealed class PlatformPostgresIntegrationTests
                 webhookSecret,
                 seedUsersJson,
                 ct,
-                processTimeZone: timeZone);
+                processTimeZone: timeZone,
+                ecommerceEnabled: true);
 
             await VerifyMigratedProductSnapshotTimestampColumnsAsync(pgConn, ct);
 
@@ -1389,7 +1400,8 @@ public sealed class PlatformPostgresIntegrationTests
                 webhookSecret,
                 seedUsersJson,
                 ct,
-                processTimeZone: "Asia/Shanghai");
+                processTimeZone: "Asia/Shanghai",
+                ecommerceEnabled: true);
 
             await VerifyMigratedProductSnapshotTimestampColumnsAsync(pgConn, ct);
 
@@ -1458,6 +1470,7 @@ public sealed class PlatformPostgresIntegrationTests
             {
                 Provider = PlatformDbProvider.PostgreSql,
                 ConnectionString = pgConn,
+                EcommerceEnabled = true,
             });
             SqlSugarPlatformRepository platformRepo = new(db);
 
@@ -1664,6 +1677,7 @@ public sealed class PlatformPostgresIntegrationTests
             {
                 Provider = PlatformDbProvider.PostgreSql,
                 ConnectionString = pgConn,
+                EcommerceEnabled = true,
             });
             SqlSugarPlatformRepository platformRepo = new(db);
             SqlSugarEcommerceResultRepository ecomRepo = new(db);
@@ -1685,7 +1699,8 @@ public sealed class PlatformPostgresIntegrationTests
                 platformRepo,
                 ecomRepo,
                 new NoopRuntimeControlGateway(),
-                webhookSecret);
+                webhookSecret,
+                ecommerceEnabled: true);
 
             (string EventId, decimal Price, string CollectedAtIso, decimal ExpectedPrice, long ExpectedInbox)[] sequence =
             [
@@ -1798,6 +1813,7 @@ public sealed class PlatformPostgresIntegrationTests
             {
                 Provider = PlatformDbProvider.PostgreSql,
                 ConnectionString = badConn,
+                EcommerceEnabled = true,
             }))
             {
                 InvalidOperationException ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
@@ -1849,6 +1865,7 @@ public sealed class PlatformPostgresIntegrationTests
             {
                 Provider = PlatformDbProvider.PostgreSql,
                 ConnectionString = tzConn,
+                EcommerceEnabled = true,
             }))
             {
                 await tzDb.EnsureInitializedAsync(ct);

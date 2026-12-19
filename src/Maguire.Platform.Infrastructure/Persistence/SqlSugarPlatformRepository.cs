@@ -51,6 +51,20 @@ public sealed class SqlSugarPlatformRepository(SqlSugarPlatformDbContext context
         return rows.Select(ToDomain).ToArray();
     }
 
+    public async Task<IReadOnlyList<PlatformRoleRecord>> ListRolesAsync(CancellationToken ct = default)
+    {
+        await context.EnsureInitializedAsync(ct).ConfigureAwait(false);
+        List<PlatformRoleRow> rows = await context.Db.Queryable<PlatformRoleRow>()
+            .OrderBy(r => r.RoleName)
+            .ToListAsync(ct)
+            .ConfigureAwait(false);
+        return rows.Select(static r => new PlatformRoleRecord(
+            r.RoleName,
+            r.Description,
+            JsonSerializer.Deserialize<string[]>(r.PermissionsJson) ?? [],
+            AsUtcOffset(r.UpdatedAtUtc))).ToArray();
+    }
+
     public async Task UpsertUserAsync(PlatformUser user, CancellationToken ct = default)
     {
         await context.EnsureInitializedAsync(ct).ConfigureAwait(false);
@@ -304,10 +318,12 @@ public sealed class SqlSugarPlatformRepository(SqlSugarPlatformDbContext context
                 $"""
                 INSERT INTO {table} (
                     artifactid, tenantid, packageid, version, contenthash, spiderid, sourcepath,
-                    lifecyclestate, isdefaultactive, revision, registeredby, createdatutc, updatedatutc)
+                    lifecyclestate, isdefaultactive, revision, registeredby, createdatutc, updatedatutc,
+                    runtimeid, spideridsjson)
                 VALUES (
                     @artifactid, @tenantid, @packageid, @version, @contenthash, @spiderid, @sourcepath,
-                    @lifecyclestate, @isdefaultactive, @revision, @registeredby, @createdatutc, @updatedatutc)
+                    @lifecyclestate, @isdefaultactive, @revision, @registeredby, @createdatutc, @updatedatutc,
+                    @runtimeid, @spideridsjson)
                 ON CONFLICT (artifactid) DO NOTHING;
                 """,
                 BuildSpiderArtifactParameters(
@@ -343,15 +359,17 @@ public sealed class SqlSugarPlatformRepository(SqlSugarPlatformDbContext context
     {
         await context.EnsureInitializedAsync(ct).ConfigureAwait(false);
         string table = SpiderArtifactTableName();
-        int rows = await ExecuteWriteWithResultAsync(
+            int rows = await ExecuteWriteWithResultAsync(
             () => context.Db.Ado.ExecuteCommandAsync(
                 $"""
                 INSERT INTO {table} (
                     artifactid, tenantid, packageid, version, contenthash, spiderid, sourcepath,
-                    lifecyclestate, isdefaultactive, revision, registeredby, createdatutc, updatedatutc)
+                    lifecyclestate, isdefaultactive, revision, registeredby, createdatutc, updatedatutc,
+                    runtimeid, spideridsjson)
                 VALUES (
                     @artifactid, @tenantid, @packageid, @version, @contenthash, @spiderid, @sourcepath,
-                    @lifecyclestate, @isdefaultactive, @revision, @registeredby, @createdatutc, @updatedatutc)
+                    @lifecyclestate, @isdefaultactive, @revision, @registeredby, @createdatutc, @updatedatutc,
+                    @runtimeid, @spideridsjson)
                 ON CONFLICT (artifactid) DO UPDATE
                 SET contenthash = EXCLUDED.contenthash,
                     spiderid = EXCLUDED.spiderid,
@@ -360,7 +378,9 @@ public sealed class SqlSugarPlatformRepository(SqlSugarPlatformDbContext context
                     isdefaultactive = EXCLUDED.isdefaultactive,
                     revision = EXCLUDED.revision,
                     registeredby = EXCLUDED.registeredby,
-                    updatedatutc = EXCLUDED.updatedatutc
+                    updatedatutc = EXCLUDED.updatedatutc,
+                    runtimeid = EXCLUDED.runtimeid,
+                    spideridsjson = EXCLUDED.spideridsjson
                 WHERE {table}.tenantid = EXCLUDED.tenantid;
                 """,
                 BuildSpiderArtifactParameters(artifact)),
@@ -372,11 +392,20 @@ public sealed class SqlSugarPlatformRepository(SqlSugarPlatformDbContext context
         }
     }
 
-    public async Task<IReadOnlyList<SpiderArtifactRegistration>> ListSpiderArtifactsAsync(string? tenantId, CancellationToken ct = default)
+    public Task<IReadOnlyList<SpiderArtifactRegistration>> ListSpiderArtifactsAsync(string? tenantId, CancellationToken ct = default) =>
+        ListSpiderArtifactsForRuntimeAsync(null, tenantId, ct);
+
+    public async Task<IReadOnlyList<SpiderArtifactRegistration>> ListSpiderArtifactsForRuntimeAsync(string? runtimeId, string? tenantId, CancellationToken ct = default)
     {
         await context.EnsureInitializedAsync(ct).ConfigureAwait(false);
         var query = context.Db.Queryable<PlatformSpiderArtifactRow>()
             .Where(s => s.LifecycleState != "Reserving");
+        if (!string.IsNullOrWhiteSpace(runtimeId))
+        {
+            string rt = runtimeId.Trim();
+            query = query.Where(s => s.RuntimeId == rt);
+        }
+
         if (!string.IsNullOrWhiteSpace(tenantId))
         {
             query = query.Where(s => s.TenantId == tenantId);
@@ -405,6 +434,9 @@ public sealed class SqlSugarPlatformRepository(SqlSugarPlatformDbContext context
             CreatedBy = binding.CreatedBy,
             CreatedAtUtc = SqlSugarEcommerceResultRepository.ToStorageUtcTimestamp(binding.CreatedAtUtc),
             UpdatedAtUtc = SqlSugarEcommerceResultRepository.ToStorageUtcTimestamp(binding.UpdatedAtUtc),
+            RuntimeId = string.IsNullOrWhiteSpace(binding.RuntimeId) ? "default" : binding.RuntimeId,
+            SourceKind = binding.SourceKind,
+            PlanId = binding.PlanId,
         };
         await ExecuteWriteAsync(
             () => context.Db.Storageable(row).ExecuteCommandAsync(ct),
@@ -419,6 +451,23 @@ public sealed class SqlSugarPlatformRepository(SqlSugarPlatformDbContext context
             .FirstAsync(ct)
             .ConfigureAwait(false);
         return row is null ? null : ToDomain(row);
+    }
+
+    public async Task<IReadOnlyList<ManagedRunBinding>> GetRunBindingsByIdsAsync(string runtimeId, IReadOnlyList<string> runIds, CancellationToken ct = default)
+    {
+        await context.EnsureInitializedAsync(ct).ConfigureAwait(false);
+        if (runIds.Count == 0)
+        {
+            return [];
+        }
+
+        string rt = string.IsNullOrWhiteSpace(runtimeId) ? "default" : runtimeId.Trim();
+        string[] ids = runIds.Distinct(StringComparer.Ordinal).ToArray();
+        List<PlatformRunRegistryRow> rows = await context.Db.Queryable<PlatformRunRegistryRow>()
+            .Where(r => r.RuntimeId == rt && ids.Contains(r.RunId))
+            .ToListAsync(ct)
+            .ConfigureAwait(false);
+        return rows.Select(ToDomain).ToArray();
     }
 
     public async Task<IReadOnlyList<ManagedRunBinding>> ListRunBindingsAsync(string? tenantId, int limit, CancellationToken ct = default)
@@ -451,6 +500,7 @@ public sealed class SqlSugarPlatformRepository(SqlSugarPlatformDbContext context
             CreatedBy = binding.CreatedBy,
             CreatedAtUtc = SqlSugarEcommerceResultRepository.ToStorageUtcTimestamp(binding.CreatedAtUtc),
             UpdatedAtUtc = SqlSugarEcommerceResultRepository.ToStorageUtcTimestamp(binding.UpdatedAtUtc),
+            RuntimeId = string.IsNullOrWhiteSpace(binding.RuntimeId) ? "default" : binding.RuntimeId,
         };
         await ExecuteWriteAsync(
             () => context.Db.Storageable(row).ExecuteCommandAsync(ct),
@@ -467,6 +517,28 @@ public sealed class SqlSugarPlatformRepository(SqlSugarPlatformDbContext context
         return row is null ? null : ToDomain(row);
     }
 
+    public async Task<IReadOnlyList<ManagedPlanBinding>> ListPlanBindingsAsync(string? runtimeId, string? tenantId, CancellationToken ct = default)
+    {
+        await context.EnsureInitializedAsync(ct).ConfigureAwait(false);
+        var query = context.Db.Queryable<PlatformPlanRegistryRow>();
+        if (!string.IsNullOrWhiteSpace(runtimeId))
+        {
+            string rt = runtimeId.Trim();
+            query = query.Where(p => p.RuntimeId == rt);
+        }
+
+        if (!string.IsNullOrWhiteSpace(tenantId))
+        {
+            query = query.Where(p => p.TenantId == tenantId);
+        }
+
+        List<PlatformPlanRegistryRow> rows = await query
+            .OrderByDescending(p => p.UpdatedAtUtc)
+            .ToListAsync(ct)
+            .ConfigureAwait(false);
+        return rows.Select(ToDomain).ToArray();
+    }
+
     public async Task UpsertAlertRuleAsync(AlertRule rule, CancellationToken ct = default)
     {
         await context.EnsureInitializedAsync(ct).ConfigureAwait(false);
@@ -476,14 +548,21 @@ public sealed class SqlSugarPlatformRepository(SqlSugarPlatformDbContext context
         int rows = await ExecuteWriteWithResultAsync(
             () => context.Db.Ado.ExecuteCommandAsync(
                 $"""
-                INSERT INTO {table} (ruleid, tenantid, name, metrickind, thresholdvalue, spiderid, isenabled, createdatutc)
-                VALUES (@ruleid, @tenantid, @name, @metrickind, @thresholdvalue, @spiderid, @isenabled, @createdatutc)
+                INSERT INTO {table} (
+                    ruleid, tenantid, name, metrickind, thresholdvalue, spiderid, isenabled, createdatutc,
+                    runtimeid, windowseconds, distincttargetsonly)
+                VALUES (
+                    @ruleid, @tenantid, @name, @metrickind, @thresholdvalue, @spiderid, @isenabled, @createdatutc,
+                    @runtimeid, @windowseconds, @distincttargetsonly)
                 ON CONFLICT (ruleid) DO UPDATE
                 SET name = EXCLUDED.name,
                     metrickind = EXCLUDED.metrickind,
                     thresholdvalue = EXCLUDED.thresholdvalue,
                     spiderid = EXCLUDED.spiderid,
-                    isenabled = EXCLUDED.isenabled
+                    isenabled = EXCLUDED.isenabled,
+                    runtimeid = EXCLUDED.runtimeid,
+                    windowseconds = EXCLUDED.windowseconds,
+                    distincttargetsonly = EXCLUDED.distincttargetsonly
                 WHERE {table}.tenantid = EXCLUDED.tenantid;
                 """,
                 new SugarParameter[]
@@ -496,6 +575,9 @@ public sealed class SqlSugarPlatformRepository(SqlSugarPlatformDbContext context
                     NullableStringParam("@spiderid", rule.SpiderId),
                     new("@isenabled", rule.IsEnabled, System.Data.DbType.Boolean),
                     new("@createdatutc", createdUtc),
+                    NullableStringParam("@runtimeid", rule.RuntimeId),
+                    new("@windowseconds", rule.WindowSeconds <= 0 ? 300 : rule.WindowSeconds),
+                    new("@distincttargetsonly", rule.DistinctTargetsOnly, System.Data.DbType.Boolean),
                 }),
             ct).ConfigureAwait(false);
 
@@ -529,6 +611,24 @@ public sealed class SqlSugarPlatformRepository(SqlSugarPlatformDbContext context
             ct).ConfigureAwait(false);
     }
 
+    public async Task<AlertIncident?> GetAlertIncidentAsync(string incidentId, CancellationToken ct = default)
+    {
+        await context.EnsureInitializedAsync(ct).ConfigureAwait(false);
+        PlatformAlertIncidentRow? row = await context.Db.Queryable<PlatformAlertIncidentRow>()
+            .Where(i => i.IncidentId == incidentId)
+            .FirstAsync(ct)
+            .ConfigureAwait(false);
+        return row is null ? null : ToDomain(row);
+    }
+
+    public async Task UpdateAlertIncidentAsync(AlertIncident incident, CancellationToken ct = default)
+    {
+        await context.EnsureInitializedAsync(ct).ConfigureAwait(false);
+        await ExecuteWriteAsync(
+            () => context.Db.Updateable(ToIncidentRow(incident)).ExecuteCommandAsync(ct),
+            ct).ConfigureAwait(false);
+    }
+
     public async Task<IReadOnlyList<AlertIncident>> ListAlertIncidentsAsync(string? tenantId, int limit, CancellationToken ct = default)
     {
         await context.EnsureInitializedAsync(ct).ConfigureAwait(false);
@@ -539,7 +639,7 @@ public sealed class SqlSugarPlatformRepository(SqlSugarPlatformDbContext context
         }
 
         List<PlatformAlertIncidentRow> rows = await query
-            .OrderByDescending(i => i.CreatedAtUtc)
+            .OrderByDescending(i => i.LastOccurredAtUtc)
             .Take(Math.Clamp(limit, 1, 500))
             .ToListAsync(ct)
             .ConfigureAwait(false);
@@ -561,9 +661,144 @@ public sealed class SqlSugarPlatformRepository(SqlSugarPlatformDbContext context
             DetailJson = entry.DetailJson,
             Succeeded = entry.Succeeded,
             OccurredAtUtc = SqlSugarEcommerceResultRepository.ToStorageUtcTimestamp(entry.OccurredAtUtc),
+            RuntimeId = string.IsNullOrWhiteSpace(entry.RuntimeId) ? "default" : entry.RuntimeId,
         };
         await ExecuteWriteAsync(
             () => context.Db.Insertable(row).ExecuteCommandAsync(ct),
+            ct).ConfigureAwait(false);
+    }
+
+    public async Task UpsertRuntimeConnectionAsync(RuntimeConnection connection, CancellationToken ct = default)
+    {
+        await context.EnsureInitializedAsync(ct).ConfigureAwait(false);
+        PlatformRuntimeConnectionRow row = new()
+        {
+            RuntimeId = connection.RuntimeId,
+            Name = connection.Name,
+            BaseUrl = connection.BaseUrl,
+            AuthKind = connection.AuthKind,
+            EncryptedCredential = connection.EncryptedCredential,
+            CredentialRef = connection.CredentialRef,
+            IsEnabled = connection.IsEnabled,
+            IsDefault = connection.IsDefault,
+            LastTestedAtUtc = connection.LastTestedAtUtc.HasValue
+                ? SqlSugarEcommerceResultRepository.ToStorageUtcTimestamp(connection.LastTestedAtUtc.Value)
+                : null,
+            LastHealthState = connection.LastHealthState,
+            CachedCapabilitiesJson = connection.CachedCapabilitiesJson,
+            UpdatedAtUtc = SqlSugarEcommerceResultRepository.ToStorageUtcTimestamp(connection.UpdatedAtUtc),
+        };
+        await ExecuteWriteAsync(
+            () => context.Db.Storageable(row).ExecuteCommandAsync(ct),
+            ct).ConfigureAwait(false);
+    }
+
+    public async Task<RuntimeConnection?> GetRuntimeConnectionAsync(string runtimeId, CancellationToken ct = default)
+    {
+        await context.EnsureInitializedAsync(ct).ConfigureAwait(false);
+        PlatformRuntimeConnectionRow? row = await context.Db.Queryable<PlatformRuntimeConnectionRow>()
+            .Where(r => r.RuntimeId == runtimeId)
+            .FirstAsync(ct)
+            .ConfigureAwait(false);
+        return row is null ? null : ToDomain(row);
+    }
+
+    public async Task<IReadOnlyList<RuntimeConnection>> ListRuntimeConnectionsAsync(CancellationToken ct = default)
+    {
+        await context.EnsureInitializedAsync(ct).ConfigureAwait(false);
+        List<PlatformRuntimeConnectionRow> rows = await context.Db.Queryable<PlatformRuntimeConnectionRow>()
+            .OrderByDescending(r => r.IsDefault)
+            .OrderBy(r => r.RuntimeId)
+            .ToListAsync(ct)
+            .ConfigureAwait(false);
+        return rows.Select(ToDomain).ToArray();
+    }
+
+    public async Task UpsertMetricBucketAsync(MetricBucket bucket, CancellationToken ct = default)
+    {
+        await context.EnsureInitializedAsync(ct).ConfigureAwait(false);
+        string table = MetricBucketTableName();
+        DateTime bucketStart = SqlSugarEcommerceResultRepository.ToStorageUtcTimestamp(bucket.BucketStartUtc);
+        await ExecuteWriteAsync(
+            () => context.Db.Ado.ExecuteCommandAsync(
+                $"""
+                INSERT INTO {table} (
+                    bucketid, runtimeid, tenantid, metricname, dimensionkey, bucketstartutc,
+                    samplecount, lastvalue, minvalue, maxvalue, deltavalue)
+                VALUES (
+                    @bucketid, @runtimeid, @tenantid, @metricname, @dimensionkey, @bucketstartutc,
+                    @samplecount, @lastvalue, @minvalue, @maxvalue, @deltavalue)
+                ON CONFLICT (runtimeid, tenantid, metricname, dimensionkey, bucketstartutc) DO UPDATE
+                SET samplecount = {table}.samplecount + EXCLUDED.samplecount,
+                    lastvalue = EXCLUDED.lastvalue,
+                    minvalue = CASE WHEN EXCLUDED.minvalue < {table}.minvalue THEN EXCLUDED.minvalue ELSE {table}.minvalue END,
+                    maxvalue = CASE WHEN EXCLUDED.maxvalue > {table}.maxvalue THEN EXCLUDED.maxvalue ELSE {table}.maxvalue END,
+                    deltavalue = CASE
+                        WHEN EXCLUDED.deltavalue IS NULL THEN {table}.deltavalue
+                        WHEN {table}.deltavalue IS NULL THEN EXCLUDED.deltavalue
+                        ELSE {table}.deltavalue + EXCLUDED.deltavalue
+                    END;
+                """,
+                new SugarParameter[]
+                {
+                    new("@bucketid", bucket.BucketId),
+                    new("@runtimeid", bucket.RuntimeId),
+                    new("@tenantid", bucket.TenantId),
+                    new("@metricname", bucket.MetricName),
+                    new("@dimensionkey", bucket.DimensionKey),
+                    new("@bucketstartutc", bucketStart),
+                    new("@samplecount", bucket.SampleCount),
+                    new("@lastvalue", bucket.LastValue),
+                    new("@minvalue", bucket.MinValue),
+                    new("@maxvalue", bucket.MaxValue),
+                    new("@deltavalue", (object?)bucket.DeltaValue ?? DBNull.Value, System.Data.DbType.Double),
+                }),
+            ct).ConfigureAwait(false);
+    }
+
+    public async Task<IReadOnlyList<MetricBucket>> QueryMetricBucketsAsync(
+        string runtimeId,
+        string? tenantId,
+        IReadOnlyList<string>? metricNames,
+        DateTimeOffset fromUtc,
+        DateTimeOffset toUtc,
+        CancellationToken ct = default)
+    {
+        await context.EnsureInitializedAsync(ct).ConfigureAwait(false);
+        string rt = string.IsNullOrWhiteSpace(runtimeId) ? "default" : runtimeId.Trim();
+        DateTime fromStorage = SqlSugarEcommerceResultRepository.ToStorageUtcTimestamp(fromUtc);
+        DateTime toStorage = SqlSugarEcommerceResultRepository.ToStorageUtcTimestamp(toUtc);
+
+        var query = context.Db.Queryable<PlatformMetricBucketRow>()
+            .Where(b => b.RuntimeId == rt && b.BucketStartUtc >= fromStorage && b.BucketStartUtc <= toStorage);
+
+        if (!string.IsNullOrWhiteSpace(tenantId))
+        {
+            string t = tenantId.Trim();
+            query = query.Where(b => b.TenantId == t || b.TenantId == "*");
+        }
+
+        if (metricNames is { Count: > 0 })
+        {
+            string[] names = metricNames.Distinct(StringComparer.Ordinal).ToArray();
+            query = query.Where(b => names.Contains(b.MetricName));
+        }
+
+        List<PlatformMetricBucketRow> rows = await query
+            .OrderBy(b => b.BucketStartUtc)
+            .ToListAsync(ct)
+            .ConfigureAwait(false);
+        return rows.Select(ToDomain).ToArray();
+    }
+
+    public async Task<int> PruneMetricBucketsOlderThanAsync(DateTimeOffset cutoffUtc, CancellationToken ct = default)
+    {
+        await context.EnsureInitializedAsync(ct).ConfigureAwait(false);
+        DateTime cutoff = SqlSugarEcommerceResultRepository.ToStorageUtcTimestamp(cutoffUtc);
+        return await ExecuteWriteWithResultAsync(
+            () => context.Db.Deleteable<PlatformMetricBucketRow>()
+                .Where(b => b.BucketStartUtc < cutoff)
+                .ExecuteCommandAsync(ct),
             ct).ConfigureAwait(false);
     }
 
@@ -659,9 +894,11 @@ public sealed class SqlSugarPlatformRepository(SqlSugarPlatformDbContext context
     private static async Task InsertAlertIncidentCoreAsync(
         ISqlSugarClient db,
         AlertIncident incident,
-        CancellationToken ct)
-    {
-        PlatformAlertIncidentRow row = new()
+        CancellationToken ct) =>
+        await db.Insertable(ToIncidentRow(incident)).ExecuteCommandAsync(ct).ConfigureAwait(false);
+
+    private static PlatformAlertIncidentRow ToIncidentRow(AlertIncident incident) =>
+        new()
         {
             IncidentId = incident.IncidentId,
             RuleId = incident.RuleId,
@@ -673,9 +910,20 @@ public sealed class SqlSugarPlatformRepository(SqlSugarPlatformDbContext context
             PayloadJson = incident.PayloadJson,
             Acknowledged = incident.Acknowledged,
             CreatedAtUtc = SqlSugarEcommerceResultRepository.ToStorageUtcTimestamp(incident.CreatedAtUtc),
+            RuntimeId = string.IsNullOrWhiteSpace(incident.RuntimeId) ? "default" : incident.RuntimeId,
+            TargetKey = incident.TargetKey ?? string.Empty,
+            Status = string.IsNullOrWhiteSpace(incident.Status) ? "Open" : incident.Status,
+            OccurrenceCount = Math.Max(1, incident.OccurrenceCount),
+            FirstOccurredAtUtc = SqlSugarEcommerceResultRepository.ToStorageUtcTimestamp(incident.FirstOccurredAtUtc ?? incident.CreatedAtUtc),
+            LastOccurredAtUtc = SqlSugarEcommerceResultRepository.ToStorageUtcTimestamp(incident.LastOccurredAtUtc ?? incident.CreatedAtUtc),
+            AcknowledgedBy = incident.AcknowledgedBy,
+            AcknowledgedAtUtc = incident.AcknowledgedAtUtc.HasValue
+                ? SqlSugarEcommerceResultRepository.ToStorageUtcTimestamp(incident.AcknowledgedAtUtc.Value)
+                : null,
+            ResolvedAtUtc = incident.ResolvedAtUtc.HasValue
+                ? SqlSugarEcommerceResultRepository.ToStorageUtcTimestamp(incident.ResolvedAtUtc.Value)
+                : null,
         };
-        await db.Insertable(row).ExecuteCommandAsync(ct).ConfigureAwait(false);
-    }
 
     private async Task ExecuteWriteAsync(Func<Task> action, CancellationToken ct)
     {
@@ -764,6 +1012,9 @@ public sealed class SqlSugarPlatformRepository(SqlSugarPlatformDbContext context
     private string AlertRuleTableName() =>
         context.Provider == PlatformDbProvider.PostgreSql ? "platform.alert_rules" : "platform_alert_rule";
 
+    private string MetricBucketTableName() =>
+        context.Provider == PlatformDbProvider.PostgreSql ? "platform.metric_buckets" : "platform_metric_bucket";
+
     private static bool IsUncommittedDataSourceReservation(PlatformDataSourceRow row) =>
         row.PolicyRevision == 0 && !row.IsActive && string.Equals(row.Name, "__reserving__", StringComparison.Ordinal);
 
@@ -785,6 +1036,11 @@ public sealed class SqlSugarPlatformRepository(SqlSugarPlatformDbContext context
             new("@registeredby", artifact.RegisteredBy),
             new("@createdatutc", SqlSugarEcommerceResultRepository.ToStorageUtcTimestamp(artifact.CreatedAtUtc)),
             new("@updatedatutc", SqlSugarEcommerceResultRepository.ToStorageUtcTimestamp(artifact.UpdatedAtUtc)),
+            new("@runtimeid", string.IsNullOrWhiteSpace(artifact.RuntimeId) ? "default" : artifact.RuntimeId),
+            new("@spideridsjson", JsonSerializer.Serialize(
+                artifact.SpiderIds is { Count: > 0 }
+                    ? artifact.SpiderIds
+                    : new[] { artifact.SpiderId })),
         ];
 
     internal static bool IsUniqueConstraintViolation(Exception ex)
@@ -880,6 +1136,103 @@ public sealed class SqlSugarPlatformRepository(SqlSugarPlatformDbContext context
 
         public Task InsertAlertIncidentAsync(AlertIncident incident, CancellationToken ct = default) =>
             InsertAlertIncidentCoreAsync(txDb, incident, ct);
+
+        public async Task<long> RecordAlertWindowEventAndCountDistinctAsync(
+            AlertWindowEvent windowEvent,
+            DateTimeOffset windowStartUtc,
+            bool distinctTargetsOnly,
+            CancellationToken ct = default)
+        {
+            string eventTable = provider == PlatformDbProvider.PostgreSql ? "platform.alert_window_events" : "platform_alert_window_event";
+            DateTime occurredStorage = SqlSugarEcommerceResultRepository.ToStorageUtcTimestamp(windowEvent.OccurredAtUtc);
+            DateTime startStorage = SqlSugarEcommerceResultRepository.ToStorageUtcTimestamp(windowStartUtc);
+
+            await txDb.Ado.ExecuteCommandAsync(
+                $"""
+                INSERT INTO {eventTable} (eventkey, runtimeid, tenantid, ruleid, groupkey, distinctentityid, eventid, occurredatutc)
+                VALUES (@eventkey, @runtimeid, @tenantid, @ruleid, @groupkey, @distinctentityid, @eventid, @occurredatutc)
+                ON CONFLICT (eventkey) DO NOTHING;
+                """,
+                new SugarParameter[]
+                {
+                    new("@eventkey", windowEvent.EventKey),
+                    new("@runtimeid", windowEvent.RuntimeId),
+                    new("@tenantid", windowEvent.TenantId),
+                    new("@ruleid", windowEvent.RuleId),
+                    new("@groupkey", windowEvent.GroupKey),
+                    new("@distinctentityid", windowEvent.DistinctEntityId),
+                    new("@eventid", windowEvent.EventId),
+                    new("@occurredatutc", occurredStorage),
+                }).ConfigureAwait(false);
+
+            string countExpr = distinctTargetsOnly ? "COUNT(DISTINCT distinctentityid)" : "COUNT(*)";
+            object? scalar = await txDb.Ado.GetScalarAsync(
+                $"""
+                SELECT {countExpr}
+                FROM {eventTable}
+                WHERE runtimeid = @runtimeid
+                  AND tenantid = @tenantid
+                  AND ruleid = @ruleid
+                  AND groupkey = @groupkey
+                  AND occurredatutc >= @startutc;
+                """,
+                new SugarParameter[]
+                {
+                    new("@runtimeid", windowEvent.RuntimeId),
+                    new("@tenantid", windowEvent.TenantId),
+                    new("@ruleid", windowEvent.RuleId),
+                    new("@groupkey", windowEvent.GroupKey),
+                    new("@startutc", startStorage),
+                }).ConfigureAwait(false);
+            return Convert.ToInt64(scalar, System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        public async Task<AlertIncident?> FindOpenAlertIncidentAsync(
+            string runtimeId,
+            string tenantId,
+            string ruleId,
+            string targetKey,
+            CancellationToken ct = default)
+        {
+            PlatformAlertIncidentRow? row = await txDb.Queryable<PlatformAlertIncidentRow>()
+                .Where(i =>
+                    i.RuntimeId == runtimeId &&
+                    i.TenantId == tenantId &&
+                    i.RuleId == ruleId &&
+                    i.TargetKey == targetKey &&
+                    (i.Status == "Open" || i.Status == "Acknowledged"))
+                .OrderByDescending(i => i.LastOccurredAtUtc)
+                .FirstAsync(ct)
+                .ConfigureAwait(false);
+            return row is null ? null : ToDomain(row);
+        }
+
+        public async Task UpdateAlertIncidentOccurrenceAsync(
+            string incidentId,
+            DateTimeOffset lastOccurredAtUtc,
+            string message,
+            string payloadJson,
+            CancellationToken ct = default)
+        {
+            string incidentTable = provider == PlatformDbProvider.PostgreSql ? "platform.alert_incidents" : "platform_alert_incident";
+            DateTime lastStorage = SqlSugarEcommerceResultRepository.ToStorageUtcTimestamp(lastOccurredAtUtc);
+            await txDb.Ado.ExecuteCommandAsync(
+                $"""
+                UPDATE {incidentTable}
+                SET occurrencecount = occurrencecount + 1,
+                    lastoccurredatutc = CASE WHEN @lastutc > lastoccurredatutc THEN @lastutc ELSE lastoccurredatutc END,
+                    message = @message,
+                    payloadjson = @payloadjson
+                WHERE incidentid = @incidentid;
+                """,
+                new SugarParameter[]
+                {
+                    new("@lastutc", lastStorage),
+                    new("@message", message),
+                    new("@payloadjson", payloadJson),
+                    new("@incidentid", incidentId),
+                }).ConfigureAwait(false);
+        }
     }
 
     private static DateTimeOffset AsUtcOffset(DateTime dt) =>
@@ -913,8 +1266,21 @@ public sealed class SqlSugarPlatformRepository(SqlSugarPlatformDbContext context
             row.SecretRef,
             !string.IsNullOrWhiteSpace(row.EncryptedSigningSecret) || !string.IsNullOrWhiteSpace(row.SecretRef));
 
-    private static SpiderArtifactRegistration ToDomain(PlatformSpiderArtifactRow row) =>
-        new(
+    private static SpiderArtifactRegistration ToDomain(PlatformSpiderArtifactRow row)
+    {
+        string[]? spiderIds = null;
+        if (!string.IsNullOrWhiteSpace(row.SpiderIdsJson))
+        {
+            try
+            {
+                spiderIds = JsonSerializer.Deserialize<string[]>(row.SpiderIdsJson);
+            }
+            catch (JsonException)
+            {
+            }
+        }
+
+        return new SpiderArtifactRegistration(
             row.ArtifactId,
             row.TenantId,
             row.PackageId,
@@ -927,7 +1293,10 @@ public sealed class SqlSugarPlatformRepository(SqlSugarPlatformDbContext context
             row.Revision,
             row.RegisteredBy,
             AsUtcOffset(row.CreatedAtUtc),
-            AsUtcOffset(row.UpdatedAtUtc));
+            AsUtcOffset(row.UpdatedAtUtc),
+            string.IsNullOrWhiteSpace(row.RuntimeId) ? "default" : row.RuntimeId,
+            spiderIds is { Length: > 0 } ? spiderIds : [row.SpiderId]);
+    }
 
     private static ManagedRunBinding ToDomain(PlatformRunRegistryRow row) =>
         new(
@@ -941,7 +1310,10 @@ public sealed class SqlSugarPlatformRepository(SqlSugarPlatformDbContext context
             row.IsInputSealed,
             row.CreatedBy,
             AsUtcOffset(row.CreatedAtUtc),
-            AsUtcOffset(row.UpdatedAtUtc));
+            AsUtcOffset(row.UpdatedAtUtc),
+            string.IsNullOrWhiteSpace(row.RuntimeId) ? "default" : row.RuntimeId,
+            row.SourceKind,
+            row.PlanId);
 
     private static ManagedPlanBinding ToDomain(PlatformPlanRegistryRow row) =>
         new(
@@ -952,7 +1324,8 @@ public sealed class SqlSugarPlatformRepository(SqlSugarPlatformDbContext context
             row.TargetOperation,
             row.CreatedBy,
             AsUtcOffset(row.CreatedAtUtc),
-            AsUtcOffset(row.UpdatedAtUtc));
+            AsUtcOffset(row.UpdatedAtUtc),
+            string.IsNullOrWhiteSpace(row.RuntimeId) ? "default" : row.RuntimeId);
 
     private static AlertRule ToDomain(PlatformAlertRuleRow row) =>
         new(
@@ -963,7 +1336,10 @@ public sealed class SqlSugarPlatformRepository(SqlSugarPlatformDbContext context
             row.ThresholdValue,
             row.SpiderId,
             row.IsEnabled,
-            AsUtcOffset(row.CreatedAtUtc));
+            AsUtcOffset(row.CreatedAtUtc),
+            row.RuntimeId,
+            row.WindowSeconds <= 0 ? 300 : row.WindowSeconds,
+            row.DistinctTargetsOnly);
 
     private static AlertIncident ToDomain(PlatformAlertIncidentRow row) =>
         new(
@@ -976,7 +1352,16 @@ public sealed class SqlSugarPlatformRepository(SqlSugarPlatformDbContext context
             row.Message,
             row.PayloadJson,
             row.Acknowledged,
-            AsUtcOffset(row.CreatedAtUtc));
+            AsUtcOffset(row.CreatedAtUtc),
+            string.IsNullOrWhiteSpace(row.RuntimeId) ? "default" : row.RuntimeId,
+            row.TargetKey ?? string.Empty,
+            string.IsNullOrWhiteSpace(row.Status) ? "Open" : row.Status,
+            Math.Max(1, row.OccurrenceCount),
+            AsUtcOffset(row.FirstOccurredAtUtc),
+            AsUtcOffset(row.LastOccurredAtUtc),
+            row.AcknowledgedBy,
+            row.AcknowledgedAtUtc.HasValue ? AsUtcOffset(row.AcknowledgedAtUtc.Value) : null,
+            row.ResolvedAtUtc.HasValue ? AsUtcOffset(row.ResolvedAtUtc.Value) : null);
 
     private static OperationAuditEntry ToDomain(PlatformAuditLogRow row) =>
         new(
@@ -989,5 +1374,35 @@ public sealed class SqlSugarPlatformRepository(SqlSugarPlatformDbContext context
             row.ResourceId,
             row.DetailJson,
             row.Succeeded,
-            AsUtcOffset(row.OccurredAtUtc));
+            AsUtcOffset(row.OccurredAtUtc),
+            string.IsNullOrWhiteSpace(row.RuntimeId) ? "default" : row.RuntimeId);
+
+    private static RuntimeConnection ToDomain(PlatformRuntimeConnectionRow row) =>
+        new(
+            row.RuntimeId,
+            row.Name,
+            row.BaseUrl,
+            row.AuthKind,
+            row.EncryptedCredential,
+            row.CredentialRef,
+            row.IsEnabled,
+            row.IsDefault,
+            row.LastTestedAtUtc.HasValue ? AsUtcOffset(row.LastTestedAtUtc.Value) : null,
+            row.LastHealthState,
+            row.CachedCapabilitiesJson,
+            AsUtcOffset(row.UpdatedAtUtc));
+
+    private static MetricBucket ToDomain(PlatformMetricBucketRow row) =>
+        new(
+            row.BucketId,
+            row.RuntimeId,
+            row.TenantId,
+            row.MetricName,
+            row.DimensionKey,
+            AsUtcOffset(row.BucketStartUtc),
+            row.SampleCount,
+            row.LastValue,
+            row.MinValue,
+            row.MaxValue,
+            row.DeltaValue);
 }

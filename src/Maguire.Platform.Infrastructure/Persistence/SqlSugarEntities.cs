@@ -120,6 +120,12 @@ internal sealed class PlatformSpiderArtifactRow
     public DateTime CreatedAtUtc { get; set; }
 
     public DateTime UpdatedAtUtc { get; set; }
+
+    [SugarColumn(Length = 64)]
+    public string RuntimeId { get; set; } = "default";
+
+    [SugarColumn(ColumnDataType = "text")]
+    public string SpiderIdsJson { get; set; } = "[]";
 }
 
 [SugarTable("platform_run_registry")]
@@ -154,6 +160,15 @@ internal sealed class PlatformRunRegistryRow
     public DateTime CreatedAtUtc { get; set; }
 
     public DateTime UpdatedAtUtc { get; set; }
+
+    [SugarColumn(Length = 64)]
+    public string RuntimeId { get; set; } = "default";
+
+    [SugarColumn(Length = 64, IsNullable = true)]
+    public string? SourceKind { get; set; }
+
+    [SugarColumn(Length = 128, IsNullable = true)]
+    public string? PlanId { get; set; }
 }
 
 [SugarTable("platform_plan_registry")]
@@ -180,6 +195,9 @@ internal sealed class PlatformPlanRegistryRow
     public DateTime CreatedAtUtc { get; set; }
 
     public DateTime UpdatedAtUtc { get; set; }
+
+    [SugarColumn(Length = 64)]
+    public string RuntimeId { get; set; } = "default";
 }
 
 [SugarTable("platform_alert_rule")]
@@ -206,6 +224,13 @@ internal sealed class PlatformAlertRuleRow
     public bool IsEnabled { get; set; }
 
     public DateTime CreatedAtUtc { get; set; }
+
+    [SugarColumn(Length = 64, IsNullable = true)]
+    public string? RuntimeId { get; set; }
+
+    public int WindowSeconds { get; set; } = 300;
+
+    public bool DistinctTargetsOnly { get; set; } = true;
 }
 
 [SugarTable("platform_alert_incident")]
@@ -238,6 +263,30 @@ internal sealed class PlatformAlertIncidentRow
     public bool Acknowledged { get; set; }
 
     public DateTime CreatedAtUtc { get; set; }
+
+    [SugarColumn(Length = 64)]
+    public string RuntimeId { get; set; } = "default";
+
+    [SugarColumn(Length = 256)]
+    public string TargetKey { get; set; } = string.Empty;
+
+    [SugarColumn(Length = 32)]
+    public string Status { get; set; } = "Open";
+
+    public int OccurrenceCount { get; set; } = 1;
+
+    public DateTime FirstOccurredAtUtc { get; set; }
+
+    public DateTime LastOccurredAtUtc { get; set; }
+
+    [SugarColumn(Length = 128, IsNullable = true)]
+    public string? AcknowledgedBy { get; set; }
+
+    [SugarColumn(IsNullable = true)]
+    public DateTime? AcknowledgedAtUtc { get; set; }
+
+    [SugarColumn(IsNullable = true)]
+    public DateTime? ResolvedAtUtc { get; set; }
 }
 
 [SugarTable("platform_audit_log")]
@@ -268,6 +317,105 @@ internal sealed class PlatformAuditLogRow
     public string DetailJson { get; set; } = "{}";
 
     public bool Succeeded { get; set; }
+
+    public DateTime OccurredAtUtc { get; set; }
+
+    [SugarColumn(Length = 64)]
+    public string RuntimeId { get; set; } = "default";
+}
+
+[SugarTable("platform_runtime_connection")]
+internal sealed class PlatformRuntimeConnectionRow
+{
+    [SugarColumn(IsPrimaryKey = true, Length = 64)]
+    public string RuntimeId { get; set; } = string.Empty;
+
+    [SugarColumn(Length = 128)]
+    public string Name { get; set; } = string.Empty;
+
+    [SugarColumn(Length = 512)]
+    public string BaseUrl { get; set; } = string.Empty;
+
+    [SugarColumn(Length = 32)]
+    public string AuthKind { get; set; } = "ApiKey";
+
+    [SugarColumn(ColumnDataType = "text", IsNullable = true)]
+    public string? EncryptedCredential { get; set; }
+
+    [SugarColumn(Length = 256, IsNullable = true)]
+    public string? CredentialRef { get; set; }
+
+    public bool IsEnabled { get; set; } = true;
+
+    public bool IsDefault { get; set; }
+
+    [SugarColumn(IsNullable = true)]
+    public DateTime? LastTestedAtUtc { get; set; }
+
+    [SugarColumn(Length = 32, IsNullable = true)]
+    public string? LastHealthState { get; set; }
+
+    [SugarColumn(ColumnDataType = "text", IsNullable = true)]
+    public string? CachedCapabilitiesJson { get; set; }
+
+    public DateTime UpdatedAtUtc { get; set; }
+}
+
+[SugarTable("platform_metric_bucket")]
+internal sealed class PlatformMetricBucketRow
+{
+    [SugarColumn(IsPrimaryKey = true, Length = 512)]
+    public string BucketId { get; set; } = string.Empty;
+
+    [SugarColumn(Length = 64)]
+    public string RuntimeId { get; set; } = "default";
+
+    [SugarColumn(Length = 128)]
+    public string TenantId { get; set; } = "*";
+
+    [SugarColumn(Length = 128)]
+    public string MetricName { get; set; } = string.Empty;
+
+    [SugarColumn(Length = 256)]
+    public string DimensionKey { get; set; } = string.Empty;
+
+    public DateTime BucketStartUtc { get; set; }
+
+    public int SampleCount { get; set; }
+
+    public double LastValue { get; set; }
+
+    public double MinValue { get; set; }
+
+    public double MaxValue { get; set; }
+
+    [SugarColumn(IsNullable = true)]
+    public double? DeltaValue { get; set; }
+}
+
+[SugarTable("platform_alert_window_event")]
+internal sealed class PlatformAlertWindowEventRow
+{
+    [SugarColumn(IsPrimaryKey = true, Length = 512)]
+    public string EventKey { get; set; } = string.Empty;
+
+    [SugarColumn(Length = 64)]
+    public string RuntimeId { get; set; } = "default";
+
+    [SugarColumn(Length = 128)]
+    public string TenantId { get; set; } = string.Empty;
+
+    [SugarColumn(Length = 128)]
+    public string RuleId { get; set; } = string.Empty;
+
+    [SugarColumn(Length = 256)]
+    public string GroupKey { get; set; } = string.Empty;
+
+    [SugarColumn(Length = 256)]
+    public string DistinctEntityId { get; set; } = string.Empty;
+
+    [SugarColumn(Length = 128)]
+    public string EventId { get; set; } = string.Empty;
 
     public DateTime OccurredAtUtc { get; set; }
 }
@@ -360,4 +508,233 @@ internal sealed class EcommercePriceHistoryRow
     public string EventId { get; set; } = string.Empty;
 
     public DateTime ChangedAtUtc { get; set; }
+}
+
+[SugarTable("platform_api_client")]
+internal sealed class PlatformApiClientRow
+{
+    [SugarColumn(IsPrimaryKey = true, Length = 128)]
+    public string ClientId { get; set; } = string.Empty;
+
+    [SugarColumn(Length = 256)]
+    public string Name { get; set; } = string.Empty;
+
+    [SugarColumn(Length = 256, IsNullable = true)]
+    public string? ContactEmail { get; set; }
+
+    [SugarColumn(Length = 128, IsNullable = true)]
+    public string? TenantId { get; set; }
+
+    public bool IsActive { get; set; } = true;
+
+    [SugarColumn(ColumnDataType = "text", IsNullable = true)]
+    public string? Notes { get; set; }
+
+    public DateTime CreatedAtUtc { get; set; }
+
+    public DateTime UpdatedAtUtc { get; set; }
+}
+
+[SugarTable("platform_api_app")]
+internal sealed class PlatformApiAppRow
+{
+    [SugarColumn(IsPrimaryKey = true, Length = 128)]
+    public string AppId { get; set; } = string.Empty;
+
+    [SugarColumn(Length = 128)]
+    public string ClientId { get; set; } = string.Empty;
+
+    [SugarColumn(Length = 256)]
+    public string Name { get; set; } = string.Empty;
+
+    [SugarColumn(ColumnDataType = "text", IsNullable = true)]
+    public string? Description { get; set; }
+
+    [SugarColumn(Length = 128)]
+    public string TenantId { get; set; } = string.Empty;
+
+    [SugarColumn(Length = 64)]
+    public string RuntimeId { get; set; } = "default";
+
+    public bool IsActive { get; set; } = true;
+
+    public DateTime CreatedAtUtc { get; set; }
+
+    public DateTime UpdatedAtUtc { get; set; }
+}
+
+[SugarTable("platform_api_key")]
+internal sealed class PlatformApiKeyRow
+{
+    [SugarColumn(IsPrimaryKey = true, Length = 128)]
+    public string KeyId { get; set; } = string.Empty;
+
+    [SugarColumn(Length = 128)]
+    public string AppId { get; set; } = string.Empty;
+
+    [SugarColumn(Length = 256)]
+    public string Label { get; set; } = string.Empty;
+
+    [SugarColumn(Length = 64)]
+    public string KeyPrefix { get; set; } = string.Empty;
+
+    [SugarColumn(Length = 128)]
+    public string SecretSha256 { get; set; } = string.Empty;
+
+    [SugarColumn(Length = 32)]
+    public string Status { get; set; } = "Active";
+
+    public DateTime CreatedAtUtc { get; set; }
+
+    [SugarColumn(IsNullable = true)]
+    public DateTime? ExpiresAtUtc { get; set; }
+
+    [SugarColumn(IsNullable = true)]
+    public DateTime? RevokedAtUtc { get; set; }
+
+    [SugarColumn(IsNullable = true)]
+    public DateTime? LastUsedAtUtc { get; set; }
+}
+
+[SugarTable("platform_api_grant")]
+internal sealed class PlatformApiGrantRow
+{
+    [SugarColumn(IsPrimaryKey = true, Length = 256)]
+    public string GrantKey { get; set; } = string.Empty;
+
+    [SugarColumn(Length = 128)]
+    public string AppId { get; set; } = string.Empty;
+
+    [SugarColumn(Length = 128)]
+    public string EndpointId { get; set; } = string.Empty;
+
+    [SugarColumn(Length = 32)]
+    public string Version { get; set; } = "v1";
+
+    public bool Enabled { get; set; }
+
+    [SugarColumn(IsNullable = true)]
+    public int? RateLimitPerMinute { get; set; }
+
+    [SugarColumn(IsNullable = true)]
+    public int? DailyQuota { get; set; }
+
+    [SugarColumn(IsNullable = true)]
+    public int? MonthlyQuota { get; set; }
+
+    [SugarColumn(ColumnDataType = "text")]
+    public string AllowedTenantsJson { get; set; } = "[]";
+
+    [SugarColumn(Length = 64)]
+    public string TimeZoneId { get; set; } = "UTC";
+
+    public bool BillOnFailure { get; set; }
+
+    public DateTime UpdatedAtUtc { get; set; }
+}
+
+[SugarTable("platform_api_quota_usage")]
+internal sealed class PlatformApiQuotaUsageRow
+{
+    [SugarColumn(IsPrimaryKey = true, Length = 384)]
+    public string UsageKey { get; set; } = string.Empty;
+
+    [SugarColumn(Length = 128)]
+    public string AppId { get; set; } = string.Empty;
+
+    [SugarColumn(Length = 128)]
+    public string EndpointId { get; set; } = string.Empty;
+
+    [SugarColumn(Length = 16)]
+    public string PeriodKind { get; set; } = "Day";
+
+    [SugarColumn(Length = 32)]
+    public string PeriodBucket { get; set; } = string.Empty;
+
+    public long UsedCount { get; set; }
+
+    public DateTime UpdatedAtUtc { get; set; }
+}
+
+[SugarTable("platform_api_idempotency")]
+internal sealed class PlatformApiIdempotencyRow
+{
+    [SugarColumn(IsPrimaryKey = true, Length = 512)]
+    public string IdemKey { get; set; } = string.Empty;
+
+    [SugarColumn(Length = 128)]
+    public string AppId { get; set; } = string.Empty;
+
+    [SugarColumn(Length = 128)]
+    public string EndpointId { get; set; } = string.Empty;
+
+    [SugarColumn(Length = 256)]
+    public string IdempotencyKey { get; set; } = string.Empty;
+
+    [SugarColumn(Length = 128)]
+    public string RequestSha256 { get; set; } = string.Empty;
+
+    [SugarColumn(Length = 128)]
+    public string RequestId { get; set; } = string.Empty;
+
+    public int HttpStatus { get; set; }
+
+    [SugarColumn(ColumnDataType = "text")]
+    public string ResponseJson { get; set; } = "{}";
+
+    public DateTime CreatedAtUtc { get; set; }
+}
+
+[SugarTable("platform_api_call_log")]
+internal sealed class PlatformApiCallLogRow
+{
+    [SugarColumn(IsPrimaryKey = true, Length = 128)]
+    public string CallLogId { get; set; } = string.Empty;
+
+    [SugarColumn(Length = 128)]
+    public string RequestId { get; set; } = string.Empty;
+
+    [SugarColumn(Length = 128)]
+    public string ClientId { get; set; } = string.Empty;
+
+    [SugarColumn(Length = 128)]
+    public string AppId { get; set; } = string.Empty;
+
+    [SugarColumn(Length = 128)]
+    public string KeyId { get; set; } = string.Empty;
+
+    [SugarColumn(Length = 64)]
+    public string RuntimeId { get; set; } = "default";
+
+    [SugarColumn(Length = 128)]
+    public string TenantId { get; set; } = string.Empty;
+
+    [SugarColumn(Length = 128)]
+    public string EndpointId { get; set; } = string.Empty;
+
+    [SugarColumn(Length = 32)]
+    public string EndpointVersion { get; set; } = "v1";
+
+    public int HttpStatus { get; set; }
+
+    [SugarColumn(Length = 64)]
+    public string BusinessStatus { get; set; } = string.Empty;
+
+    public int DurationMs { get; set; }
+
+    public DateTime OccurredAtUtc { get; set; }
+
+    [SugarColumn(Length = 128, IsNullable = true)]
+    public string? RunId { get; set; }
+
+    [SugarColumn(ColumnDataType = "text", IsNullable = true)]
+    public string? SecondaryRunIdsJson { get; set; }
+
+    [SugarColumn(Length = 128, IsNullable = true)]
+    public string? InvocationId { get; set; }
+
+    public bool IsAcceptedAsync { get; set; }
+
+    [SugarColumn(IsNullable = true)]
+    public DateTime? CompletedAtUtc { get; set; }
 }

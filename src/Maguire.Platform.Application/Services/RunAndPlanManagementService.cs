@@ -11,15 +11,30 @@ namespace Maguire.Platform.Application.Services;
 public sealed class RunAndPlanManagementService(
     IPlatformRepository repository,
     IRuntimeControlGateway runtimeGateway,
-    IDataSourceSecretService? secretService = null)
+    IDataSourceSecretService? secretService = null,
+    IRuntimeGatewayProvider? gatewayProvider = null,
+    IPlatformShortCache? shortCache = null)
 {
+    private IRuntimeControlGateway ActiveGateway => gatewayProvider?.CurrentGateway ?? runtimeGateway;
+
     public async Task<ManagedRunSummaryDto> LaunchRunAsync(
         PlatformPrincipal actor,
         LaunchRunRequest request,
         CancellationToken ct = default)
     {
+        return await LaunchRunCoreAsync(actor, request, sourceKind: "PlatformManual", planId: null, ct).ConfigureAwait(false);
+    }
+
+    private async Task<ManagedRunSummaryDto> LaunchRunCoreAsync(
+        PlatformPrincipal actor,
+        LaunchRunRequest request,
+        string? sourceKind,
+        string? planId,
+        CancellationToken ct)
+    {
         PlatformAuthorization.EnsurePermission(actor, PlatformPermission.RunsControl);
         string tenantId = PlatformAuthorization.ResolveAuthorizedTenant(actor, request.TenantId);
+        string runtimeId = PlatformRuntimeContext.CurrentRuntimeId;
 
         if (string.IsNullOrWhiteSpace(request.SpiderId))
         {
@@ -40,8 +55,8 @@ public sealed class RunAndPlanManagementService(
             request.Tasks,
             ct).ConfigureAwait(false);
 
-        string solutionId = string.IsNullOrWhiteSpace(request.SolutionId) ? "ecommerce" : request.SolutionId.Trim();
-        RuntimeRunDto run = await runtimeGateway.CreateRunAsync(
+        string solutionId = string.IsNullOrWhiteSpace(request.SolutionId) ? "general" : request.SolutionId.Trim();
+        RuntimeRunDto run = await ActiveGateway.CreateRunWithSourceAsync(
             tenantId,
             solutionId,
             request.SpiderId.Trim(),
@@ -49,6 +64,8 @@ public sealed class RunAndPlanManagementService(
             request.SealInput,
             request.IdempotencyKey,
             preparedTasks,
+            sourceKind,
+            planId,
             ct).ConfigureAwait(false);
 
         ManagedRunBinding binding = new(
@@ -62,9 +79,13 @@ public sealed class RunAndPlanManagementService(
             IsInputSealed: run.IsInputSealed,
             CreatedBy: actor.Username,
             CreatedAtUtc: run.CreatedAtUtc,
-            UpdatedAtUtc: run.UpdatedAtUtc);
+            UpdatedAtUtc: run.UpdatedAtUtc,
+            RuntimeId: runtimeId,
+            SourceKind: sourceKind ?? run.SourceKind,
+            PlanId: planId ?? run.PlanId);
 
         await repository.UpsertRunBindingAsync(binding, ct).ConfigureAwait(false);
+        shortCache?.Invalidate(runtimeId, tenantId);
         await PlatformAuthorization.WriteAuditAsync(
             repository,
             actor,
@@ -78,12 +99,164 @@ public sealed class RunAndPlanManagementService(
                 run.SpiderVersion,
                 binding.DataSourceId,
                 run.IsInputSealed,
+                SourceKind = binding.SourceKind,
+                binding.PlanId,
                 TaskCount = request.Tasks?.Count ?? 0,
             },
             ct: ct).ConfigureAwait(false);
 
-        RuntimeRunProgressDto? progress = await runtimeGateway.GetRunProgressAsync(run.RunId, ct).ConfigureAwait(false);
+        RuntimeRunProgressDto? progress = await ActiveGateway.GetRunProgressAsync(run.RunId, ct).ConfigureAwait(false);
         return new ManagedRunSummaryDto(binding, run, progress);
+    }
+
+    public async Task<RunsCatalogResponseDto> QueryManagedRunsAsync(
+        PlatformPrincipal actor,
+        string? tenantId = null,
+        string? spiderId = null,
+        string? spiderVersion = null,
+        string? state = null,
+        string? sourceKind = null,
+        string? planId = null,
+        DateTimeOffset? createdFromUtc = null,
+        DateTimeOffset? createdToUtc = null,
+        string? cursor = null,
+        int limit = 50,
+        CancellationToken ct = default)
+    {
+        PlatformAuthorization.EnsurePermission(actor, PlatformPermission.RunsRead);
+        string runtimeId = PlatformRuntimeContext.CurrentRuntimeId;
+        string? filterTenant = PlatformAuthorization.ResolveAuthorizedTenantFilter(actor, tenantId);
+        int boundedLimit = Math.Clamp(limit, 1, 200);
+        string[]? states = string.IsNullOrWhiteSpace(state)
+            ? null
+            : state.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+        string cacheKey = $"runs:list:{spiderId ?? ""}:{spiderVersion ?? ""}:{state ?? ""}:{sourceKind ?? ""}:{planId ?? ""}:{createdFromUtc?.ToUnixTimeSeconds()}:{createdToUtc?.ToUnixTimeSeconds()}:{cursor ?? ""}:{boundedLimit}";
+        string principalKey = ClusterObservabilityService.BuildPrincipalScopeKey(actor);
+
+        Task<RunsCatalogResponseDto> LoadAsync(CancellationToken token) =>
+            QueryManagedRunsUncachedAsync(actor, runtimeId, filterTenant, spiderId, spiderVersion, states, sourceKind, planId, createdFromUtc, createdToUtc, cursor, boundedLimit, token);
+
+        return shortCache is not null
+            ? await shortCache.GetOrCreateAsync(runtimeId, principalKey, filterTenant, cacheKey, LoadAsync, ct: ct).ConfigureAwait(false)
+            : await LoadAsync(ct).ConfigureAwait(false);
+    }
+
+    private async Task<RunsCatalogResponseDto> QueryManagedRunsUncachedAsync(
+        PlatformPrincipal actor,
+        string runtimeId,
+        string? filterTenant,
+        string? spiderId,
+        string? spiderVersion,
+        IReadOnlyList<string>? states,
+        string? sourceKind,
+        string? planId,
+        DateTimeOffset? createdFromUtc,
+        DateTimeOffset? createdToUtc,
+        string? cursor,
+        int limit,
+        CancellationToken ct)
+    {
+        IRuntimeControlGateway gw = ActiveGateway;
+        bool supportsCatalog = false;
+        try
+        {
+            HostCapabilitiesDto caps = await gw.GetCapabilitiesAsync(ct).ConfigureAwait(false);
+            supportsCatalog = caps.SupportsRunCatalog;
+        }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+        }
+
+        if (supportsCatalog)
+        {
+            // Strictly 1 Host call per page, ZERO N+1 GetRunProgressAsync, ZERO DB write-back on read!
+            RuntimeRunsCatalogPageDto page = await gw.QueryRunsAsync(
+                tenantId: filterTenant,
+                spiderId: spiderId,
+                spiderVersion: spiderVersion,
+                states: states,
+                sourceKind: sourceKind,
+                planId: planId,
+                createdFromUtc: createdFromUtc,
+                createdToUtc: createdToUtc,
+                cursor: cursor,
+                limit: limit,
+                ct: ct).ConfigureAwait(false);
+
+            string[] runIds = page.Items.Select(static i => i.Run.RunId).ToArray();
+            Dictionary<string, ManagedRunBinding> bindingsById = (await repository
+                .GetRunBindingsByIdsAsync(runtimeId, runIds, ct)
+                .ConfigureAwait(false))
+                .ToDictionary(static b => b.RunId, StringComparer.Ordinal);
+
+            List<RunListItemDto> items = new(page.Items.Count);
+            foreach (RuntimeRunCatalogEntryDto entry in page.Items)
+            {
+                if (!actor.IsPlatformAdmin && !string.Equals(entry.Run.TenantId, actor.TenantId, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                bindingsById.TryGetValue(entry.Run.RunId, out ManagedRunBinding? binding);
+                bool isExternal = binding is null;
+                items.Add(new RunListItemDto(
+                    Binding: binding,
+                    LiveRun: entry.Run,
+                    Run: entry.Run,
+                    LiveProgress: null,
+                    TaskCounts: entry.TaskCounts,
+                    RuntimeId: runtimeId,
+                    IsExternal: isExternal,
+                    CreatedBy: isExternal ? null : binding!.CreatedBy,
+                    IsReadOnly: binding?.DataSourceId is null,
+                    SourceKind: entry.Run.SourceKind ?? binding?.SourceKind,
+                    PlanId: entry.Run.PlanId ?? binding?.PlanId));
+            }
+
+            return new RunsCatalogResponseDto(runtimeId, items, page.NextCursor, page.HasMore, page.AsOfUtc, page.Coverage);
+        }
+
+        // Legacy Host fallback: only query known local bindings for this runtime (explicitly marked legacy-id-only).
+        IReadOnlyList<ManagedRunBinding> localBindings = (await repository.ListRunBindingsAsync(filterTenant, limit, ct).ConfigureAwait(false))
+            .Where(b => string.Equals(b.RuntimeId, runtimeId, StringComparison.Ordinal))
+            .ToArray();
+
+        if (!string.IsNullOrWhiteSpace(spiderId))
+        {
+            localBindings = localBindings.Where(b => string.Equals(b.SpiderId, spiderId.Trim(), StringComparison.Ordinal)).ToArray();
+        }
+
+        if (!string.IsNullOrWhiteSpace(spiderVersion))
+        {
+            localBindings = localBindings.Where(b => string.Equals(b.SpiderVersion, spiderVersion.Trim(), StringComparison.Ordinal)).ToArray();
+        }
+
+        if (states is { Count: > 0 })
+        {
+            HashSet<string> stateSet = new(states, StringComparer.OrdinalIgnoreCase);
+            localBindings = localBindings.Where(b => stateSet.Contains(b.State)).ToArray();
+        }
+
+        List<RunListItemDto> fallbackItems = new(localBindings.Count);
+        foreach (ManagedRunBinding binding in localBindings)
+        {
+            RuntimeRunDto? liveRun = await gw.GetRunAsync(binding.RunId, ct).ConfigureAwait(false);
+            fallbackItems.Add(new RunListItemDto(
+                Binding: binding,
+                LiveRun: liveRun,
+                Run: liveRun,
+                LiveProgress: null,
+                TaskCounts: null,
+                RuntimeId: runtimeId,
+                IsExternal: false,
+                CreatedBy: binding.CreatedBy,
+                IsReadOnly: binding.DataSourceId is null,
+                SourceKind: liveRun?.SourceKind ?? binding.SourceKind,
+                PlanId: liveRun?.PlanId ?? binding.PlanId));
+        }
+
+        return new RunsCatalogResponseDto(runtimeId, fallbackItems, null, false, DateTimeOffset.UtcNow, "legacy-id-only");
     }
 
     public async Task<IReadOnlyList<ManagedRunSummaryDto>> ListManagedRunsAsync(
@@ -92,37 +265,117 @@ public sealed class RunAndPlanManagementService(
         int limit = 50,
         CancellationToken ct = default)
     {
+        RunsCatalogResponseDto catalog = await QueryManagedRunsAsync(actor, tenantId: tenantId, limit: limit, ct: ct).ConfigureAwait(false);
+        return catalog.Items
+            .Where(static i => i.Binding is not null)
+            .Select(static i => new ManagedRunSummaryDto(i.Binding!, i.LiveRun, i.LiveProgress))
+            .ToArray();
+    }
+
+    public async Task<RunDetailDto> GetRunDetailAsync(
+        PlatformPrincipal actor,
+        string runId,
+        CancellationToken ct = default)
+    {
         PlatformAuthorization.EnsurePermission(actor, PlatformPermission.RunsRead);
-        string? filterTenant = PlatformAuthorization.ResolveAuthorizedTenantFilter(actor, tenantId);
+        string runtimeId = PlatformRuntimeContext.CurrentRuntimeId;
+        (ManagedRunBinding? binding, RuntimeRunDto liveRun) = await AuthorizeRunReadWithoutWriteAsync(actor, runId, ct).ConfigureAwait(false);
+        RuntimeRunProgressDto? progress = await ActiveGateway.GetRunProgressAsync(runId, ct).ConfigureAwait(false);
+        bool isExternal = binding is null;
 
-        IReadOnlyList<ManagedRunBinding> bindings = await repository.ListRunBindingsAsync(filterTenant, limit, ct).ConfigureAwait(false);
-        List<ManagedRunSummaryDto> summaries = new(bindings.Count);
-        foreach (ManagedRunBinding binding in bindings)
+        return new RunDetailDto(
+            RuntimeId: runtimeId,
+            Binding: binding,
+            Run: liveRun,
+            Progress: progress,
+            IsExternal: isExternal,
+            CreatedBy: isExternal ? null : binding!.CreatedBy,
+            IsReadOnly: binding?.DataSourceId is null,
+            SourceKind: liveRun.SourceKind ?? binding?.SourceKind,
+            PlanId: liveRun.PlanId ?? binding?.PlanId,
+            AsOfUtc: DateTimeOffset.UtcNow);
+    }
+
+    public async Task<ManagedRunSummaryDto> RerunRunAsync(
+        PlatformPrincipal actor,
+        string runId,
+        RerunRunRequest? request,
+        CancellationToken ct = default)
+    {
+        PlatformAuthorization.EnsurePermission(actor, PlatformPermission.RunsControl);
+        (ManagedRunBinding? binding, RuntimeRunDto sourceRun) = await AuthorizeRunReadWithoutWriteAsync(actor, runId, ct).ConfigureAwait(false);
+
+        string? dataSourceId = !string.IsNullOrWhiteSpace(request?.DataSourceId)
+            ? request.DataSourceId.Trim()
+            : binding?.DataSourceId;
+        if (string.IsNullOrWhiteSpace(dataSourceId))
         {
-            RuntimeRunDto? liveRun = await runtimeGateway.GetRunAsync(binding.RunId, ct).ConfigureAwait(false);
-            RuntimeRunProgressDto? progress = liveRun is not null
-                ? await runtimeGateway.GetRunProgressAsync(binding.RunId, ct).ConfigureAwait(false)
-                : null;
-            ManagedRunBinding updated = liveRun is not null &&
-                                        (!string.Equals(liveRun.State, binding.State, StringComparison.Ordinal) ||
-                                         liveRun.IsInputSealed != binding.IsInputSealed)
-                ? binding with
-                {
-                    State = liveRun.State,
-                    IsInputSealed = liveRun.IsInputSealed,
-                    UpdatedAtUtc = liveRun.UpdatedAtUtc,
-                }
-                : binding;
-
-            if (updated != binding)
-            {
-                await repository.UpsertRunBindingAsync(updated, ct).ConfigureAwait(false);
-            }
-
-            summaries.Add(new ManagedRunSummaryDto(updated, liveRun, progress));
+            throw new PlatformValidationException(
+                $"Run '{runId}' does not have an authorized DataSourceId binding; provide 'dataSourceId' to rerun.");
         }
 
-        return summaries;
+        // Pull tasks from source Run and scrub any secret/token/signing fields before launching new Run.
+        List<RuntimeTaskSubmissionDto> clonedTasks = [];
+        string? cursor = null;
+        for (int page = 0; page < 10; page++)
+        {
+            JsonElement tasksDoc = await ActiveGateway.GetRunTasksAsync(runId, cursor, 100, null, null, ct).ConfigureAwait(false);
+            if (tasksDoc.TryGetProperty("items", out JsonElement items) && items.ValueKind == JsonValueKind.Array)
+            {
+                foreach (JsonElement item in items.EnumerateArray())
+                {
+                    if (item.TryGetProperty("parentTaskId", out JsonElement parentProp) &&
+                        parentProp.ValueKind != JsonValueKind.Null &&
+                        !string.IsNullOrWhiteSpace(parentProp.ToString()))
+                    {
+                        continue; // Only clone root/seed tasks
+                    }
+
+                    string? kind = TryGetJsonString(item, "kind") ?? "Operation";
+                    string? targetName = TryGetJsonString(item, "targetName");
+                    string? method = TryGetJsonString(item, "method");
+                    string? uri = TryGetJsonString(item, "uri");
+                    string? businessKey = TryGetJsonString(item, "businessKey");
+                    string? schemaId = TryGetJsonString(item, "schemaId");
+                    JsonElement? input = item.TryGetProperty("input", out JsonElement inp) && inp.ValueKind != JsonValueKind.Null
+                        ? ScrubSecrets(inp)
+                        : null;
+
+                    clonedTasks.Add(new RuntimeTaskSubmissionDto(
+                        Kind: kind,
+                        TargetName: targetName,
+                        Method: method,
+                        Uri: uri,
+                        Input: input,
+                        BusinessKey: businessKey,
+                        SourceId: dataSourceId,
+                        SchemaId: schemaId));
+                }
+            }
+
+            if (tasksDoc.TryGetProperty("nextCursor", out JsonElement nextProp) &&
+                nextProp.ValueKind == JsonValueKind.String &&
+                !string.IsNullOrWhiteSpace(nextProp.GetString()))
+            {
+                cursor = nextProp.GetString();
+            }
+            else
+            {
+                break;
+            }
+        }
+
+        LaunchRunRequest launchReq = new(
+            SpiderId: sourceRun.SpiderId,
+            TenantId: sourceRun.TenantId,
+            SolutionId: sourceRun.SolutionId,
+            SpiderVersion: sourceRun.SpiderVersion,
+            DataSourceId: dataSourceId,
+            SealInput: request?.SealInput ?? true,
+            IdempotencyKey: request?.IdempotencyKey,
+            Tasks: clonedTasks);
+
+        return await LaunchRunCoreAsync(actor, launchReq, sourceKind: "Rerun", planId: null, ct).ConfigureAwait(false);
     }
 
     public async Task<JsonElement> SubmitTasksAsync(
@@ -147,7 +400,8 @@ public sealed class RunAndPlanManagementService(
             request.Tasks,
             ct).ConfigureAwait(false) ?? [];
 
-        JsonElement result = await runtimeGateway.SubmitRunTasksAsync(runId, preparedTasks, request.Seal, ct).ConfigureAwait(false);
+        JsonElement result = await ActiveGateway.SubmitRunTasksAsync(runId, preparedTasks, request.Seal, ct).ConfigureAwait(false);
+        shortCache?.Invalidate(PlatformRuntimeContext.CurrentRuntimeId, binding.TenantId);
         await PlatformAuthorization.WriteAuditAsync(
             repository,
             actor,
@@ -171,13 +425,14 @@ public sealed class RunAndPlanManagementService(
         PlatformAuthorization.EnsurePermission(actor, PlatformPermission.RunsControl);
         ManagedRunBinding binding = await AuthorizeRunAccessAsync(actor, runId, ct).ConfigureAwait(false);
 
-        JsonElement result = await runtimeGateway.ControlRunAsync(
+        JsonElement result = await ActiveGateway.ControlRunAsync(
             runId,
             action,
             request?.Mode,
             request?.ExpectedRevision,
             request?.IdempotencyKey,
             ct).ConfigureAwait(false);
+        shortCache?.Invalidate(PlatformRuntimeContext.CurrentRuntimeId, binding.TenantId);
 
         await PlatformAuthorization.WriteAuditAsync(
             repository,
@@ -198,8 +453,8 @@ public sealed class RunAndPlanManagementService(
         CancellationToken ct = default)
     {
         PlatformAuthorization.EnsurePermission(actor, PlatformPermission.RunsRead);
-        await AuthorizeRunAccessAsync(actor, runId, ct).ConfigureAwait(false);
-        return await runtimeGateway.GetRunProgressAsync(runId, ct).ConfigureAwait(false)
+        await AuthorizeRunReadWithoutWriteAsync(actor, runId, ct).ConfigureAwait(false);
+        return await ActiveGateway.GetRunProgressAsync(runId, ct).ConfigureAwait(false)
             ?? throw new PlatformNotFoundException($"Run '{runId}' progress was not found.");
     }
 
@@ -213,8 +468,8 @@ public sealed class RunAndPlanManagementService(
         CancellationToken ct = default)
     {
         PlatformAuthorization.EnsurePermission(actor, PlatformPermission.RunsRead);
-        await AuthorizeRunAccessAsync(actor, runId, ct).ConfigureAwait(false);
-        return await runtimeGateway.GetRunTasksAsync(runId, cursor, limit, state, businessKey, ct).ConfigureAwait(false);
+        await AuthorizeRunReadWithoutWriteAsync(actor, runId, ct).ConfigureAwait(false);
+        return await ActiveGateway.GetRunTasksAsync(runId, cursor, limit, state, businessKey, ct).ConfigureAwait(false);
     }
 
     public async Task<JsonElement> GetRunResultsAsync(
@@ -225,10 +480,443 @@ public sealed class RunAndPlanManagementService(
         string? businessKey,
         CancellationToken ct = default)
     {
-        PlatformAuthorization.EnsurePermission(actor, PlatformPermission.RunsRead);
+        // P10: ResultsRead alone grants result inspection (BusinessAnalyst does NOT need RunsRead or RunsControl!).
         PlatformAuthorization.EnsurePermission(actor, PlatformPermission.ResultsRead);
-        await AuthorizeRunAccessAsync(actor, runId, ct).ConfigureAwait(false);
-        return await runtimeGateway.GetRunResultsAsync(runId, cursor, limit, businessKey, ct).ConfigureAwait(false);
+        await AuthorizeRunReadWithoutWriteAsync(actor, runId, ct).ConfigureAwait(false);
+        return await ActiveGateway.GetRunResultsAsync(runId, cursor, limit, businessKey, ct).ConfigureAwait(false);
+    }
+
+    public async Task<RuntimeRunAssetsPageDto> GetRunAssetsAsync(
+        PlatformPrincipal actor,
+        string runId,
+        string? cursor,
+        int limit,
+        CancellationToken ct = default)
+    {
+        PlatformAuthorization.EnsurePermission(actor, PlatformPermission.ResultsRead);
+        await AuthorizeRunReadWithoutWriteAsync(actor, runId, ct).ConfigureAwait(false);
+        return await ActiveGateway.GetRunAssetsAsync(runId, cursor, Math.Clamp(limit, 1, 200), ct).ConfigureAwait(false);
+    }
+
+    public async Task<RuntimeAssetContentHandle?> OpenRunAssetContentAsync(
+        PlatformPrincipal actor,
+        string runId,
+        long referenceId,
+        CancellationToken ct = default)
+    {
+        PlatformAuthorization.EnsurePermission(actor, PlatformPermission.ResultsRead);
+        await AuthorizeRunReadWithoutWriteAsync(actor, runId, ct).ConfigureAwait(false);
+        return await ActiveGateway.OpenRunAssetContentAsync(runId, referenceId, ct).ConfigureAwait(false);
+    }
+
+    public async Task<RuntimeFailuresCatalogPageDto> QueryFailuresAsync(
+        PlatformPrincipal actor,
+        string mode = "current",
+        string? tenantId = null,
+        string? runId = null,
+        string? spiderId = null,
+        string? businessKey = null,
+        string? eventKind = null,
+        DateTimeOffset? fromUtc = null,
+        DateTimeOffset? toUtc = null,
+        string? cursor = null,
+        int limit = 50,
+        bool includeSummary = true,
+        CancellationToken ct = default)
+    {
+        PlatformAuthorization.EnsurePermission(actor, PlatformPermission.RunsRead);
+        string? filterTenant = PlatformAuthorization.ResolveAuthorizedTenantFilter(actor, tenantId);
+        string normalizedMode = string.Equals(mode, "history", StringComparison.OrdinalIgnoreCase) ? "history" : "current";
+
+        if (!string.IsNullOrWhiteSpace(runId))
+        {
+            await AuthorizeRunReadWithoutWriteAsync(actor, runId.Trim(), ct).ConfigureAwait(false);
+        }
+
+        return await ActiveGateway.QueryFailuresAsync(
+            normalizedMode,
+            filterTenant,
+            string.IsNullOrWhiteSpace(runId) ? null : runId.Trim(),
+            string.IsNullOrWhiteSpace(spiderId) ? null : spiderId.Trim(),
+            string.IsNullOrWhiteSpace(businessKey) ? null : businessKey.Trim(),
+            string.IsNullOrWhiteSpace(eventKind) ? null : eventKind.Trim(),
+            fromUtc,
+            toUtc,
+            cursor,
+            Math.Clamp(limit, 1, 200),
+            includeSummary,
+            ct).ConfigureAwait(false);
+    }
+
+    public async Task<BatchReplayResponseDto> BatchReplayFailuresAsync(
+        PlatformPrincipal actor,
+        BatchReplayRequest request,
+        CancellationToken ct = default)
+    {
+        PlatformAuthorization.EnsurePermission(actor, PlatformPermission.TasksReplay);
+        if (request.TaskIds is null || request.TaskIds.Count == 0)
+        {
+            throw new PlatformValidationException("At least one taskId is required for batch replay.");
+        }
+
+        string[] distinctTaskIds = request.TaskIds
+            .Where(static id => !string.IsNullOrWhiteSpace(id))
+            .Select(static id => id.Trim())
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+
+        if (distinctTaskIds.Length == 0)
+        {
+            throw new PlatformValidationException("At least one valid taskId is required for batch replay.");
+        }
+
+        if (distinctTaskIds.Length > 200)
+        {
+            throw new PlatformValidationException("Batch replay supports at most 200 distinct tasks per request.");
+        }
+
+        IRuntimeControlGateway gw = ActiveGateway;
+        using SemaphoreSlim concurrencyGate = new(4, 4);
+        BatchReplayItemResultDto[] results = new BatchReplayItemResultDto[distinctTaskIds.Length];
+
+        Task[] workers = Enumerable.Range(0, distinctTaskIds.Length).Select(async idx =>
+        {
+            string taskId = distinctTaskIds[idx];
+            await concurrencyGate.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                results[idx] = await EvaluateOrReplaySingleTaskAsync(actor, gw, taskId, request.PreviewOnly, request.Reason, ct).ConfigureAwait(false);
+            }
+            finally
+            {
+                concurrencyGate.Release();
+            }
+        }).ToArray();
+
+        await Task.WhenAll(workers).ConfigureAwait(false);
+
+        int succeeded = results.Count(r => string.Equals(r.Status, request.PreviewOnly ? "Eligible" : "Succeeded", StringComparison.Ordinal));
+        int skipped = results.Count(static r => string.Equals(r.Status, "Skipped", StringComparison.Ordinal));
+        int conflicts = results.Count(static r => string.Equals(r.Status, "Conflict", StringComparison.Ordinal));
+        int failed = results.Count(static r => string.Equals(r.Status, "Failed", StringComparison.Ordinal));
+
+        if (!request.PreviewOnly)
+        {
+            shortCache?.Invalidate(PlatformRuntimeContext.CurrentRuntimeId, actor.IsPlatformAdmin ? null : actor.TenantId);
+            await PlatformAuthorization.WriteAuditAsync(
+                repository,
+                actor,
+                actor.TenantId,
+                action: "task.batch_replay",
+                resourceType: "runtime_task",
+                resourceId: $"batch:{distinctTaskIds.Length}",
+                detail: new { Count = distinctTaskIds.Length, succeeded, skipped, conflicts, failed, request.Reason },
+                ct: ct).ConfigureAwait(false);
+        }
+
+        return new BatchReplayResponseDto(request.PreviewOnly, succeeded, skipped, conflicts, failed, results);
+    }
+
+    private async Task<BatchReplayItemResultDto> EvaluateOrReplaySingleTaskAsync(
+        PlatformPrincipal actor,
+        IRuntimeControlGateway gw,
+        string taskId,
+        bool previewOnly,
+        string? reason,
+        CancellationToken ct)
+    {
+        try
+        {
+            IReadOnlyList<RuntimeTaskAttemptDto> attempts = await gw.GetTaskAttemptsAsync(taskId, ct).ConfigureAwait(false);
+            string? runId = attempts.FirstOrDefault()?.RunId;
+            if (string.IsNullOrWhiteSpace(runId))
+            {
+                return new BatchReplayItemResultDto(taskId, null, null, null, null, "Skipped", false, false, "Task has no recorded attempts or could not be resolved.");
+            }
+
+            (ManagedRunBinding? binding, RuntimeRunDto liveRun) = await AuthorizeRunReadWithoutWriteAsync(actor, runId, ct).ConfigureAwait(false);
+            _ = binding;
+
+            // Inspect current task state inside parent Run
+            string? currentTaskState = null;
+            JsonElement tasksDoc = await gw.GetRunTasksAsync(runId, null, 200, "Dead", null, ct).ConfigureAwait(false);
+            if (tasksDoc.TryGetProperty("items", out JsonElement items) && items.ValueKind == JsonValueKind.Array)
+            {
+                foreach (JsonElement item in items.EnumerateArray())
+                {
+                    if (string.Equals(TryGetJsonString(item, "taskId"), taskId, StringComparison.Ordinal))
+                    {
+                        currentTaskState = TryGetJsonString(item, "state") ?? "Dead";
+                        break;
+                    }
+                }
+            }
+
+            if (currentTaskState is null || !string.Equals(currentTaskState, "Dead", StringComparison.OrdinalIgnoreCase))
+            {
+                return new BatchReplayItemResultDto(taskId, runId, liveRun.SpiderId, liveRun.SpiderVersion, liveRun.State, "Skipped", false, false, "Task is no longer in Dead state.");
+            }
+
+            // P06 safety rule: forbid silent reopen when parent Run is Cancelled!
+            if (string.Equals(liveRun.State, "Cancelled", StringComparison.OrdinalIgnoreCase))
+            {
+                return new BatchReplayItemResultDto(
+                    TaskId: taskId,
+                    RunId: runId,
+                    SpiderId: liveRun.SpiderId,
+                    SpiderVersion: liveRun.SpiderVersion,
+                    ParentRunState: liveRun.State,
+                    Status: "Conflict",
+                    RequiresNewRun: true,
+                    RequiresResume: false,
+                    Reason: "Parent Run is Cancelled; silent reopen is forbidden. Launch a new Run instead.");
+            }
+
+            bool requiresResume = string.Equals(liveRun.State, "Paused", StringComparison.OrdinalIgnoreCase) ||
+                                  string.Equals(liveRun.State, "Pausing", StringComparison.OrdinalIgnoreCase);
+
+            if (previewOnly)
+            {
+                return new BatchReplayItemResultDto(
+                    TaskId: taskId,
+                    RunId: runId,
+                    SpiderId: liveRun.SpiderId,
+                    SpiderVersion: liveRun.SpiderVersion,
+                    ParentRunState: liveRun.State,
+                    Status: "Eligible",
+                    RequiresNewRun: false,
+                    RequiresResume: requiresResume,
+                    Reason: requiresResume ? "Eligible for replay; parent Run is Paused and must be resumed to execute." : "Eligible for replay.");
+            }
+
+            RuntimeTaskReplayDto receipt = await gw.ReplayTaskAsync(taskId, reason, ct).ConfigureAwait(false);
+            return new BatchReplayItemResultDto(
+                TaskId: taskId,
+                RunId: receipt.RunId,
+                SpiderId: liveRun.SpiderId,
+                SpiderVersion: liveRun.SpiderVersion,
+                ParentRunState: liveRun.State,
+                Status: "Succeeded",
+                RequiresNewRun: false,
+                RequiresResume: requiresResume,
+                Reason: requiresResume ? "Replayed; parent Run remains Paused and requires Resume." : "Replayed successfully.",
+                Receipt: receipt);
+        }
+        catch (PlatformForbiddenException ex)
+        {
+            return new BatchReplayItemResultDto(taskId, null, null, null, null, "Conflict", false, false, ex.Message);
+        }
+        catch (PlatformNotFoundException ex)
+        {
+            return new BatchReplayItemResultDto(taskId, null, null, null, null, "Skipped", false, false, ex.Message);
+        }
+        catch (PlatformConflictException ex)
+        {
+            return new BatchReplayItemResultDto(taskId, null, null, null, null, "Conflict", false, false, ex.Message);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return new BatchReplayItemResultDto(taskId, null, null, null, null, "Failed", false, false, ex.Message);
+        }
+    }
+
+    public async Task<PlansCatalogResponseDto> QueryPlansAsync(
+        PlatformPrincipal actor,
+        string? tenantId = null,
+        string? spiderId = null,
+        bool? enabled = null,
+        string? cursor = null,
+        int limit = 50,
+        CancellationToken ct = default)
+    {
+        PlatformAuthorization.EnsurePermission(actor, PlatformPermission.RunsRead);
+        string runtimeId = PlatformRuntimeContext.CurrentRuntimeId;
+        string? filterTenant = PlatformAuthorization.ResolveAuthorizedTenantFilter(actor, tenantId);
+        IRuntimeControlGateway gw = ActiveGateway;
+
+        IReadOnlyList<ManagedPlanBinding> localBindings = await repository
+            .ListPlanBindingsAsync(runtimeId, filterTenant, ct)
+            .ConfigureAwait(false);
+        Dictionary<string, ManagedPlanBinding> bindingMap = localBindings.ToDictionary(static b => b.PlanId, StringComparer.Ordinal);
+
+        bool supportsPlansCatalog = false;
+        try
+        {
+            HostCapabilitiesDto caps = await gw.GetCapabilitiesAsync(ct).ConfigureAwait(false);
+            supportsPlansCatalog = caps.SupportsPlansCatalog;
+        }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+        }
+
+        if (supportsPlansCatalog)
+        {
+            RuntimePlansCatalogPageDto page = await gw.QueryPlansAsync(
+                filterTenant,
+                spiderId,
+                enabled,
+                cursor,
+                Math.Clamp(limit, 1, 200),
+                ct).ConfigureAwait(false);
+
+            List<PlanListItemDto> items = [];
+            foreach (RuntimePlanCatalogItemDto plan in page.Items)
+            {
+                if (!actor.IsPlatformAdmin && !string.Equals(plan.TenantId, actor.TenantId, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                bindingMap.TryGetValue(plan.PlanId, out ManagedPlanBinding? binding);
+                items.Add(new PlanListItemDto(
+                    RuntimeId: runtimeId,
+                    Plan: plan,
+                    Binding: binding,
+                    IsExternal: binding is null,
+                    IsReadOnly: binding?.DataSourceId is null));
+            }
+
+            return new PlansCatalogResponseDto(runtimeId, items, page.NextCursor, page.HasMore, page.AsOfUtc, "complete");
+        }
+
+        // Legacy fallback: known local plan IDs
+        List<PlanListItemDto> fallback = [];
+        foreach (ManagedPlanBinding b in localBindings)
+        {
+            if (!string.IsNullOrWhiteSpace(spiderId) && !string.Equals(b.SpiderId, spiderId.Trim(), StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            JsonElement? raw = await gw.GetPlanAsync(b.PlanId, ct).ConfigureAwait(false);
+            if (raw is not { ValueKind: JsonValueKind.Object } el)
+            {
+                continue;
+            }
+
+            bool isEnabled = el.TryGetProperty("enabled", out JsonElement en) && en.ValueKind == JsonValueKind.True;
+            if (enabled.HasValue && isEnabled != enabled.Value)
+            {
+                continue;
+            }
+
+            RuntimePlanCatalogItemDto dto = new(
+                PlanId: b.PlanId,
+                TenantId: b.TenantId,
+                SolutionId: TryGetJsonString(el, "solutionId") ?? "general",
+                SpiderId: b.SpiderId,
+                SpiderVersion: TryGetJsonString(el, "spiderVersion"),
+                CronExpression: TryGetJsonString(el, "cronExpression"),
+                IntervalMs: el.TryGetProperty("intervalMs", out JsonElement im) && im.ValueKind == JsonValueKind.Number ? im.GetInt64() : null,
+                OneShotAtUtc: el.TryGetProperty("oneShotAtUtc", out JsonElement os) && os.ValueKind == JsonValueKind.String && DateTimeOffset.TryParse(os.GetString(), out DateTimeOffset parsedOs) ? parsedOs : null,
+                TimeZoneId: TryGetJsonString(el, "timeZoneId") ?? "UTC",
+                Enabled: isEnabled,
+                MisfirePolicy: TryGetJsonString(el, "misfirePolicy") ?? "Skip",
+                OverlapPolicy: TryGetJsonString(el, "overlapPolicy") ?? "Skip",
+                ScheduleRevision: el.TryGetProperty("scheduleRevision", out JsonElement sr) && sr.ValueKind == JsonValueKind.Number ? sr.GetInt64() : 0,
+                NextFireAtUtc: el.TryGetProperty("nextFireAtUtc", out JsonElement nf) && nf.ValueKind == JsonValueKind.String && DateTimeOffset.TryParse(nf.GetString(), out DateTimeOffset parsedNf) ? parsedNf : null,
+                LastFireAtUtc: null,
+                ActiveRunId: TryGetJsonString(el, "activeRunId"),
+                UpdatedAtUtc: b.UpdatedAtUtc,
+                LastStatus: null,
+                LastReason: null,
+                LastRunId: null,
+                LastOccurrenceFiredAtUtc: null);
+            fallback.Add(new PlanListItemDto(runtimeId, dto, b, false, b.DataSourceId is null));
+        }
+
+        return new PlansCatalogResponseDto(runtimeId, fallback, null, false, DateTimeOffset.UtcNow, "legacy-id-only");
+    }
+
+    public async Task<RuntimePlanExecutionsPageDto> GetPlanExecutionsAsync(
+        PlatformPrincipal actor,
+        string planId,
+        DateTimeOffset? fromUtc = null,
+        DateTimeOffset? toUtc = null,
+        string? cursor = null,
+        int limit = 50,
+        CancellationToken ct = default)
+    {
+        PlatformAuthorization.EnsurePermission(actor, PlatformPermission.RunsRead);
+        ManagedPlanBinding? binding = await repository.GetPlanBindingAsync(planId, ct).ConfigureAwait(false);
+        if (binding is not null)
+        {
+            PlatformAuthorization.ResolveAuthorizedTenant(actor, binding.TenantId);
+        }
+        else if (!actor.IsPlatformAdmin)
+        {
+            JsonElement? hostPlan = await ActiveGateway.GetPlanAsync(planId, ct).ConfigureAwait(false)
+                ?? throw new PlatformNotFoundException($"Plan '{planId}' was not found.");
+            string? planTenant = TryGetJsonString(hostPlan.Value, "tenantId");
+            if (string.IsNullOrWhiteSpace(planTenant))
+            {
+                throw new PlatformForbiddenException($"Plan '{planId}' ownership could not be verified.");
+            }
+
+            PlatformAuthorization.ResolveAuthorizedTenant(actor, planTenant);
+        }
+
+        return await ActiveGateway.GetPlanExecutionsAsync(planId, fromUtc, toUtc, cursor, Math.Clamp(limit, 1, 200), ct).ConfigureAwait(false);
+    }
+
+    public async Task<ManagedRunSummaryDto> TriggerPlanNowAsync(
+        PlatformPrincipal actor,
+        string planId,
+        TriggerPlanRequest? request,
+        CancellationToken ct = default)
+    {
+        PlatformAuthorization.EnsurePermission(actor, PlatformPermission.RunsControl);
+        ManagedPlanBinding binding = await AuthorizePlanAccessAsync(actor, planId, ct).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(binding.DataSourceId))
+        {
+            throw new PlatformValidationException($"Plan '{planId}' does not have an authorized DataSourceId binding.");
+        }
+
+        JsonElement planDoc = await ActiveGateway.GetPlanAsync(planId, ct).ConfigureAwait(false)
+            ?? throw new PlatformNotFoundException($"Plan '{planId}' was not found on the connected Host.");
+
+        string? spiderVersion = TryGetJsonString(planDoc, "spiderVersion");
+        string? solutionId = TryGetJsonString(planDoc, "solutionId");
+        string? targetOp = binding.TargetOperation ?? TryGetJsonString(planDoc, "targetOperation");
+        bool sealInput = !planDoc.TryGetProperty("sealInput", out JsonElement sealEl) || sealEl.ValueKind != JsonValueKind.False;
+        JsonElement? input = planDoc.TryGetProperty("input", out JsonElement inpEl) && inpEl.ValueKind != JsonValueKind.Null
+            ? inpEl.Clone()
+            : null;
+
+        List<RuntimeTaskSubmissionDto> tasks = [];
+        if (!string.IsNullOrWhiteSpace(targetOp))
+        {
+            tasks.Add(new RuntimeTaskSubmissionDto(
+                Kind: "Operation",
+                TargetName: targetOp,
+                Input: input,
+                SourceId: binding.DataSourceId,
+                BusinessKey: $"manual-plan:{planId}:{DateTimeOffset.UtcNow.ToUnixTimeSeconds()}"));
+        }
+
+        // Uses explicit sourceKind = "ManualPlan" & planId without modifying the plan's Cron schedule cursor!
+        LaunchRunRequest launchReq = new(
+            SpiderId: binding.SpiderId,
+            TenantId: binding.TenantId,
+            SolutionId: string.IsNullOrWhiteSpace(solutionId) ? "general" : solutionId,
+            SpiderVersion: spiderVersion,
+            DataSourceId: binding.DataSourceId,
+            SealInput: sealInput,
+            IdempotencyKey: request?.IdempotencyKey ?? $"manual-plan-{planId}-{Guid.NewGuid():N}",
+            Tasks: tasks);
+
+        ManagedRunSummaryDto created = await LaunchRunCoreAsync(actor, launchReq, sourceKind: "ManualPlan", planId: planId, ct).ConfigureAwait(false);
+        await PlatformAuthorization.WriteAuditAsync(
+            repository,
+            actor,
+            binding.TenantId,
+            action: "plan.trigger_manual",
+            resourceType: "platform_plan_registry",
+            resourceId: planId,
+            detail: new { created.Binding.RunId, SourceKind = "ManualPlan" },
+            ct: ct).ConfigureAwait(false);
+
+        return created;
     }
 
     public async Task AuthorizeRunReadAsync(
@@ -258,8 +946,8 @@ public sealed class RunAndPlanManagementService(
         bool once,
         [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
     {
-        await AuthorizeRunAccessAsync(actor, runId, ct).ConfigureAwait(false);
-        await foreach (RuntimeSseEventDto ev in runtimeGateway.StreamRunEventsAsync(runId, lastEventId, once, ct).ConfigureAwait(false))
+        await AuthorizeRunReadWithoutWriteAsync(actor, runId, ct).ConfigureAwait(false);
+        await foreach (RuntimeSseEventDto ev in ActiveGateway.StreamRunEventsAsync(runId, lastEventId, once, ct).ConfigureAwait(false))
         {
             yield return ev;
         }
@@ -271,7 +959,7 @@ public sealed class RunAndPlanManagementService(
         CancellationToken ct = default)
     {
         PlatformAuthorization.EnsurePermission(actor, PlatformPermission.RunsRead);
-        IReadOnlyList<RuntimeTaskAttemptDto> attempts = await runtimeGateway.GetTaskAttemptsAsync(taskId, ct).ConfigureAwait(false);
+        IReadOnlyList<RuntimeTaskAttemptDto> attempts = await ActiveGateway.GetTaskAttemptsAsync(taskId, ct).ConfigureAwait(false);
         if (attempts.Count > 0)
         {
             await AuthorizeRunAccessAsync(actor, attempts[0].RunId, ct).ConfigureAwait(false);
@@ -291,7 +979,7 @@ public sealed class RunAndPlanManagementService(
     {
         PlatformAuthorization.EnsurePermission(actor, PlatformPermission.TasksReplay);
 
-        IReadOnlyList<RuntimeTaskAttemptDto> attempts = await runtimeGateway.GetTaskAttemptsAsync(taskId, ct).ConfigureAwait(false);
+        IReadOnlyList<RuntimeTaskAttemptDto> attempts = await ActiveGateway.GetTaskAttemptsAsync(taskId, ct).ConfigureAwait(false);
         string runId;
         if (attempts.Count > 0)
         {
@@ -309,7 +997,8 @@ public sealed class RunAndPlanManagementService(
 
         ManagedRunBinding binding = await AuthorizeRunAccessAsync(actor, runId, ct).ConfigureAwait(false);
 
-        RuntimeTaskReplayDto result = await runtimeGateway.ReplayTaskAsync(taskId, request?.Reason, ct).ConfigureAwait(false);
+        RuntimeTaskReplayDto result = await ActiveGateway.ReplayTaskAsync(taskId, request?.Reason, ct).ConfigureAwait(false);
+        shortCache?.Invalidate(PlatformRuntimeContext.CurrentRuntimeId, binding.TenantId);
         await PlatformAuthorization.WriteAuditAsync(
             repository,
             actor,
@@ -376,7 +1065,7 @@ public sealed class RunAndPlanManagementService(
 
         if (pendingSecret is { } secretToPush)
         {
-            await runtimeGateway.PutTenantSecretAsync(
+            await ActiveGateway.PutTenantSecretAsync(
                 secretToPush.TenantId,
                 secretToPush.SecretRef,
                 secretToPush.SecretValue,
@@ -394,7 +1083,7 @@ public sealed class RunAndPlanManagementService(
             DataSourceId = null,
         };
 
-        JsonElement created = await runtimeGateway.CreatePlanAsync(scoped, ct).ConfigureAwait(false);
+        JsonElement created = await ActiveGateway.CreatePlanAsync(scoped, ct).ConfigureAwait(false);
 
         DateTimeOffset now = DateTimeOffset.UtcNow;
         ManagedPlanBinding planBinding = new(
@@ -405,8 +1094,10 @@ public sealed class RunAndPlanManagementService(
             TargetOperation: request.TargetOperation?.Trim(),
             CreatedBy: existingPlan?.CreatedBy ?? actor.Username,
             CreatedAtUtc: existingPlan?.CreatedAtUtc ?? now,
-            UpdatedAtUtc: now);
+            UpdatedAtUtc: now,
+            RuntimeId: PlatformRuntimeContext.CurrentRuntimeId);
         await repository.UpsertPlanBindingAsync(planBinding, ct).ConfigureAwait(false);
+        shortCache?.Invalidate(PlatformRuntimeContext.CurrentRuntimeId, tenantId);
 
         await PlatformAuthorization.WriteAuditAsync(
             repository,
@@ -430,7 +1121,8 @@ public sealed class RunAndPlanManagementService(
         PlatformAuthorization.EnsurePermission(actor, PlatformPermission.RunsControl);
         ManagedPlanBinding binding = await AuthorizePlanAccessAsync(actor, planId, ct).ConfigureAwait(false);
 
-        JsonElement updated = await runtimeGateway.PatchPlanAsync(planId, request, ct).ConfigureAwait(false);
+        JsonElement updated = await ActiveGateway.PatchPlanAsync(planId, request, ct).ConfigureAwait(false);
+        shortCache?.Invalidate(PlatformRuntimeContext.CurrentRuntimeId, binding.TenantId);
 
         await repository.UpsertPlanBindingAsync(
             binding with { UpdatedAtUtc = DateTimeOffset.UtcNow },
@@ -453,7 +1145,7 @@ public sealed class RunAndPlanManagementService(
     {
         PlatformAuthorization.EnsurePermission(actor, PlatformPermission.RunsRead);
         await AuthorizePlanAccessAsync(actor, planId, ct).ConfigureAwait(false);
-        return await runtimeGateway.GetPlanAsync(planId, ct).ConfigureAwait(false);
+        return await ActiveGateway.GetPlanAsync(planId, ct).ConfigureAwait(false);
     }
 
     private async Task<ManagedPlanBinding> AuthorizePlanAccessAsync(PlatformPrincipal actor, string planId, CancellationToken ct)
@@ -537,7 +1229,7 @@ public sealed class RunAndPlanManagementService(
 
         foreach (KeyValuePair<(string TenantId, string SecretRef), string> kvp in pendingSecrets)
         {
-            await runtimeGateway.PutTenantSecretAsync(kvp.Key.TenantId, kvp.Key.SecretRef, kvp.Value, ct).ConfigureAwait(false);
+            await ActiveGateway.PutTenantSecretAsync(kvp.Key.TenantId, kvp.Key.SecretRef, kvp.Value, ct).ConfigureAwait(false);
         }
 
         return prepared;
@@ -889,7 +1581,7 @@ public sealed class RunAndPlanManagementService(
         string? cursor = null;
         for (int page = 0; page < 10; page++)
         {
-            JsonElement tasksDoc = await runtimeGateway.GetRunTasksAsync(runId, cursor, 200, null, null, ct).ConfigureAwait(false);
+            JsonElement tasksDoc = await ActiveGateway.GetRunTasksAsync(runId, cursor, 200, null, null, ct).ConfigureAwait(false);
             if (tasksDoc.TryGetProperty("items", out JsonElement items) && items.ValueKind == JsonValueKind.Array)
             {
                 foreach (JsonElement item in items.EnumerateArray())
@@ -917,6 +1609,33 @@ public sealed class RunAndPlanManagementService(
         return false;
     }
 
+    private async Task<(ManagedRunBinding? Binding, RuntimeRunDto LiveRun)> AuthorizeRunReadWithoutWriteAsync(
+        PlatformPrincipal actor,
+        string runId,
+        CancellationToken ct)
+    {
+        ManagedRunBinding? binding = await repository.GetRunBindingAsync(runId, ct).ConfigureAwait(false);
+        if (binding is not null)
+        {
+            PlatformAuthorization.ResolveAuthorizedTenant(actor, binding.TenantId);
+            RuntimeRunDto? live = await ActiveGateway.GetRunAsync(runId, ct).ConfigureAwait(false);
+            if (live is not null)
+            {
+                return (binding, live);
+            }
+
+            return (binding, new RuntimeRunDto(
+                binding.RunId, binding.TenantId, binding.SolutionId, binding.SpiderId, binding.SpiderId, binding.SpiderVersion,
+                string.Empty, binding.State, null, 0, 0, binding.IsInputSealed, 0, 0, binding.CreatedAtUtc, binding.UpdatedAtUtc,
+                null, null, binding.SourceKind, binding.PlanId));
+        }
+
+        RuntimeRunDto liveRun = await ActiveGateway.GetRunAsync(runId, ct).ConfigureAwait(false)
+            ?? throw new PlatformNotFoundException($"Run '{runId}' was not found.");
+        PlatformAuthorization.ResolveAuthorizedTenant(actor, liveRun.TenantId);
+        return (null, liveRun);
+    }
+
     private async Task<ManagedRunBinding> AuthorizeRunAccessAsync(PlatformPrincipal actor, string runId, CancellationToken ct)
     {
         ManagedRunBinding? binding = await repository.GetRunBindingAsync(runId, ct).ConfigureAwait(false);
@@ -926,7 +1645,7 @@ public sealed class RunAndPlanManagementService(
             return binding;
         }
 
-        RuntimeRunDto? liveRun = await runtimeGateway.GetRunAsync(runId, ct).ConfigureAwait(false)
+        RuntimeRunDto? liveRun = await ActiveGateway.GetRunAsync(runId, ct).ConfigureAwait(false)
             ?? throw new PlatformNotFoundException($"Run '{runId}' was not found.");
         PlatformAuthorization.ResolveAuthorizedTenant(actor, liveRun.TenantId);
 
@@ -941,8 +1660,91 @@ public sealed class RunAndPlanManagementService(
             liveRun.IsInputSealed,
             actor.Username,
             liveRun.CreatedAtUtc,
-            liveRun.UpdatedAtUtc);
+            liveRun.UpdatedAtUtc,
+            PlatformRuntimeContext.CurrentRuntimeId,
+            liveRun.SourceKind,
+            liveRun.PlanId);
         await repository.UpsertRunBindingAsync(discovered, ct).ConfigureAwait(false);
         return discovered;
+    }
+
+    private static string? TryGetJsonString(JsonElement obj, string propertyName)
+    {
+        if (obj.ValueKind == JsonValueKind.Object)
+        {
+            foreach (JsonProperty p in obj.EnumerateObject())
+            {
+                if (string.Equals(p.Name, propertyName, StringComparison.OrdinalIgnoreCase) && p.Value.ValueKind == JsonValueKind.String)
+                {
+                    return p.Value.GetString();
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private static readonly HashSet<string> SensitiveKeyFragments = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "secret",
+        "token",
+        "password",
+        "passwd",
+        "apikey",
+        "api_key",
+        "authorization",
+        "cookie",
+        "credential",
+        "privatekey",
+        "signingsecret",
+    };
+
+    internal static JsonElement ScrubSecrets(JsonElement element)
+    {
+        if (element.ValueKind == JsonValueKind.Object)
+        {
+            JsonObject obj = new();
+            foreach (JsonProperty prop in element.EnumerateObject())
+            {
+                if (IsSensitivePropertyName(prop.Name))
+                {
+                    continue;
+                }
+
+                obj[prop.Name] = JsonNode.Parse(ScrubSecrets(prop.Value).GetRawText());
+            }
+
+            return JsonSerializer.SerializeToElement(obj);
+        }
+
+        if (element.ValueKind == JsonValueKind.Array)
+        {
+            JsonArray arr = new();
+            foreach (JsonElement item in element.EnumerateArray())
+            {
+                arr.Add(JsonNode.Parse(ScrubSecrets(item).GetRawText()));
+            }
+
+            return JsonSerializer.SerializeToElement(arr);
+        }
+
+        return element.Clone();
+    }
+
+    private static bool IsSensitivePropertyName(string name)
+    {
+        if (SensitiveKeyFragments.Contains(name))
+        {
+            return true;
+        }
+
+        string lower = name.ToLowerInvariant();
+        return lower.Contains("secret", StringComparison.Ordinal) ||
+               lower.Contains("password", StringComparison.Ordinal) ||
+               lower.Contains("apikey", StringComparison.Ordinal) ||
+               lower.Contains("api_key", StringComparison.Ordinal) ||
+               lower.Contains("token", StringComparison.Ordinal) ||
+               lower.Contains("authorization", StringComparison.Ordinal) ||
+               lower.Contains("cookie", StringComparison.Ordinal);
     }
 }

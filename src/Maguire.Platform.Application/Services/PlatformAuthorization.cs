@@ -117,7 +117,8 @@ internal static partial class PlatformAuthorization
             ResourceId: resourceId,
             DetailJson: JsonSerializer.Serialize(detail),
             Succeeded: succeeded,
-            OccurredAtUtc: DateTimeOffset.UtcNow);
+            OccurredAtUtc: DateTimeOffset.UtcNow,
+            RuntimeId: PlatformRuntimeContext.CurrentRuntimeId);
 
         await repository.InsertAuditEntryAsync(entry, ct).ConfigureAwait(false);
     }

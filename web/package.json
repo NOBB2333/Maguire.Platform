@@ -3,13 +3,20 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
+  "packageManager": "pnpm@12.8.1",
+  "engines": {
+    "node": ">=22.0.0"
+  },
   "scripts": {
     "dev": "vite",
+    "typecheck": "vue-tsc --noEmit",
     "build": "vue-tsc --noEmit && vite build",
     "preview": "vite preview"
   },
   "dependencies": {
+    "highcharts": "13.1.1",
     "vue": "^3.5.13",
+    "vue-router": "^4.5.0",
     "vxe-pc-ui": "^4.21.28",
     "vxe-table": "^4.11.0",
     "xe-utils": "^3.6.0"

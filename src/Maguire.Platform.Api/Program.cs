@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Maguire.Platform.Api;
+using Maguire.Platform.Application.Contracts;
 using Maguire.Platform.Application.Ports;
 using Maguire.Platform.Application.Services;
 using Maguire.Platform.Infrastructure.Persistence;
@@ -21,13 +22,20 @@ builder.Services.ConfigureHttpJsonOptions(o =>
 builder.Services.AddProblemDetails();
 builder.Services.AddOpenApi();
 
+builder.Services.AddSingleton(new EcommerceSolutionOptions
+{
+    Enabled = settings.EcommerceEnabled,
+});
+
 builder.Services.AddSingleton(new PlatformDatabaseOptions
 {
     Provider = settings.DbProvider,
     ConnectionString = settings.ConnectionString,
+    EcommerceEnabled = settings.EcommerceEnabled,
 });
 builder.Services.AddSingleton<SqlSugarPlatformDbContext>();
 builder.Services.AddSingleton<IPlatformRepository, SqlSugarPlatformRepository>();
+builder.Services.AddSingleton<IOpenApiRepository, SqlSugarOpenApiRepository>();
 builder.Services.AddSingleton<IEcommerceResultRepository, SqlSugarEcommerceResultRepository>();
 
 builder.Services.AddSingleton<IPasswordHasher, Pbkdf2PasswordHasher>();
@@ -36,8 +44,9 @@ builder.Services.AddSingleton(new PlatformAuthOptions
     SigningSecret = settings.TokenSigningSecret,
 });
 builder.Services.AddSingleton<ITokenService, HmacBearerTokenService>();
-builder.Services.AddSingleton<IDataSourceSecretService>(
-    new AesGcmDataSourceSecretService(settings.TokenSigningSecret, settings.DataSourceSecrets));
+AesGcmDataSourceSecretService secretService = new(settings.TokenSigningSecret, settings.DataSourceSecrets);
+builder.Services.AddSingleton<IDataSourceSecretService>(secretService);
+builder.Services.AddSingleton(secretService);
 
 builder.Services.AddSingleton(new MaguireRuntimeConnectionOptions
 {
@@ -45,19 +54,49 @@ builder.Services.AddSingleton(new MaguireRuntimeConnectionOptions
     BearerToken = settings.RuntimeBearerToken,
     ApiKey = settings.RuntimeApiKey,
 });
-builder.Services.AddSingleton<IRuntimeControlGateway, MaguireSdkRuntimeGateway>();
+builder.Services.AddSingleton<MultiRuntimeGatewayProvider>();
+builder.Services.AddSingleton<IRuntimeGatewayProvider>(sp => sp.GetRequiredService<MultiRuntimeGatewayProvider>());
+builder.Services.AddSingleton<IRuntimeControlGateway>(sp => sp.GetRequiredService<MultiRuntimeGatewayProvider>().GetGateway(PlatformRuntimeContext.DefaultRuntimeId));
+
+builder.Services.AddSingleton<IPlatformShortCache>(sp => new InMemoryPlatformShortCache(defaultTtlSeconds: settings.ShortCacheTtlSeconds));
+builder.Services.AddSingleton<IMonitoringSettingsProvider>(sp => new InMemoryMonitoringSettingsProvider(
+    sp.GetRequiredService<IPlatformShortCache>(),
+    initialSamplingEnabled: settings.MetricSamplingEnabled,
+    initialIntervalSeconds: settings.MetricSamplingIntervalSeconds,
+    initialRetentionDays: settings.MetricRetentionDays,
+    initialCacheTtlSeconds: settings.ShortCacheTtlSeconds));
+builder.Services.AddSingleton<ICustomerCallMetricsReader, OpenApiCallMetricsReader>();
+builder.Services.AddSingleton<ICustomerRateLimiter, DotNetFixedWindowCustomerRateLimiter>();
+builder.Services.AddSingleton<CustomerOpenApiService>();
 
 builder.Services.AddSingleton<PlatformAuthService>();
+builder.Services.AddSingleton<PlatformRuntimeRegistryService>();
+builder.Services.AddSingleton<PlatformSettingsService>();
+builder.Services.AddSingleton<MetricBucketSamplerService>();
+builder.Services.AddHostedService<MetricBucketSamplerHostedService>();
 builder.Services.AddSingleton<DataSourceGovernanceService>();
-builder.Services.AddSingleton<SpiderArtifactService>();
+builder.Services.AddSingleton(sp => new SpiderArtifactService(
+    sp.GetRequiredService<IPlatformRepository>(),
+    sp.GetRequiredService<IRuntimeControlGateway>(),
+    sp.GetRequiredService<IRuntimeGatewayProvider>(),
+    sp.GetRequiredService<IPlatformShortCache>(),
+    settings.SharedPackagesDirectory));
 builder.Services.AddSingleton<RunAndPlanManagementService>();
-builder.Services.AddSingleton<ClusterObservabilityService>();
+builder.Services.AddSingleton(sp => new ClusterObservabilityService(
+    sp.GetRequiredService<IPlatformRepository>(),
+    sp.GetRequiredService<IRuntimeControlGateway>(),
+    sp.GetRequiredService<IRuntimeGatewayProvider>(),
+    sp.GetRequiredService<IPlatformShortCache>(),
+    sp.GetRequiredService<ICustomerCallMetricsReader>(),
+    ecommerceEnabled: settings.EcommerceEnabled));
 builder.Services.AddSingleton(sp => new AlertAndWebhookIngestionService(
     sp.GetRequiredService<IPlatformRepository>(),
     sp.GetRequiredService<IEcommerceResultRepository>(),
     sp.GetRequiredService<IRuntimeControlGateway>(),
     settings.WebhookSecret,
-    trustedCallbackUrisProvider: () => ResolveTrustedWebhookCallbackUris(sp, settings.PublicBaseUrl)));
+    trustedCallbackUrisProvider: () => ResolveTrustedWebhookCallbackUris(sp, settings.PublicBaseUrl),
+    ecommerceEnabled: settings.EcommerceEnabled,
+    gatewayProvider: sp.GetRequiredService<IRuntimeGatewayProvider>()));
 builder.Services.AddSingleton<BusinessResultQueryAndExportService>();
 
 WebApplication app = builder.Build();
@@ -66,6 +105,9 @@ using (IServiceScope initScope = app.Services.CreateScope())
 {
     IPlatformRepository repo = initScope.ServiceProvider.GetRequiredService<IPlatformRepository>();
     await repo.EnsureInitializedAsync().ConfigureAwait(false);
+
+    MultiRuntimeGatewayProvider runtimeProvider = initScope.ServiceProvider.GetRequiredService<MultiRuntimeGatewayProvider>();
+    await runtimeProvider.SeedDefaultRuntimeIfMissingAsync().ConfigureAwait(false);
 
     PlatformAuthService authService = initScope.ServiceProvider.GetRequiredService<PlatformAuthService>();
     foreach (PlatformSeedUserConfig seed in settings.SeedUsers)
@@ -79,9 +121,10 @@ using (IServiceScope initScope = app.Services.CreateScope())
     }
 }
 
+app.UsePlatformRuntimeContext();
 app.UsePlatformBearerAuth();
 app.UsePlatformStrictJsonValidation();
-app.MapPlatformApiEndpoints();
+app.MapPlatformApiEndpoints(ecommerceEnabled: settings.EcommerceEnabled);
 
 if (!string.IsNullOrWhiteSpace(settings.WebDistPath) && Directory.Exists(settings.WebDistPath))
 {
@@ -90,7 +133,9 @@ if (!string.IsNullOrWhiteSpace(settings.WebDistPath) && Directory.Exists(setting
     app.UseStaticFiles(new StaticFileOptions { FileProvider = distProvider });
     app.MapFallback(async ctx =>
     {
-        if (ctx.Request.Path.StartsWithSegments("/api", StringComparison.OrdinalIgnoreCase))
+        if (ctx.Request.Path.StartsWithSegments("/api", StringComparison.OrdinalIgnoreCase) ||
+            ctx.Request.Path.StartsWithSegments("/openapi", StringComparison.OrdinalIgnoreCase) ||
+            ctx.Request.Path.StartsWithSegments("/scalar", StringComparison.OrdinalIgnoreCase))
         {
             ctx.Response.StatusCode = StatusCodes.Status404NotFound;
             return;
@@ -188,6 +233,19 @@ static PlatformServerSettings ResolveSettings(IConfiguration config, string[] ar
         config.GetSection("Platform:DataSourceSecrets").Bind(dsSecrets);
     }
 
+    // P14: Unified feature toggle — strictly default FALSE for generic deployments!
+    bool ecommerceEnabled = bool.TryParse(config["Solutions:Ecommerce:Enabled"], out bool parsedEcom) && parsedEcom;
+    bool samplingEnabled = !bool.TryParse(config["Platform:Monitoring:MetricSamplingEnabled"], out bool parsedSamp) || parsedSamp;
+    int samplingInterval = int.TryParse(config["Platform:Monitoring:SamplingIntervalSeconds"], out int parsedInterval)
+        ? Math.Clamp(parsedInterval, 10, 3600)
+        : 60;
+    int retentionDays = int.TryParse(config["Platform:Monitoring:MetricRetentionDays"], out int parsedRet)
+        ? Math.Clamp(parsedRet, 1, 365)
+        : 14;
+    int cacheTtl = int.TryParse(config["Platform:Monitoring:ShortCacheTtlSeconds"], out int parsedCache)
+        ? Math.Clamp(parsedCache, 1, 10)
+        : 5;
+
     return new PlatformServerSettings
     {
         DbProvider = provider,
@@ -202,6 +260,12 @@ static PlatformServerSettings ResolveSettings(IConfiguration config, string[] ar
         PrintReadyJson = printReady,
         SeedUsers = seedUsers,
         DataSourceSecrets = dsSecrets,
+        EcommerceEnabled = ecommerceEnabled,
+        SharedPackagesDirectory = config["Platform:SharedPackagesDirectory"],
+        MetricSamplingEnabled = samplingEnabled,
+        MetricSamplingIntervalSeconds = samplingInterval,
+        MetricRetentionDays = retentionDays,
+        ShortCacheTtlSeconds = cacheTtl,
     };
 }
 

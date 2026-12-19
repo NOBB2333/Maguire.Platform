@@ -38,10 +38,17 @@ jobs:
         with:
           global-json-file: global.json
 
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12.8.1
+
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
           node-version: '22'
+          cache: 'pnpm'
+          cache-dependency-path: web/pnpm-lock.yaml
 
       - name: Verify strictly 6 Platform .csproj files, zero cross-repo references, & zero credential leaks
         run: |
@@ -66,7 +73,7 @@ jobs:
 
       - name: Platform Standalone Tests (Architecture + Unit + PG16 Integration)
         run: |
-          dotnet test --solution Maguire.Platform.slnx -c Release --no-build --minimum-expected-tests 45 -- --filter-not-class "Maguire.Platform.Tests.PlatformLiveHostE2ETests"
+          dotnet test --solution Maguire.Platform.slnx -c Release --no-build --minimum-expected-tests 54 -- --filter-not-class "Maguire.Platform.Tests.PlatformLiveHostE2ETests" --filter-not-method "Maguire.Platform.Tests.PlatformWave3BackendTests.Wave3_Live_PlatformApi_Against_MaguireHost_And_PG16_Verifies_All_Endpoints_Multipart_And_P12" --filter-not-method "Maguire.Platform.Tests.PlatformWave3BClosureTests.DualRepo_LiveHost_Generic_AcademyCourse_P01_P14_And_P13_TwoRuntime_Isolation" --filter-not-method "Maguire.Platform.Tests.PlatformWave3BClosureTests.DualRepo_LiveHost_Sqlite_ReadPaths_And_OpenApi_Parity"
 
       - name: Verify zero leftover ephemeral PG16 databases
         run: |
@@ -81,13 +88,12 @@ jobs:
           fi
           echo "OK: 0 leftover maguire_* PostgreSQL databases"
 
-      - name: Build Platform Vue 3 Frontend
+      - name: Build Platform Vue 3 Frontend (frozen pnpm)
         run: |
-          npm --prefix web ci
-          npm --prefix web run build
+          pnpm --dir web install --frozen-lockfile
+          pnpm --dir web run build
 
   verify-platform-with-framework:
-    if: vars.MAGUIRE_FRAMEWORK_REPO != ''
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -112,7 +118,7 @@ jobs:
       - name: Checkout Maguire.Framework (sibling)
         uses: actions/checkout@v4
         with:
-          repository: ${{ vars.MAGUIRE_FRAMEWORK_REPO }}
+          repository: ${{ vars.MAGUIRE_FRAMEWORK_REPO || 'NOBB2333/Maguire' }}
           ref: ${{ vars.MAGUIRE_FRAMEWORK_REF || 'main' }}
           token: ${{ secrets.MAGUIRE_FRAMEWORK_TOKEN || github.token }}
           path: Maguire.Framework
@@ -122,10 +128,17 @@ jobs:
         with:
           global-json-file: Maguire.Platform/global.json
 
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12.8.1
+
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
           node-version: '22'
+          cache: 'pnpm'
+          cache-dependency-path: Maguire.Platform/web/pnpm-lock.yaml
 
       - name: Ensure PostgreSQL client (psql) is installed
         run: |
@@ -133,12 +146,17 @@ jobs:
             sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client
           fi
 
-      - name: Restore & Build Maguire.Host (Release, locked-mode)
+      - name: Pack SDK & Restore/Build Maguire.Host (Release, locked-mode)
         working-directory: Maguire.Framework
         run: |
           dotnet restore Maguire.Framework.slnx --locked-mode
           dotnet build host/Maguire.Host/Maguire.Host.csproj -c Release --no-restore -warnaserror
+          ./scripts/pack-sdk.sh Release ../Maguire.Platform/.nuget-local
 
-      - name: Verify Full Maguire.Platform + Live Maguire.Host (48/48)
+      - name: Re-lock Platform NuGet lock files against matching SDK commit
+        working-directory: Maguire.Platform
+        run: dotnet restore Maguire.Platform.slnx --force-evaluate
+
+      - name: Verify Full Maguire.Platform + Live Maguire.Host (P01-P14)
         working-directory: Maguire.Platform
         run: ./scripts/verify-platform.sh

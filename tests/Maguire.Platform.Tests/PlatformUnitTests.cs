@@ -93,6 +93,7 @@ public sealed class PlatformUnitTests
             {
                 Provider = PlatformDbProvider.Sqlite,
                 ConnectionString = connStr,
+                EcommerceEnabled = true,
             });
             SqlSugarPlatformRepository platformRepo = new(db);
             SqlSugarEcommerceResultRepository ecomRepo = new(db);
@@ -103,7 +104,8 @@ public sealed class PlatformUnitTests
                 platformRepo,
                 ecomRepo,
                 new NoopGateway(),
-                webhookSecret);
+                webhookSecret,
+                ecommerceEnabled: true);
 
             PlatformPrincipal opPrincipal = new(
                 "usr-op",
@@ -209,13 +211,14 @@ public sealed class PlatformUnitTests
             {
                 Provider = PlatformDbProvider.Sqlite,
                 ConnectionString = connStr,
+                EcommerceEnabled = true,
             });
             SqlSugarPlatformRepository platformRepo = new(db);
             SqlSugarEcommerceResultRepository ecomRepo = new(db);
             await platformRepo.EnsureInitializedAsync(ct);
 
             const string webhookSecret = "unit-fault-webhook-secret";
-            AlertAndWebhookIngestionService ingestion = new(platformRepo, ecomRepo, new NoopGateway(), webhookSecret);
+            AlertAndWebhookIngestionService ingestion = new(platformRepo, ecomRepo, new NoopGateway(), webhookSecret, ecommerceEnabled: true);
             BusinessResultQueryAndExportService querySvc = new(platformRepo, ecomRepo);
 
             PlatformPrincipal opA = new(
@@ -527,6 +530,7 @@ public sealed class PlatformUnitTests
             {
                 Provider = PlatformDbProvider.Sqlite,
                 ConnectionString = connStr,
+                EcommerceEnabled = true,
             });
             SqlSugarPlatformRepository platformRepo = new(db);
             await platformRepo.EnsureInitializedAsync(ct);
@@ -815,6 +819,7 @@ public sealed class PlatformUnitTests
             {
                 Provider = PlatformDbProvider.Sqlite,
                 ConnectionString = connStr,
+                EcommerceEnabled = true,
             });
             SqlSugarPlatformRepository platformRepo = new(db);
             await platformRepo.EnsureInitializedAsync(ct);
@@ -892,6 +897,7 @@ public sealed class PlatformUnitTests
             {
                 Provider = PlatformDbProvider.Sqlite,
                 ConnectionString = connStr,
+                EcommerceEnabled = true,
             });
             SqlSugarPlatformRepository platformRepo = new(db);
             SqlSugarEcommerceResultRepository ecomRepo = new(db);
@@ -904,7 +910,8 @@ public sealed class PlatformUnitTests
                 ecomRepo,
                 gateway,
                 webhookSecret,
-                trustedCallbackUrisProvider: () => [new Uri("http://127.0.0.1:5080/api/platform/v1/webhooks/maguire")]);
+                trustedCallbackUrisProvider: () => [new Uri("http://127.0.0.1:5080/api/platform/v1/webhooks/maguire")],
+                ecommerceEnabled: true);
 
             PlatformPrincipal opA = new("u-a", "op-a", PlatformRole.TenantOperator, "tenant-a", PlatformRolePermissions.GetPermissions(PlatformRole.TenantOperator));
             PlatformPrincipal opB = new("u-b", "op-b", PlatformRole.TenantOperator, "tenant-b", PlatformRolePermissions.GetPermissions(PlatformRole.TenantOperator));
@@ -1038,6 +1045,7 @@ public sealed class PlatformUnitTests
             {
                 Provider = PlatformDbProvider.Sqlite,
                 ConnectionString = connStr,
+                EcommerceEnabled = true,
             });
             SqlSugarPlatformRepository platformRepo = new(db);
             await platformRepo.EnsureInitializedAsync(ct);
@@ -1065,7 +1073,11 @@ public sealed class PlatformUnitTests
             await Assert.ThrowsAsync<PlatformForbiddenException>(() => runPlanSvc.ListManagedRunsAsync(analystA, null, 20, ct));
             await Assert.ThrowsAsync<PlatformForbiddenException>(() => runPlanSvc.GetRunProgressAsync(analystA, "101", ct));
             await Assert.ThrowsAsync<PlatformForbiddenException>(() => runPlanSvc.GetRunTasksAsync(analystA, "101", null, 20, null, null, ct));
-            await Assert.ThrowsAsync<PlatformForbiddenException>(() => runPlanSvc.GetRunResultsAsync(analystA, "101", null, 20, null, ct));
+            // P10: BusinessAnalyst (ResultsRead without RunsRead) checks tenant ownership on runId rather than requiring RunsRead.
+            await Assert.ThrowsAsync<PlatformNotFoundException>(() => runPlanSvc.GetRunResultsAsync(analystA, "101", null, 20, null, ct));
+            await platformRepo.UpsertRunBindingAsync(new ManagedRunBinding(
+                "run-tenant-b", "tenant-b", "general", "spider-b", "1.0.0", null, "Succeeded", true, "op-b", DateTimeOffset.UtcNow, DateTimeOffset.UtcNow), ct);
+            await Assert.ThrowsAsync<PlatformForbiddenException>(() => runPlanSvc.GetRunResultsAsync(analystA, "run-tenant-b", null, 20, null, ct));
             await Assert.ThrowsAsync<PlatformForbiddenException>(() => runPlanSvc.GetTaskAttemptsAsync(analystA, "101", ct));
             await Assert.ThrowsAsync<PlatformForbiddenException>(() => runPlanSvc.GetPlanAsync(analystA, "plan-1", ct));
             await Assert.ThrowsAsync<PlatformForbiddenException>(async () =>
@@ -1133,6 +1145,7 @@ public sealed class PlatformUnitTests
             {
                 Provider = PlatformDbProvider.Sqlite,
                 ConnectionString = connStr,
+                EcommerceEnabled = true,
             });
             SqlSugarPlatformRepository platformRepo = new(db);
             SqlSugarEcommerceResultRepository ecomRepo = new(db);
@@ -1242,6 +1255,7 @@ public sealed class PlatformUnitTests
             {
                 Provider = PlatformDbProvider.Sqlite,
                 ConnectionString = connStr,
+                EcommerceEnabled = true,
             });
             SqlSugarPlatformRepository platformRepo = new(db);
             SqlSugarEcommerceResultRepository ecomRepo = new(db);
@@ -1318,6 +1332,7 @@ public sealed class PlatformUnitTests
             {
                 Provider = PlatformDbProvider.Sqlite,
                 ConnectionString = connStr,
+                EcommerceEnabled = true,
             });
             SqlSugarPlatformRepository platformRepo = new(db);
             await platformRepo.EnsureInitializedAsync(ct);
@@ -1386,6 +1401,7 @@ public sealed class PlatformUnitTests
             {
                 Provider = PlatformDbProvider.Sqlite,
                 ConnectionString = connStr,
+                EcommerceEnabled = true,
             });
             SqlSugarPlatformRepository platformRepo = new(db);
             await platformRepo.EnsureInitializedAsync(ct);
@@ -1513,6 +1529,7 @@ public sealed class PlatformUnitTests
             {
                 Provider = PlatformDbProvider.Sqlite,
                 ConnectionString = connStr,
+                EcommerceEnabled = true,
             });
             SqlSugarPlatformRepository platformRepo = new(db);
             SqlSugarEcommerceResultRepository ecomRepo = new(db);
@@ -1756,6 +1773,19 @@ public sealed class PlatformUnitTests
             StoredSecrets[(tenantId, secretRef)] = secretValue;
             return Task.CompletedTask;
         }
+        public Task<HostCapabilitiesDto> GetCapabilitiesAsync(CancellationToken ct = default) =>
+            Task.FromResult(new HostCapabilitiesDto("Maguire", "net11.0", "sqlite", 11, "all", ["http/1.1"], [], false, false, false, false, false, false, false, false, false, false, JsonSerializer.SerializeToElement(new { product = "Maguire" })));
+        public Task<RuntimeRunsCatalogPageDto> QueryRunsAsync(string? tenantId = null, string? spiderId = null, string? spiderVersion = null, IReadOnlyList<string>? states = null, string? sourceKind = null, string? planId = null, DateTimeOffset? createdFromUtc = null, DateTimeOffset? createdToUtc = null, string? cursor = null, int limit = 50, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<RuntimeRunsSummaryDto> GetRunsSummaryAsync(string? tenantId = null, string? spiderId = null, string? spiderVersion = null, IReadOnlyList<string>? states = null, string? sourceKind = null, string? planId = null, DateTimeOffset? createdFromUtc = null, DateTimeOffset? createdToUtc = null, IReadOnlyList<string>? spiderIds = null, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<RuntimeFailuresCatalogPageDto> QueryFailuresAsync(string mode = "current", string? tenantId = null, string? runId = null, string? spiderId = null, string? businessKey = null, string? eventKind = null, DateTimeOffset? fromUtc = null, DateTimeOffset? toUtc = null, string? cursor = null, int limit = 50, bool includeSummary = true, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<RuntimePlansCatalogPageDto> QueryPlansAsync(string? tenantId = null, string? spiderId = null, bool? enabled = null, string? cursor = null, int limit = 50, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<RuntimePlanExecutionsPageDto> GetPlanExecutionsAsync(string planId, DateTimeOffset? fromUtc = null, DateTimeOffset? toUtc = null, string? cursor = null, int limit = 50, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<RuntimeResourcesSnapshotDto> GetResourcesSnapshotAsync(string? scope = null, string? scopeId = null, string? tenantId = null, string? workerId = null, string? runId = null, string? stage = null, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<RuntimeWorkerActivityResponseDto?> GetWorkerActivityAsync(string workerId, string? stage = null, string? spiderId = null, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<RuntimeRunWorkersResponseDto> GetRunWorkersAsync(string runId, string? stage = null, string? spiderId = null, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<RuntimeRunAssetsPageDto> GetRunAssetsAsync(string runId, string? cursor = null, int limit = 50, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<RuntimeAssetContentHandle?> OpenRunAssetContentAsync(string runId, long referenceId, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<RuntimeSpiderVersionDto> UploadSpiderPackageAsync(Stream packageStream, string fileName, bool activate = false, string? activationMode = null, CancellationToken ct = default) => throw new NotSupportedException();
     }
 
     private sealed class NoopGateway : IRuntimeControlGateway
@@ -1782,5 +1812,17 @@ public sealed class PlatformUnitTests
         public Task<JsonElement> DrainWorkerAsync(string workerId, CancellationToken ct = default) => throw new NotSupportedException();
         public Task<JsonElement> CreateSubscriptionAsync(string subscriptionId, string tenantId, string kind, string destination, string? secretRef, string? eventTypeFilter, bool isActive, CancellationToken ct = default) => throw new NotSupportedException();
         public Task PutTenantSecretAsync(string tenantId, string secretRef, string secretValue, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<HostCapabilitiesDto> GetCapabilitiesAsync(CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<RuntimeRunsCatalogPageDto> QueryRunsAsync(string? tenantId = null, string? spiderId = null, string? spiderVersion = null, IReadOnlyList<string>? states = null, string? sourceKind = null, string? planId = null, DateTimeOffset? createdFromUtc = null, DateTimeOffset? createdToUtc = null, string? cursor = null, int limit = 50, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<RuntimeRunsSummaryDto> GetRunsSummaryAsync(string? tenantId = null, string? spiderId = null, string? spiderVersion = null, IReadOnlyList<string>? states = null, string? sourceKind = null, string? planId = null, DateTimeOffset? createdFromUtc = null, DateTimeOffset? createdToUtc = null, IReadOnlyList<string>? spiderIds = null, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<RuntimeFailuresCatalogPageDto> QueryFailuresAsync(string mode = "current", string? tenantId = null, string? runId = null, string? spiderId = null, string? businessKey = null, string? eventKind = null, DateTimeOffset? fromUtc = null, DateTimeOffset? toUtc = null, string? cursor = null, int limit = 50, bool includeSummary = true, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<RuntimePlansCatalogPageDto> QueryPlansAsync(string? tenantId = null, string? spiderId = null, bool? enabled = null, string? cursor = null, int limit = 50, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<RuntimePlanExecutionsPageDto> GetPlanExecutionsAsync(string planId, DateTimeOffset? fromUtc = null, DateTimeOffset? toUtc = null, string? cursor = null, int limit = 50, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<RuntimeResourcesSnapshotDto> GetResourcesSnapshotAsync(string? scope = null, string? scopeId = null, string? tenantId = null, string? workerId = null, string? runId = null, string? stage = null, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<RuntimeWorkerActivityResponseDto?> GetWorkerActivityAsync(string workerId, string? stage = null, string? spiderId = null, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<RuntimeRunWorkersResponseDto> GetRunWorkersAsync(string runId, string? stage = null, string? spiderId = null, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<RuntimeRunAssetsPageDto> GetRunAssetsAsync(string runId, string? cursor = null, int limit = 50, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<RuntimeAssetContentHandle?> OpenRunAssetContentAsync(string runId, long referenceId, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<RuntimeSpiderVersionDto> UploadSpiderPackageAsync(Stream packageStream, string fileName, bool activate = false, string? activationMode = null, CancellationToken ct = default) => throw new NotSupportedException();
     }
 }

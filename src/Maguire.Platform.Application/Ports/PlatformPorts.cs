@@ -49,6 +49,95 @@ public interface IWebhookTransactionContext
     Task<IReadOnlyList<AlertRule>> ListAlertRulesAsync(string tenantId, CancellationToken ct = default);
 
     Task InsertAlertIncidentAsync(AlertIncident incident, CancellationToken ct = default);
+
+    Task<long> RecordAlertWindowEventAndCountDistinctAsync(
+        AlertWindowEvent windowEvent,
+        DateTimeOffset windowStartUtc,
+        bool distinctTargetsOnly,
+        CancellationToken ct = default);
+
+    Task<AlertIncident?> FindOpenAlertIncidentAsync(
+        string runtimeId,
+        string tenantId,
+        string ruleId,
+        string targetKey,
+        CancellationToken ct = default);
+
+    Task UpdateAlertIncidentOccurrenceAsync(
+        string incidentId,
+        DateTimeOffset lastOccurredAtUtc,
+        string message,
+        string payloadJson,
+        CancellationToken ct = default);
+}
+
+public static class PlatformRuntimeContext
+{
+    private static readonly AsyncLocal<string?> CurrentId = new();
+
+    public const string DefaultRuntimeId = "default";
+
+    public static string CurrentRuntimeId =>
+        string.IsNullOrWhiteSpace(CurrentId.Value) ? DefaultRuntimeId : CurrentId.Value.Trim();
+
+    public static IDisposable Push(string? runtimeId)
+    {
+        string? previous = CurrentId.Value;
+        CurrentId.Value = string.IsNullOrWhiteSpace(runtimeId) ? DefaultRuntimeId : runtimeId.Trim();
+        return new Scope(previous);
+    }
+
+    private sealed class Scope(string? previous) : IDisposable
+    {
+        public void Dispose() => CurrentId.Value = previous;
+    }
+}
+
+public interface ICustomerCallMetricsReader
+{
+    Task<long> CountRequestsSinceAsync(string runtimeId, string? tenantId, DateTimeOffset fromUtc, CancellationToken ct = default);
+    Task<long> CountErrorsSinceAsync(string runtimeId, string? tenantId, DateTimeOffset fromUtc, CancellationToken ct = default) =>
+        Task.FromResult(0L);
+}
+
+public sealed class NullCustomerCallMetricsReader : ICustomerCallMetricsReader
+{
+    public static readonly NullCustomerCallMetricsReader Instance = new();
+    public Task<long> CountRequestsSinceAsync(string runtimeId, string? tenantId, DateTimeOffset fromUtc, CancellationToken ct = default) =>
+        Task.FromResult(0L);
+}
+
+public interface IPlatformShortCache
+{
+    Task<T> GetOrCreateAsync<T>(
+        string runtimeId,
+        string principalScopeKey,
+        string? effectiveTenantFilter,
+        string endpointAndQueryHash,
+        Func<CancellationToken, Task<T>> factory,
+        TimeSpan? ttl = null,
+        CancellationToken ct = default);
+
+    void Invalidate(string runtimeId, string? tenantId = null);
+    int CurrentTtlSeconds { get; set; }
+}
+
+public interface IRuntimeGatewayProvider
+{
+    IRuntimeControlGateway GetGateway(string runtimeId);
+    IRuntimeControlGateway CurrentGateway => GetGateway(PlatformRuntimeContext.CurrentRuntimeId);
+    void Invalidate(string runtimeId);
+    Task<IReadOnlyList<string>> ListEnabledRuntimeIdsAsync(CancellationToken ct = default);
+}
+
+public interface IMonitoringSettingsProvider
+{
+    MonitoringSettingsDto GetSettings(string runtimeId, HostCapabilitiesDto? capabilities = null);
+    MonitoringSettingsDto UpdateSettings(PatchMonitoringSettingsRequest request);
+    bool MetricSamplingEnabled { get; }
+    int SamplingIntervalSeconds { get; }
+    int MetricRetentionDays { get; }
+    int ShortCacheTtlSeconds { get; }
 }
 
 public interface IPlatformRepository
@@ -59,6 +148,7 @@ public interface IPlatformRepository
     Task<PlatformUser?> GetUserByIdAsync(string userId, CancellationToken ct = default);
     Task<IReadOnlyList<PlatformUser>> ListUsersAsync(string? tenantId, CancellationToken ct = default);
     Task UpsertUserAsync(PlatformUser user, CancellationToken ct = default);
+    Task<IReadOnlyList<PlatformRoleRecord>> ListRolesAsync(CancellationToken ct = default);
 
     Task<bool> TryReserveDataSourceOwnershipAsync(string dataSourceId, string tenantId, CancellationToken ct = default);
     Task ReleaseDataSourceReservationIfUncommittedAsync(string dataSourceId, string tenantId, CancellationToken ct = default);
@@ -71,22 +161,41 @@ public interface IPlatformRepository
     Task RollbackSpiderReservationIfPendingAsync(string artifactId, string tenantId, CancellationToken ct = default);
     Task UpsertSpiderArtifactAsync(SpiderArtifactRegistration artifact, CancellationToken ct = default);
     Task<IReadOnlyList<SpiderArtifactRegistration>> ListSpiderArtifactsAsync(string? tenantId, CancellationToken ct = default);
+    Task<IReadOnlyList<SpiderArtifactRegistration>> ListSpiderArtifactsForRuntimeAsync(string? runtimeId, string? tenantId, CancellationToken ct = default);
 
     Task UpsertRunBindingAsync(ManagedRunBinding binding, CancellationToken ct = default);
     Task<ManagedRunBinding?> GetRunBindingAsync(string runId, CancellationToken ct = default);
+    Task<IReadOnlyList<ManagedRunBinding>> GetRunBindingsByIdsAsync(string runtimeId, IReadOnlyList<string> runIds, CancellationToken ct = default);
     Task<IReadOnlyList<ManagedRunBinding>> ListRunBindingsAsync(string? tenantId, int limit, CancellationToken ct = default);
 
     Task UpsertPlanBindingAsync(ManagedPlanBinding binding, CancellationToken ct = default);
     Task<ManagedPlanBinding?> GetPlanBindingAsync(string planId, CancellationToken ct = default);
+    Task<IReadOnlyList<ManagedPlanBinding>> ListPlanBindingsAsync(string? runtimeId, string? tenantId, CancellationToken ct = default);
 
     Task UpsertAlertRuleAsync(AlertRule rule, CancellationToken ct = default);
     Task<AlertRule?> GetAlertRuleAsync(string ruleId, CancellationToken ct = default);
     Task<IReadOnlyList<AlertRule>> ListAlertRulesAsync(string? tenantId, CancellationToken ct = default);
     Task InsertAlertIncidentAsync(AlertIncident incident, CancellationToken ct = default);
+    Task<AlertIncident?> GetAlertIncidentAsync(string incidentId, CancellationToken ct = default);
+    Task UpdateAlertIncidentAsync(AlertIncident incident, CancellationToken ct = default);
     Task<IReadOnlyList<AlertIncident>> ListAlertIncidentsAsync(string? tenantId, int limit, CancellationToken ct = default);
 
     Task InsertAuditEntryAsync(OperationAuditEntry entry, CancellationToken ct = default);
     Task<IReadOnlyList<OperationAuditEntry>> ListAuditEntriesAsync(string? tenantId, int limit, CancellationToken ct = default);
+
+    Task UpsertRuntimeConnectionAsync(RuntimeConnection connection, CancellationToken ct = default);
+    Task<RuntimeConnection?> GetRuntimeConnectionAsync(string runtimeId, CancellationToken ct = default);
+    Task<IReadOnlyList<RuntimeConnection>> ListRuntimeConnectionsAsync(CancellationToken ct = default);
+
+    Task UpsertMetricBucketAsync(MetricBucket bucket, CancellationToken ct = default);
+    Task<IReadOnlyList<MetricBucket>> QueryMetricBucketsAsync(
+        string runtimeId,
+        string? tenantId,
+        IReadOnlyList<string>? metricNames,
+        DateTimeOffset fromUtc,
+        DateTimeOffset toUtc,
+        CancellationToken ct = default);
+    Task<int> PruneMetricBucketsOlderThanAsync(DateTimeOffset cutoffUtc, CancellationToken ct = default);
 
     Task<T> ExecuteWebhookTransactionAsync<T>(
         Func<IWebhookTransactionContext, Task<T>> action,
@@ -230,4 +339,130 @@ public interface IRuntimeControlGateway
         string secretRef,
         string secretValue,
         CancellationToken ct = default);
+
+    // ── F01–F06 & Capabilities ─────────────────────────────────────────────────
+    Task<HostCapabilitiesDto> GetCapabilitiesAsync(CancellationToken ct = default);
+
+    Task<RuntimeRunDto> CreateRunWithSourceAsync(
+        string tenantId,
+        string solutionId,
+        string spiderId,
+        string? spiderVersion,
+        bool sealInput,
+        string? idempotencyKey,
+        IReadOnlyList<RuntimeTaskSubmissionDto>? tasks,
+        string? sourceKind,
+        string? planId,
+        CancellationToken ct = default) =>
+        CreateRunAsync(tenantId, solutionId, spiderId, spiderVersion, sealInput, idempotencyKey, tasks, ct);
+
+    Task<RuntimeRunsCatalogPageDto> QueryRunsAsync(
+        string? tenantId = null,
+        string? spiderId = null,
+        string? spiderVersion = null,
+        IReadOnlyList<string>? states = null,
+        string? sourceKind = null,
+        string? planId = null,
+        DateTimeOffset? createdFromUtc = null,
+        DateTimeOffset? createdToUtc = null,
+        string? cursor = null,
+        int limit = 50,
+        CancellationToken ct = default);
+
+    Task<RuntimeRunsSummaryDto> GetRunsSummaryAsync(
+        string? tenantId = null,
+        string? spiderId = null,
+        string? spiderVersion = null,
+        IReadOnlyList<string>? states = null,
+        string? sourceKind = null,
+        string? planId = null,
+        DateTimeOffset? createdFromUtc = null,
+        DateTimeOffset? createdToUtc = null,
+        IReadOnlyList<string>? spiderIds = null,
+        CancellationToken ct = default);
+
+    Task<RuntimeFailuresCatalogPageDto> QueryFailuresAsync(
+        string mode = "current",
+        string? tenantId = null,
+        string? runId = null,
+        string? spiderId = null,
+        string? businessKey = null,
+        string? eventKind = null,
+        DateTimeOffset? fromUtc = null,
+        DateTimeOffset? toUtc = null,
+        string? cursor = null,
+        int limit = 50,
+        bool includeSummary = true,
+        CancellationToken ct = default);
+
+    Task<RuntimePlansCatalogPageDto> QueryPlansAsync(
+        string? tenantId = null,
+        string? spiderId = null,
+        bool? enabled = null,
+        string? cursor = null,
+        int limit = 50,
+        CancellationToken ct = default);
+
+    Task<RuntimePlanExecutionsPageDto> GetPlanExecutionsAsync(
+        string planId,
+        DateTimeOffset? fromUtc = null,
+        DateTimeOffset? toUtc = null,
+        string? cursor = null,
+        int limit = 50,
+        CancellationToken ct = default);
+
+    Task<RuntimeResourcesSnapshotDto> GetResourcesSnapshotAsync(
+        string? scope = null,
+        string? scopeId = null,
+        string? tenantId = null,
+        string? workerId = null,
+        string? runId = null,
+        string? stage = null,
+        CancellationToken ct = default);
+
+    Task<RuntimeWorkerActivityResponseDto?> GetWorkerActivityAsync(
+        string workerId,
+        string? stage = null,
+        string? spiderId = null,
+        CancellationToken ct = default);
+
+    Task<RuntimeRunWorkersResponseDto> GetRunWorkersAsync(
+        string runId,
+        string? stage = null,
+        string? spiderId = null,
+        CancellationToken ct = default);
+
+    Task<RuntimeRunAssetsPageDto> GetRunAssetsAsync(
+        string runId,
+        string? cursor = null,
+        int limit = 50,
+        CancellationToken ct = default);
+
+    Task<RuntimeAssetContentHandle?> OpenRunAssetContentAsync(
+        string runId,
+        long referenceId,
+        CancellationToken ct = default);
+
+    Task<RuntimeSpiderVersionDto> UploadSpiderPackageAsync(
+        Stream packageStream,
+        string fileName,
+        bool activate = false,
+        string? activationMode = null,
+        CancellationToken ct = default);
+
+    Task<RuntimeSpiderInvocationResultDto> InvokeSpiderOperationAsync(
+        string spiderId,
+        string operationId,
+        JsonElement input,
+        string? businessKey = null,
+        int? waitTimeoutMs = null,
+        string? solutionId = null,
+        string? tenantId = null,
+        string? spiderVersion = null,
+        string? sourceId = null,
+        string? authorizationScope = null,
+        string? idempotencyKey = null,
+        CancellationToken ct = default) =>
+        Task.FromException<RuntimeSpiderInvocationResultDto>(
+            new NotSupportedException("InvokeSpiderOperationAsync is not implemented by this gateway."));
 }

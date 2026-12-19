@@ -92,7 +92,8 @@ public sealed class PlatformLiveHostE2ETests
                 webhookSecret,
                 seedUsersJson,
                 ct,
-                fixedPort: platformPort);
+                fixedPort: platformPort,
+                ecommerceEnabled: true);
 
             using HttpClient opAClient = new() { BaseAddress = new Uri(platformProc.HttpUrl) };
             using HttpClient analystAClient = new() { BaseAddress = new Uri(platformProc.HttpUrl) };
@@ -934,7 +935,8 @@ public sealed class PlatformLiveHostE2ETests
                 webhookSecret,
                 seedUsersJson,
                 ct,
-                fixedPort: platformPort);
+                fixedPort: platformPort,
+                ecommerceEnabled: true);
 
             using HttpClient restartedOpAClient = new() { BaseAddress = new Uri(platformProc.HttpUrl) };
             string restartedToken = await LoginAsync(restartedOpAClient, "op-a", "OpA#Password1", ct);

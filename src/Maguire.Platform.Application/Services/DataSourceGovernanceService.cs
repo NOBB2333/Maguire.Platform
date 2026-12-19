@@ -9,8 +9,11 @@ namespace Maguire.Platform.Application.Services;
 public sealed class DataSourceGovernanceService(
     IPlatformRepository repository,
     IRuntimeControlGateway runtimeGateway,
-    IDataSourceSecretService? secretService = null)
+    IDataSourceSecretService? secretService = null,
+    IRuntimeGatewayProvider? gatewayProvider = null,
+    IPlatformShortCache? shortCache = null)
 {
+    private IRuntimeControlGateway ActiveGateway => gatewayProvider?.CurrentGateway ?? runtimeGateway;
     public async Task<AuthorizedDataSource> RegisterOrUpdateDataSourceAsync(
         PlatformPrincipal actor,
         RegisterDataSourceRequest request,
@@ -75,7 +78,7 @@ public sealed class DataSourceGovernanceService(
                 secretRef = PlatformAuthorization.ValidateAndNormalizeSecretRef(secretRef);
             }
 
-            RuntimeResourcePolicyDto policy = await runtimeGateway.UpsertResourcePolicyAsync(
+            RuntimeResourcePolicyDto policy = await ActiveGateway.UpsertResourcePolicyAsync(
                 scope: "Source",
                 scopeId: dsId,
                 maxConcurrency: request.MaxConcurrency,
@@ -86,7 +89,7 @@ public sealed class DataSourceGovernanceService(
 
             if (plaintextSecretForVault is not null && !string.IsNullOrWhiteSpace(secretRef))
             {
-                await runtimeGateway.PutTenantSecretAsync(tenantId, secretRef, plaintextSecretForVault, ct).ConfigureAwait(false);
+                await ActiveGateway.PutTenantSecretAsync(tenantId, secretRef, plaintextSecretForVault, ct).ConfigureAwait(false);
             }
 
             DateTimeOffset now = DateTimeOffset.UtcNow;
@@ -106,6 +109,7 @@ public sealed class DataSourceGovernanceService(
                 HasSigningSecret: !string.IsNullOrWhiteSpace(encryptedSigningSecret) || !string.IsNullOrWhiteSpace(secretRef));
 
             await repository.UpsertDataSourceAsync(saved, encryptedSigningSecret, ct).ConfigureAwait(false);
+            shortCache?.Invalidate(PlatformRuntimeContext.CurrentRuntimeId, tenantId);
             await PlatformAuthorization.WriteAuditAsync(
                 repository,
                 actor,

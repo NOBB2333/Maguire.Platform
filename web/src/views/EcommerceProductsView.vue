@@ -1,7 +1,10 @@
 <script setup lang="ts">
+import type { Options } from 'highcharts'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { platformApi } from '../api/client'
+import MetricChart from '../components/charts/MetricChart.vue'
 import type { EcommercePriceHistory, EcommerceProductSnapshot } from '../types/platform'
+import { formatUtc } from '../utils/format'
 
 const products = ref<EcommerceProductSnapshot[]>([])
 const totalCount = ref(0)
@@ -9,6 +12,7 @@ const selectedSku = ref('')
 const priceHistory = ref<EcommercePriceHistory[]>([])
 const error = ref('')
 const loading = ref(false)
+const historyLoading = ref(false)
 
 const filter = reactive({
   category: '',
@@ -21,6 +25,39 @@ const filter = reactive({
 })
 
 const totalPages = computed(() => Math.max(1, Math.ceil(totalCount.value / filter.pageSize)))
+
+const priceHistoryChartOptions = computed<Options>(() => {
+  const ordered = [...priceHistory.value].sort(
+    (a, b) => Date.parse(a.changedAtUtc) - Date.parse(b.changedAtUtc),
+  )
+  const currency = ordered[0]?.currency ?? ''
+  return {
+    xAxis: { type: 'datetime' },
+    yAxis: { title: { text: currency ? `价格 (${currency})` : '价格' } },
+    series: [
+      {
+        type: 'line',
+        name: selectedSku.value ? `${selectedSku.value} 价格趋势` : '价格趋势',
+        color: '#2563eb',
+        data: ordered.map((h) => ({
+          x: Date.parse(h.changedAtUtc),
+          y: h.newPrice,
+          custom: {
+            detail: `Run ${h.runId} · ${formatUtc(h.changedAtUtc)}`,
+            drilldown: h.runId
+              ? {
+                  targetRouteName: 'run-detail',
+                  params: { runId: h.runId },
+                  sourceCard: 'ecommerce-price-history',
+                  label: `${selectedSku.value} ${h.newPrice} ${h.currency}`,
+                }
+              : undefined,
+          },
+        })),
+      },
+    ],
+  }
+})
 
 async function load() {
   loading.value = true
@@ -67,11 +104,14 @@ async function onPageSizeChange() {
 async function openHistory(sku: string) {
   error.value = ''
   selectedSku.value = sku
+  historyLoading.value = true
   try {
     const res = await platformApi.getPriceHistory(sku)
     priceHistory.value = res.items
   } catch (e) {
     error.value = (e as Error).message
+  } finally {
+    historyLoading.value = false
   }
 }
 
@@ -120,7 +160,7 @@ onMounted(load)
     </div>
 
     <div class="card">
-      <h3 class="card-title">电商商品快照 (vxe-table · SqlSugarCore ecommerce_product_snapshot)</h3>
+      <h3 class="card-title">P14 · 电商商品快照示例 (Solutions:Ecommerce:Enabled = true)</h3>
       <vxe-table :data="products" border stripe size="small" :loading="loading">
         <vxe-column field="sku" title="SKU" width="130" sortable />
         <vxe-column field="title" title="商品标题" min-width="180" />
@@ -143,7 +183,7 @@ onMounted(load)
         <vxe-column field="collectedAtUtc" title="采集时间 (UTC)" width="190" />
         <vxe-column title="操作" width="120" fixed="right">
           <template #default="{ row }">
-            <button class="btn" @click="openHistory(row.sku)">价格历史</button>
+            <button class="btn btn-sm" @click="openHistory(row.sku)">价格历史</button>
           </template>
         </vxe-column>
       </vxe-table>
@@ -166,30 +206,50 @@ onMounted(load)
       </div>
     </div>
 
-    <div class="card" v-if="selectedSku">
-      <h3 class="card-title">SKU {{ selectedSku }} 价格变更历史 (ecommerce_price_history)</h3>
-      <table class="data-table">
-        <thead>
-          <tr>
-            <th>变更前</th>
-            <th>变更后</th>
-            <th>币种</th>
-            <th>Run ID</th>
-            <th>Event ID</th>
-            <th>变更时间</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="(h, idx) in priceHistory" :key="h.historyId">
-            <td>{{ formatPreviousPrice(h, idx) }}</td>
-            <td>{{ h.newPrice }}</td>
-            <td>{{ h.currency }}</td>
-            <td><code>{{ h.runId }}</code></td>
-            <td><code>{{ h.eventId }}</code></td>
-            <td>{{ h.changedAtUtc }}</td>
-          </tr>
-        </tbody>
-      </table>
+    <div v-if="selectedSku" class="card" style="display: flex; flex-direction: column; gap: 14px">
+      <div class="split-row">
+        <h3 class="card-title" style="margin: 0">SKU {{ selectedSku }} 价格变更历史 (ecommerce_price_history)</h3>
+        <button type="button" class="btn btn-sm" @click="selectedSku = ''">关闭</button>
+      </div>
+
+      <MetricChart
+        chart-type="line"
+        :title="`SKU ${selectedSku} 历史价格趋势`"
+        aria-label="电商商品价格历史折线图"
+        :height="240"
+        :state="historyLoading ? 'loading' : priceHistory.length > 0 ? undefined : 'empty'"
+        :options="priceHistoryChartOptions"
+        sampling-info="仅在电商示例启用时按需懒加载 · 点击数据点可跳转关联 Run (P04)"
+      />
+
+      <div class="table-scroll">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>变更前</th>
+              <th>变更后</th>
+              <th>币种</th>
+              <th>Run ID</th>
+              <th>Event ID</th>
+              <th>变更时间</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="(h, idx) in priceHistory" :key="h.historyId">
+              <td>{{ formatPreviousPrice(h, idx) }}</td>
+              <td>{{ h.newPrice }}</td>
+              <td>{{ h.currency }}</td>
+              <td>
+                <RouterLink class="link-btn" :to="{ name: 'run-detail', params: { runId: h.runId } }">
+                  <code>{{ h.runId }}</code>
+                </RouterLink>
+              </td>
+              <td><code>{{ h.eventId }}</code></td>
+              <td>{{ formatUtc(h.changedAtUtc) }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
     </div>
   </div>
 </template>

@@ -81,18 +81,15 @@ echo "=== [Platform 5/7] Platform Release build (0 warnings / 0 errors) ==="
 NUGET_PACKAGES="$TMP_PLAT_CACHE/nuget-packages" dotnet build Maguire.Platform.slnx -c Release --no-restore -warnaserror
 
 echo "=== [Platform 6/7] Platform Release tests (Architecture + Unit + PG16 Integration + Live Maguire.Host E2E) ==="
-NUGET_PACKAGES="$TMP_PLAT_CACHE/nuget-packages" dotnet test --solution Maguire.Platform.slnx -c Release --no-build --minimum-expected-tests 48
+NUGET_PACKAGES="$TMP_PLAT_CACHE/nuget-packages" dotnet test --solution Maguire.Platform.slnx -c Release --no-build --minimum-expected-tests 60
 
-echo "=== [Platform 7/7] Platform Vue 3 + TypeScript + vxe-table frontend build & PG cleanup check ==="
-if [ ! -d "$PLAT_ROOT/web/node_modules" ] || [ "$PLAT_ROOT/web/package-lock.json" -nt "$PLAT_ROOT/web/node_modules/.package-lock.json" ]; then
-  rm -rf "$PLAT_ROOT/web/node_modules"
-  if [ -f "$PLAT_ROOT/web/package-lock.json" ]; then
-    npm --prefix "$PLAT_ROOT/web" ci
-  else
-    npm --prefix "$PLAT_ROOT/web" install
-  fi
+echo "=== [Platform 7/7] Platform Vue 3 + TypeScript + Highcharts + vxe-table frontend build (frozen pnpm) & PG cleanup check ==="
+if ! command -v pnpm >/dev/null 2>&1; then
+  echo "ERROR: pnpm not found on PATH; frozen lockfile frontend build is BLOCKED."
+  exit 1
 fi
-npm --prefix "$PLAT_ROOT/web" run build
+pnpm --dir "$PLAT_ROOT/web" install --frozen-lockfile
+pnpm --dir "$PLAT_ROOT/web" run build
 
 if ! command -v psql >/dev/null 2>&1; then
   for pg_bin in /opt/homebrew/opt/postgresql@16/bin /opt/homebrew/bin /usr/local/bin; do

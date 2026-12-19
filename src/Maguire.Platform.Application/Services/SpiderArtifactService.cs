@@ -13,12 +13,17 @@ namespace Maguire.Platform.Application.Services;
 
 public sealed class SpiderArtifactService(
     IPlatformRepository repository,
-    IRuntimeControlGateway runtimeGateway)
+    IRuntimeControlGateway runtimeGateway,
+    IRuntimeGatewayProvider? gatewayProvider = null,
+    IPlatformShortCache? shortCache = null,
+    string? sharedPackagesDirectory = null)
 {
     private const int MaxPackageEntryCount = 4096;
     private const long MaxPackageEntryBytes = 64L * 1024L * 1024L;
     private const long MaxPackageUncompressedBytes = 256L * 1024L * 1024L;
     private const long MaxManifestBytes = 1024L * 1024L;
+
+    private IRuntimeControlGateway ActiveGateway => gatewayProvider?.CurrentGateway ?? runtimeGateway;
 
     private static readonly HashSet<string> IgnoredNoiseFiles = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -40,7 +45,10 @@ public sealed class SpiderArtifactService(
         string PackageId,
         string Version,
         string ContentHash,
-        string[] SpiderIds);
+        string SdkVersion,
+        string[] SpiderIds,
+        int EntryCount,
+        long UncompressedBytes);
 
     public async Task<SpiderArtifactRegistration> DeploySpiderAsync(
         PlatformPrincipal actor,
@@ -60,7 +68,8 @@ public sealed class SpiderArtifactService(
 
         try
         {
-            string artifactId = $"{frozen.PackageId}@{frozen.Version}";
+            string runtimeId = PlatformRuntimeContext.CurrentRuntimeId;
+            string artifactId = BuildArtifactId(runtimeId, frozen.PackageId, frozen.Version);
             DateTimeOffset now = DateTimeOffset.UtcNow;
             SpiderArtifactRegistration reservation = new(
                 ArtifactId: artifactId,
@@ -75,7 +84,9 @@ public sealed class SpiderArtifactService(
                 Revision: 0,
                 RegisteredBy: actor.Username,
                 CreatedAtUtc: now,
-                UpdatedAtUtc: now);
+                UpdatedAtUtc: now,
+                RuntimeId: runtimeId,
+                SpiderIds: frozen.SpiderIds);
 
             bool createdNewReservation = await repository
                 .ReserveSpiderPackageVersionAsync(reservation, ct)
@@ -83,7 +94,7 @@ public sealed class SpiderArtifactService(
 
             try
             {
-                RuntimeSpiderVersionDto installed = await runtimeGateway.InstallSpiderAsync(
+                RuntimeSpiderVersionDto installed = await ActiveGateway.InstallSpiderAsync(
                     frozen.FrozenArchivePath,
                     request.Activate,
                     request.ActivationMode,
@@ -132,9 +143,12 @@ public sealed class SpiderArtifactService(
                     Revision: installed.Revision,
                     RegisteredBy: actor.Username,
                     CreatedAtUtc: createdAt,
-                    UpdatedAtUtc: updatedAt);
+                    UpdatedAtUtc: updatedAt,
+                    RuntimeId: runtimeId,
+                    SpiderIds: installed.SpiderIds.Count > 0 ? installed.SpiderIds : frozen.SpiderIds);
 
                 await repository.UpsertSpiderArtifactAsync(registration, ct).ConfigureAwait(false);
+                shortCache?.Invalidate(runtimeId, tenantId);
                 await PlatformAuthorization.WriteAuditAsync(
                     repository,
                     actor,
@@ -148,6 +162,7 @@ public sealed class SpiderArtifactService(
                         registration.Version,
                         registration.ContentHash,
                         registration.SpiderId,
+                        SpiderIds = registration.SpiderIds,
                         registration.LifecycleState,
                         request.Activate,
                     },
@@ -179,20 +194,532 @@ public sealed class SpiderArtifactService(
         }
     }
 
+    public async Task<PackagePreviewDto> PreviewPackageAsync(
+        PlatformPrincipal actor,
+        Stream packageStream,
+        string fileName,
+        CancellationToken ct = default)
+    {
+        PlatformAuthorization.EnsurePermission(actor, PlatformPermission.SpidersDeploy);
+        ArgumentNullException.ThrowIfNull(packageStream);
+
+        FrozenPackageInfo frozen = await InspectAndFreezeStreamOrThrowAsync(packageStream, fileName, ct).ConfigureAwait(false);
+        try
+        {
+            return new PackagePreviewDto(
+                frozen.PackageId,
+                frozen.Version,
+                frozen.ContentHash,
+                frozen.SdkVersion,
+                frozen.SpiderIds,
+                frozen.EntryCount,
+                frozen.UncompressedBytes);
+        }
+        finally
+        {
+            TryDeleteDirectory(frozen.StagingDir);
+        }
+    }
+
+    public async Task<SpiderArtifactRegistration> UploadPackageAsync(
+        PlatformPrincipal actor,
+        Stream packageStream,
+        string fileName,
+        string? requestedTenantId = null,
+        bool activate = false,
+        string? activationMode = null,
+        CancellationToken ct = default)
+    {
+        PlatformAuthorization.EnsurePermission(actor, PlatformPermission.SpidersDeploy);
+        string tenantId = PlatformAuthorization.ResolveAuthorizedTenant(actor, requestedTenantId);
+        string runtimeId = PlatformRuntimeContext.CurrentRuntimeId;
+        ArgumentNullException.ThrowIfNull(packageStream);
+
+        FrozenPackageInfo frozen = await InspectAndFreezeStreamOrThrowAsync(packageStream, fileName, ct).ConfigureAwait(false);
+        try
+        {
+            string artifactId = BuildArtifactId(runtimeId, frozen.PackageId, frozen.Version);
+            DateTimeOffset now = DateTimeOffset.UtcNow;
+            SpiderArtifactRegistration reservation = new(
+                ArtifactId: artifactId,
+                TenantId: tenantId,
+                PackageId: frozen.PackageId,
+                Version: frozen.Version,
+                ContentHash: frozen.ContentHash,
+                SpiderId: frozen.SpiderIds[0],
+                SourcePath: $"upload:{Path.GetFileName(string.IsNullOrWhiteSpace(fileName) ? "package.spider" : fileName)}",
+                LifecycleState: "Reserving",
+                IsDefaultActive: false,
+                Revision: 0,
+                RegisteredBy: actor.Username,
+                CreatedAtUtc: now,
+                UpdatedAtUtc: now,
+                RuntimeId: runtimeId,
+                SpiderIds: frozen.SpiderIds);
+
+            bool createdNewReservation = await repository
+                .ReserveSpiderPackageVersionAsync(reservation, ct)
+                .ConfigureAwait(false);
+
+            try
+            {
+                IRuntimeControlGateway gw = ActiveGateway;
+                RuntimeSpiderVersionDto installed;
+                string persistedSourcePath;
+
+                // Shared path preferred when explicitly configured and reachable by local Host; otherwise F06 upload endpoint.
+                if (!string.IsNullOrWhiteSpace(sharedPackagesDirectory) && Directory.Exists(sharedPackagesDirectory))
+                {
+                    string safeName = $"{frozen.PackageId}-{frozen.Version}-{Guid.NewGuid():N}.spider";
+                    string sharedPath = Path.Combine(Path.GetFullPath(sharedPackagesDirectory), safeName);
+                    File.Copy(frozen.FrozenArchivePath, sharedPath, overwrite: false);
+                    persistedSourcePath = sharedPath;
+                    installed = await gw.InstallSpiderAsync(sharedPath, activate, activationMode, ct).ConfigureAwait(false);
+                }
+                else
+                {
+                    HostCapabilitiesDto caps = await gw.GetCapabilitiesAsync(ct).ConfigureAwait(false);
+                    if (!caps.SupportsPackageUpload)
+                    {
+                        throw new PlatformValidationException(
+                            "Connected Maguire.Host does not enable 'package-uploads' and no shared packages directory is configured. " +
+                            "Enable EnablePackageUploads on the Host or use controlled shared-path installation (POST /api/platform/v1/spiders).");
+                    }
+
+                    await using FileStream uploadFs = new(frozen.FrozenArchivePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+                    installed = await gw.UploadSpiderPackageAsync(
+                        uploadFs,
+                        Path.GetFileName(string.IsNullOrWhiteSpace(fileName) ? $"{frozen.PackageId}-{frozen.Version}.spider" : fileName),
+                        activate,
+                        activationMode,
+                        ct).ConfigureAwait(false);
+                    persistedSourcePath = reservation.SourcePath;
+                }
+
+                if (!string.Equals(installed.PackageId, frozen.PackageId, StringComparison.Ordinal) ||
+                    !string.Equals(installed.Version, frozen.Version, StringComparison.Ordinal))
+                {
+                    throw new PlatformValidationException(
+                        $"Uploaded package identity '{installed.PackageId}@{installed.Version}' mismatches verified manifest '{frozen.PackageId}@{frozen.Version}'.");
+                }
+
+                if (installed.ContentHash.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(installed.ContentHash, frozen.ContentHash, StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new PlatformValidationException(
+                        $"Uploaded package content hash '{installed.ContentHash}' mismatches verified digest '{frozen.ContentHash}'.");
+                }
+
+                DateTimeOffset createdAt = now;
+                if (!createdNewReservation)
+                {
+                    IReadOnlyList<SpiderArtifactRegistration> existingList = await repository
+                        .ListSpiderArtifactsForRuntimeAsync(runtimeId, tenantId, ct)
+                        .ConfigureAwait(false);
+                    SpiderArtifactRegistration? existing = existingList.FirstOrDefault(r =>
+                        string.Equals(r.ArtifactId, artifactId, StringComparison.Ordinal));
+                    if (existing is not null)
+                    {
+                        createdAt = existing.CreatedAtUtc;
+                    }
+                }
+
+                string[] effectiveSpiders = installed.SpiderIds.Count > 0
+                    ? installed.SpiderIds.ToArray()
+                    : frozen.SpiderIds;
+
+                SpiderArtifactRegistration registration = new(
+                    ArtifactId: artifactId,
+                    TenantId: tenantId,
+                    PackageId: installed.PackageId,
+                    Version: installed.Version,
+                    ContentHash: installed.ContentHash,
+                    SpiderId: effectiveSpiders[0],
+                    SourcePath: persistedSourcePath,
+                    LifecycleState: installed.State,
+                    IsDefaultActive: installed.IsDefaultActive,
+                    Revision: installed.Revision,
+                    RegisteredBy: actor.Username,
+                    CreatedAtUtc: createdAt,
+                    UpdatedAtUtc: DateTimeOffset.UtcNow,
+                    RuntimeId: runtimeId,
+                    SpiderIds: effectiveSpiders);
+
+                await repository.UpsertSpiderArtifactAsync(registration, ct).ConfigureAwait(false);
+                shortCache?.Invalidate(runtimeId, tenantId);
+
+                await PlatformAuthorization.WriteAuditAsync(
+                    repository,
+                    actor,
+                    tenantId,
+                    action: "package.upload",
+                    resourceType: "platform_spider_artifact",
+                    resourceId: registration.ArtifactId,
+                    detail: new { registration.PackageId, registration.Version, registration.ContentHash, SpiderIds = effectiveSpiders, activate, registration.LifecycleState },
+                    ct: ct).ConfigureAwait(false);
+
+                return registration;
+            }
+            catch
+            {
+                if (createdNewReservation)
+                {
+                    try
+                    {
+                        await repository.RollbackSpiderReservationIfPendingAsync(artifactId, tenantId, CancellationToken.None).ConfigureAwait(false);
+                    }
+                    catch
+                    {
+                    }
+                }
+
+                throw;
+            }
+        }
+        finally
+        {
+            TryDeleteDirectory(frozen.StagingDir);
+        }
+    }
+
+    public async Task<LogicalSpiderCatalogResponseDto> GetLogicalSpiderCatalogAsync(
+        PlatformPrincipal actor,
+        string? requestedTenantId = null,
+        CancellationToken ct = default)
+    {
+        PlatformAuthorization.EnsurePermission(actor, PlatformPermission.SpidersRead);
+        string runtimeId = PlatformRuntimeContext.CurrentRuntimeId;
+        string? tenantFilter = PlatformAuthorization.ResolveAuthorizedTenantFilter(actor, requestedTenantId);
+        IRuntimeControlGateway gw = ActiveGateway;
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+
+        IReadOnlyList<RuntimeSpiderVersionDto> hostVersions = await gw.ListSpidersAsync(null, ct).ConfigureAwait(false);
+        IReadOnlyList<SpiderArtifactRegistration> registrations = await repository
+            .ListSpiderArtifactsForRuntimeAsync(runtimeId, tenantFilter, ct)
+            .ConfigureAwait(false);
+
+        // Determine authorized package versions (for non-admin, strictly intersect local tenant registrations)
+        List<(RuntimeSpiderVersionDto Version, string Source)> visibleVersions = [];
+        if (actor.IsPlatformAdmin)
+        {
+            Dictionary<string, SpiderArtifactRegistration> regMap = registrations
+                .GroupBy(static r => $"{r.PackageId}@{r.Version}", StringComparer.Ordinal)
+                .ToDictionary(static g => g.Key, static g => g.First(), StringComparer.Ordinal);
+            foreach (RuntimeSpiderVersionDto hv in hostVersions)
+            {
+                string key = $"{hv.PackageId}@{hv.Version}";
+                string source = regMap.TryGetValue(key, out SpiderArtifactRegistration? reg)
+                    ? (reg.SourcePath.StartsWith("upload:", StringComparison.OrdinalIgnoreCase) ? "upload" : "path")
+                    : "host";
+                visibleVersions.Add((hv, source));
+            }
+        }
+        else
+        {
+            HashSet<string> allowedKeys = new(
+                registrations.Select(static r => $"{r.PackageId}@{r.Version}"),
+                StringComparer.Ordinal);
+            foreach (RuntimeSpiderVersionDto hv in hostVersions)
+            {
+                if (allowedKeys.Contains($"{hv.PackageId}@{hv.Version}"))
+                {
+                    SpiderArtifactRegistration reg = registrations.First(r =>
+                        string.Equals(r.PackageId, hv.PackageId, StringComparison.Ordinal) &&
+                        string.Equals(r.Version, hv.Version, StringComparison.Ordinal));
+                    visibleVersions.Add((hv, reg.SourcePath.StartsWith("upload:", StringComparison.OrdinalIgnoreCase) ? "upload" : "path"));
+                }
+            }
+        }
+
+        // Group strictly by logical spiderId across all versions (P02: 1 pkg * 3 versions * 2 spiders = 2 catalog rows!)
+        Dictionary<string, (string PackageId, string Source, List<SpiderVersionRefDto> Versions)> logicalMap = new(StringComparer.Ordinal);
+        foreach ((RuntimeSpiderVersionDto hv, string source) in visibleVersions)
+        {
+            IReadOnlyList<string> spiderIds = hv.SpiderIds;
+            if (spiderIds.Count == 0)
+            {
+                continue;
+            }
+
+            SpiderVersionRefDto verRef = new(hv.PackageId, hv.Version, hv.ContentHash, hv.State, hv.IsDefaultActive, hv.Revision, hv.UpdatedAtUtc);
+            foreach (string rawSid in spiderIds)
+            {
+                if (string.IsNullOrWhiteSpace(rawSid))
+                {
+                    continue;
+                }
+
+                string sid = rawSid.Trim();
+                if (!logicalMap.TryGetValue(sid, out var entry))
+                {
+                    entry = (hv.PackageId, source, []);
+                    logicalMap[sid] = entry;
+                }
+
+                if (!entry.Versions.Any(v => string.Equals(v.Version, verRef.Version, StringComparison.Ordinal) && string.Equals(v.PackageId, verRef.PackageId, StringComparison.Ordinal)))
+                {
+                    entry.Versions.Add(verRef);
+                }
+            }
+        }
+
+        // Enrich with F01 summary, F04 worker counts, and F02 next scheduled plan fire
+        string coverage = "complete";
+        Dictionary<string, RuntimeSpiderRunSummaryDto> runBySpider = new(StringComparer.Ordinal);
+        Dictionary<string, HashSet<string>> workersBySpider = new(StringComparer.Ordinal);
+        Dictionary<string, (DateTimeOffset NextFire, string PlanId)> nextPlanBySpider = new(StringComparer.Ordinal);
+
+        HostCapabilitiesDto? caps = null;
+        try
+        {
+            caps = await gw.GetCapabilitiesAsync(ct).ConfigureAwait(false);
+        }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+            coverage = "legacy-id-only";
+        }
+
+        if (caps is { SupportsRunSummary: true } && logicalMap.Count > 0)
+        {
+            try
+            {
+                RuntimeRunsSummaryDto summary = await gw.GetRunsSummaryAsync(
+                    tenantId: tenantFilter,
+                    spiderIds: actor.IsPlatformAdmin ? null : logicalMap.Keys.ToArray(),
+                    ct: ct).ConfigureAwait(false);
+                foreach (RuntimeSpiderRunSummaryDto s in summary.Spiders)
+                {
+                    runBySpider[s.SpiderId] = s;
+                }
+
+                if (!string.Equals(summary.Coverage, "complete", StringComparison.OrdinalIgnoreCase))
+                {
+                    coverage = summary.Coverage;
+                }
+            }
+            catch (Exception) when (!ct.IsCancellationRequested)
+            {
+                coverage = "partial";
+            }
+        }
+        else if (caps is not { SupportsRunSummary: true })
+        {
+            coverage = "legacy-id-only";
+        }
+
+        if (caps is { SupportsWorkerActivity: true })
+        {
+            try
+            {
+                RuntimeMonitoringOverviewDto overview = await gw.GetMonitoringOverviewAsync(ct).ConfigureAwait(false);
+                foreach (RuntimeWorkerSummaryDto w in overview.Workers)
+                {
+                    RuntimeWorkerActivityResponseDto? act = await gw.GetWorkerActivityAsync(w.WorkerId, ct: ct).ConfigureAwait(false);
+                    if (act is null)
+                    {
+                        continue;
+                    }
+
+                    foreach (RuntimeWorkerActivityRowDto row in act.Activities)
+                    {
+                        if (!actor.IsPlatformAdmin && !string.Equals(row.TenantId, actor.TenantId, StringComparison.Ordinal))
+                        {
+                            continue;
+                        }
+
+                        if (!workersBySpider.TryGetValue(row.SpiderId, out HashSet<string>? set))
+                        {
+                            set = new HashSet<string>(StringComparer.Ordinal);
+                            workersBySpider[row.SpiderId] = set;
+                        }
+
+                        set.Add($"{w.WorkerId}@{w.Incarnation}");
+                    }
+                }
+            }
+            catch (Exception) when (!ct.IsCancellationRequested)
+            {
+            }
+        }
+
+        if (caps is { SupportsPlansCatalog: true })
+        {
+            try
+            {
+                RuntimePlansCatalogPageDto plans = await gw.QueryPlansAsync(tenantId: tenantFilter, enabled: true, limit: 200, ct: ct).ConfigureAwait(false);
+                foreach (RuntimePlanCatalogItemDto p in plans.Items)
+                {
+                    if (!p.NextFireAtUtc.HasValue)
+                    {
+                        continue;
+                    }
+
+                    if (!nextPlanBySpider.TryGetValue(p.SpiderId, out var existing) || p.NextFireAtUtc.Value < existing.NextFire)
+                    {
+                        nextPlanBySpider[p.SpiderId] = (p.NextFireAtUtc.Value, p.PlanId);
+                    }
+                }
+            }
+            catch (Exception) when (!ct.IsCancellationRequested)
+            {
+            }
+        }
+
+        List<LogicalSpiderCatalogItemDto> items = [];
+        foreach ((string spiderId, var entry) in logicalMap.OrderBy(static kv => kv.Key, StringComparer.Ordinal))
+        {
+            SpiderVersionRefDto[] orderedVersions = entry.Versions
+                .OrderByDescending(static v => v.IsDefaultActive)
+                .ThenByDescending(static v => v.UpdatedAtUtc)
+                .ToArray();
+            string? defaultVer = orderedVersions.FirstOrDefault(static v => v.IsDefaultActive)?.Version ?? orderedVersions.FirstOrDefault()?.Version;
+            runBySpider.TryGetValue(spiderId, out RuntimeSpiderRunSummaryDto? rs);
+            int? workerCount = caps is { SupportsWorkerActivity: true }
+                ? (workersBySpider.TryGetValue(spiderId, out HashSet<string>? wSet) ? wSet.Count : 0)
+                : null;
+            (DateTimeOffset NextFire, string PlanId)? nextPlan = nextPlanBySpider.TryGetValue(spiderId, out var np) ? np : null;
+
+            items.Add(new LogicalSpiderCatalogItemDto(
+                RuntimeId: runtimeId,
+                SpiderId: spiderId,
+                PackageId: entry.PackageId,
+                DefaultVersion: defaultVer,
+                Versions: orderedVersions,
+                Source: entry.Source,
+                ActiveRunCount: rs?.ActiveRunCount ?? (caps is { SupportsRunSummary: true } ? 0 : null),
+                PausedRunCount: rs?.PausedRunCount ?? (caps is { SupportsRunSummary: true } ? 0 : null),
+                TotalRunCount: rs?.TotalRunCount ?? (caps is { SupportsRunSummary: true } ? 0 : null),
+                ParticipatingWorkerCount: workerCount,
+                LastStartedAtUtc: rs?.LastStartedAtUtc,
+                LastSucceededTerminalAtUtc: rs?.LastSucceededTerminalAtUtc,
+                NextScheduledFireAtUtc: nextPlan?.NextFire,
+                NextPlanId: nextPlan?.PlanId,
+                Coverage: coverage));
+        }
+
+        return new LogicalSpiderCatalogResponseDto(runtimeId, items, now, coverage);
+    }
+
+    public async Task<PackagesMatrixResponseDto> GetPackagesMatrixAsync(
+        PlatformPrincipal actor,
+        string? packageId = null,
+        CancellationToken ct = default)
+    {
+        PlatformAuthorization.EnsurePermission(actor, PlatformPermission.SpidersRead);
+        string runtimeId = PlatformRuntimeContext.CurrentRuntimeId;
+        IRuntimeControlGateway gw = ActiveGateway;
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+
+        IReadOnlyList<RuntimeSpiderVersionDto> versions = await ListSpidersAsync(actor, packageId, ct).ConfigureAwait(false);
+        string coverage = "versions-only";
+        List<RuntimeWorkerSummaryDto> observedWorkers = [];
+        Dictionary<string, List<RuntimeWorkerPluginStatusDto>> pluginsByWorkerKey = new(StringComparer.Ordinal);
+
+        try
+        {
+            HostCapabilitiesDto caps = await gw.GetCapabilitiesAsync(ct).ConfigureAwait(false);
+            RuntimeMonitoringOverviewDto overview = await gw.GetMonitoringOverviewAsync(ct).ConfigureAwait(false);
+            observedWorkers.AddRange(overview.Workers);
+
+            if (caps.SupportsWorkerActivity)
+            {
+                coverage = "complete";
+                foreach (RuntimeWorkerSummaryDto w in observedWorkers)
+                {
+                    try
+                    {
+                        RuntimeWorkerActivityResponseDto? act = await gw.GetWorkerActivityAsync(w.WorkerId, ct: ct).ConfigureAwait(false);
+                        if (act is not null)
+                        {
+                            pluginsByWorkerKey[$"{w.WorkerId}@{w.Incarnation}"] = act.Plugins.ToList();
+                        }
+                        else
+                        {
+                            coverage = "partial";
+                        }
+                    }
+                    catch (Exception) when (!ct.IsCancellationRequested)
+                    {
+                        coverage = "partial";
+                    }
+                }
+            }
+        }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+        }
+
+        List<PackageMatrixItemDto> items = [];
+        foreach (RuntimeSpiderVersionDto v in versions)
+        {
+            List<PackageWorkerStatusDto> workerStatuses = new(observedWorkers.Count);
+            int loadedCount = 0;
+            int failedCount = 0;
+            foreach (RuntimeWorkerSummaryDto w in observedWorkers)
+            {
+                string wk = $"{w.WorkerId}@{w.Incarnation}";
+                RuntimeWorkerPluginStatusDto? matchedPlugin = pluginsByWorkerKey.TryGetValue(wk, out var plugins)
+                    ? plugins.FirstOrDefault(p =>
+                        string.Equals(p.PackageId, v.PackageId, StringComparison.Ordinal) &&
+                        string.Equals(p.Version, v.Version, StringComparison.Ordinal))
+                    : null;
+
+                string loadState = matchedPlugin?.State ?? "Unknown";
+                if (string.Equals(loadState, "Loaded", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(loadState, "Active", StringComparison.OrdinalIgnoreCase))
+                {
+                    loadedCount++;
+                }
+                else if (loadState.Contains("Fail", StringComparison.OrdinalIgnoreCase) ||
+                         loadState.Contains("Error", StringComparison.OrdinalIgnoreCase))
+                {
+                    failedCount++;
+                }
+
+                workerStatuses.Add(new PackageWorkerStatusDto(
+                    w.WorkerId,
+                    w.Incarnation,
+                    w.State,
+                    loadState,
+                    matchedPlugin?.SanitizedError,
+                    matchedPlugin?.ConfirmedAtUtc));
+            }
+
+            items.Add(new PackageMatrixItemDto(
+                RuntimeId: runtimeId,
+                PackageId: v.PackageId,
+                Version: v.Version,
+                ContentHash: v.ContentHash,
+                SdkVersion: v.SdkVersion,
+                SpiderIds: v.SpiderIds,
+                LifecycleState: v.State,
+                IsDefaultActive: v.IsDefaultActive,
+                Revision: v.Revision,
+                UpdatedAtUtc: v.UpdatedAtUtc,
+                ObservedWorkerCount: observedWorkers.Count,
+                LoadedWorkerCount: loadedCount,
+                FailedWorkerCount: failedCount,
+                Workers: workerStatuses,
+                Coverage: coverage));
+        }
+
+        return new PackagesMatrixResponseDto(runtimeId, items, observedWorkers.Count, now, coverage);
+    }
+
     public async Task<IReadOnlyList<RuntimeSpiderVersionDto>> ListSpidersAsync(
         PlatformPrincipal actor,
         string? packageId = null,
         CancellationToken ct = default)
     {
         PlatformAuthorization.EnsurePermission(actor, PlatformPermission.SpidersRead);
-        IReadOnlyList<RuntimeSpiderVersionDto> runtimeSpiders = await runtimeGateway.ListSpidersAsync(packageId, ct).ConfigureAwait(false);
+        IReadOnlyList<RuntimeSpiderVersionDto> runtimeSpiders = await ActiveGateway.ListSpidersAsync(packageId, ct).ConfigureAwait(false);
         if (actor.IsPlatformAdmin)
         {
             return runtimeSpiders;
         }
 
         IReadOnlyList<SpiderArtifactRegistration> tenantArtifacts = await repository
-            .ListSpiderArtifactsAsync(actor.TenantId, ct)
+            .ListSpiderArtifactsForRuntimeAsync(PlatformRuntimeContext.CurrentRuntimeId, actor.TenantId, ct)
             .ConfigureAwait(false);
 
         return runtimeSpiders
@@ -213,12 +740,13 @@ public sealed class SpiderArtifactService(
         {
             string? trimmedVersion = string.IsNullOrWhiteSpace(version) ? null : version.Trim();
             IReadOnlyList<SpiderArtifactRegistration> allArtifacts = await repository
-                .ListSpiderArtifactsAsync(null, ct)
+                .ListSpiderArtifactsForRuntimeAsync(PlatformRuntimeContext.CurrentRuntimeId, null, ct)
                 .ConfigureAwait(false);
             SpiderArtifactRegistration[] matches = allArtifacts
                 .Where(r =>
                     (string.Equals(r.PackageId, spiderId, StringComparison.Ordinal) ||
-                     string.Equals(r.SpiderId, spiderId, StringComparison.Ordinal)) &&
+                     string.Equals(r.SpiderId, spiderId, StringComparison.Ordinal) ||
+                     (r.SpiderIds is not null && r.SpiderIds.Contains(spiderId, StringComparer.Ordinal))) &&
                     (trimmedVersion is null || string.Equals(r.Version, trimmedVersion, StringComparison.Ordinal)))
                 .ToArray();
 
@@ -233,7 +761,7 @@ public sealed class SpiderArtifactService(
             }
         }
 
-        return await runtimeGateway.GetSpiderOperationsAsync(spiderId, version, ct).ConfigureAwait(false);
+        return await ActiveGateway.GetSpiderOperationsAsync(spiderId, version, ct).ConfigureAwait(false);
     }
 
     public async Task<RuntimeSpiderVersionControlResultDto> ControlSpiderVersionAsync(
@@ -247,11 +775,12 @@ public sealed class SpiderArtifactService(
         PlatformAuthorization.EnsurePermission(actor, PlatformPermission.SpidersDeploy);
 
         IReadOnlyList<SpiderArtifactRegistration> allArtifacts = await repository
-            .ListSpiderArtifactsAsync(null, ct)
+            .ListSpiderArtifactsForRuntimeAsync(PlatformRuntimeContext.CurrentRuntimeId, null, ct)
             .ConfigureAwait(false);
         SpiderArtifactRegistration? matched = allArtifacts.FirstOrDefault(r =>
             (string.Equals(r.PackageId, spiderId, StringComparison.Ordinal) ||
-             string.Equals(r.SpiderId, spiderId, StringComparison.Ordinal)) &&
+             string.Equals(r.SpiderId, spiderId, StringComparison.Ordinal) ||
+             (r.SpiderIds is not null && r.SpiderIds.Contains(spiderId, StringComparer.Ordinal))) &&
             string.Equals(r.Version, version, StringComparison.Ordinal));
 
         if (matched is null && !actor.IsPlatformAdmin)
@@ -266,7 +795,7 @@ public sealed class SpiderArtifactService(
             throw new PlatformForbiddenException($"Spider '{spiderId}' version '{version}' belongs to another tenant.");
         }
 
-        RuntimeSpiderVersionControlResultDto result = await runtimeGateway.ControlSpiderVersionAsync(
+        RuntimeSpiderVersionControlResultDto result = await ActiveGateway.ControlSpiderVersionAsync(
             spiderId,
             version,
             action,
@@ -287,6 +816,8 @@ public sealed class SpiderArtifactService(
                 ct).ConfigureAwait(false);
         }
 
+        shortCache?.Invalidate(PlatformRuntimeContext.CurrentRuntimeId, matched?.TenantId);
+
         string auditTenantId = matched?.TenantId ?? actor.TenantId;
         await PlatformAuthorization.WriteAuditAsync(
             repository,
@@ -299,6 +830,37 @@ public sealed class SpiderArtifactService(
             ct: ct).ConfigureAwait(false);
 
         return result;
+    }
+
+    private static async Task<FrozenPackageInfo> InspectAndFreezeStreamOrThrowAsync(
+        Stream packageStream,
+        string fileName,
+        CancellationToken ct)
+    {
+        string stagingDir = Path.Combine(Path.GetTempPath(), $"maguire_plat_pkg_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(stagingDir);
+        string frozenArchivePath = Path.Combine(stagingDir, "package.spider");
+        string safeLabel = string.IsNullOrWhiteSpace(fileName) ? "upload.spider" : Path.GetFileName(fileName);
+
+        try
+        {
+            await using (FileStream dst = new(frozenArchivePath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                await CopyBoundedAsync(packageStream, dst, MaxPackageUncompressedBytes, safeLabel, ct).ConfigureAwait(false);
+            }
+
+            return InspectFrozenArchive(stagingDir, frozenArchivePath);
+        }
+        catch (PlatformValidationException)
+        {
+            TryDeleteDirectory(stagingDir);
+            throw;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or JsonException)
+        {
+            TryDeleteDirectory(stagingDir);
+            throw new PlatformValidationException($"Invalid or unreadable spider package '{safeLabel}': {ex.Message}");
+        }
     }
 
     private static async Task<FrozenPackageInfo> InspectAndFreezeImmutablePackageOrThrowAsync(
@@ -516,12 +1078,12 @@ public sealed class SpiderArtifactService(
             throw new PlatformValidationException("Spider package is missing required 'spider.json' manifest.");
         }
 
-        (string packageId, string version, string[] spiderIds) = ParseAndValidateManifest(manifestBytes);
+        (string packageId, string version, string sdkVersion, string[] spiderIds) = ParseAndValidateManifest(manifestBytes);
         string contentHash = $"sha256:{Convert.ToHexStringLower(hasher.GetHashAndReset())}";
-        return new FrozenPackageInfo(stagingDir, frozenArchivePath, packageId, version, contentHash, spiderIds);
+        return new FrozenPackageInfo(stagingDir, frozenArchivePath, packageId, version, contentHash, sdkVersion, spiderIds, entries.Count, totalBytes);
     }
 
-    private static (string PackageId, string Version, string[] SpiderIds) ParseAndValidateManifest(byte[] utf8Bytes)
+    private static (string PackageId, string Version, string SdkVersion, string[] SpiderIds) ParseAndValidateManifest(byte[] utf8Bytes)
     {
         ReadOnlySpan<byte> span = utf8Bytes;
         if (span.Length >= 3 && span[0] == 0xEF && span[1] == 0xBB && span[2] == 0xBF)
@@ -542,6 +1104,9 @@ public sealed class SpiderArtifactService(
         string? ver = root.TryGetProperty("version", out JsonElement verEl) && verEl.ValueKind == JsonValueKind.String
             ? verEl.GetString()?.Trim()
             : null;
+        string sdkVer = root.TryGetProperty("sdkVersion", out JsonElement sdkEl) && sdkEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(sdkEl.GetString())
+            ? sdkEl.GetString()!.Trim()
+            : "unknown";
 
         if (string.IsNullOrWhiteSpace(pkg) || string.IsNullOrWhiteSpace(ver))
         {
@@ -577,7 +1142,7 @@ public sealed class SpiderArtifactService(
             throw new PlatformValidationException("spider.json 'spiders' must contain at least one spider declaration.");
         }
 
-        return (pkg, ver, spiderIds.ToArray());
+        return (pkg, ver, sdkVer, spiderIds.ToArray());
     }
 
     private static bool IsIncompleteMarker(string fileName) =>
@@ -628,6 +1193,11 @@ public sealed class SpiderArtifactService(
             }
         }
     }
+
+    private static string BuildArtifactId(string runtimeId, string packageId, string version) =>
+        string.IsNullOrWhiteSpace(runtimeId) || string.Equals(runtimeId, "default", StringComparison.Ordinal)
+            ? $"{packageId}@{version}"
+            : $"{runtimeId}::{packageId}@{version}";
 
     private static string EnsureTrailingSeparator(string path) =>
         path.EndsWith(Path.DirectorySeparatorChar) ? path : path + Path.DirectorySeparatorChar;

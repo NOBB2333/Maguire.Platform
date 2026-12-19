@@ -26,4 +26,10 @@ public sealed class PlatformServerSettings
     public bool PrintReadyJson { get; init; }
     public IReadOnlyList<PlatformSeedUserConfig> SeedUsers { get; init; } = [];
     public IReadOnlyDictionary<string, string> DataSourceSecrets { get; init; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+    public bool EcommerceEnabled { get; init; }
+    public string? SharedPackagesDirectory { get; init; }
+    public bool MetricSamplingEnabled { get; init; } = true;
+    public int MetricSamplingIntervalSeconds { get; init; } = 60;
+    public int MetricRetentionDays { get; init; } = 14;
+    public int ShortCacheTtlSeconds { get; init; } = 5;
 }
