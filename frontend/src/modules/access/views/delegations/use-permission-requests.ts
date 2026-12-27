@@ -1,0 +1,325 @@
+/*
+ * Copyright (c) 2021-Present XiHanFun and contributors.
+ * Licensed under the MIT License. See LICENSE in the project root for license information.
+ */
+
+import type { Tone } from '@xihan-ui/core'
+import type { SchemaQueryParams, SchemaResource } from '~/components'
+import type { FieldProblems } from '~/composables'
+import type { components, PageQueryMapping, RequestOf } from '~/contracts'
+import { reactive, ref } from 'vue'
+import { exportCenter, permissionRequests as requestsApi, toPageRequest, toSchemaPageResult } from '~/contracts'
+import { throwOnFailed } from '~/request'
+import { formatDate } from '~/utils'
+
+/** 一条授权申请（列表、详情与审批单据同一形态） */
+export type PermissionRequestRow = components['schemas']['PermissionRequestResponse']
+export type PermissionRequestStatus = PermissionRequestRow['status']
+export type RequestTargetKind = 'role' | 'permission'
+/** 手工处理只能置为已驳回或已撤回（审批通过必须走流程） */
+export type CloseStatus = Extract<PermissionRequestStatus, 'Rejected' | 'Withdrawn'>
+
+type Translate = (key: string, named?: Record<string, unknown>) => string
+
+/** 组合框候选：value 一律是字符串 */
+export interface RequestOption {
+  value: string
+  label: string
+  description?: string
+}
+
+/** 发起 / 修改重提的表单：时间是日期选择器的毫秒时间戳 */
+export interface PermissionRequestForm {
+  targetKind: RequestTargetKind
+  roleId: string
+  permissionCode: string
+  expectedEffectiveAt: null | number
+  expectedExpiresAt: null | number
+  reason: string
+  remark: string
+}
+
+/** 发起申请时的缺省值 */
+function emptyForm(): PermissionRequestForm {
+  return {
+    targetKind: 'role',
+    roleId: '',
+    permissionCode: '',
+    expectedEffectiveAt: null,
+    expectedExpiresAt: null,
+    reason: '',
+    remark: '',
+  }
+}
+
+/** ISO 时间 → 日期选择器的毫秒时间戳；没有为 null */
+function toMillis(value?: null | string): null | number {
+  return value
+    ? new Date(value).getTime()
+    : null
+}
+
+/** 日期选择器的毫秒时间戳 → ISO 时间；没选为 null */
+function toIso(value: null | number): null | string {
+  return value === null
+    ? null
+    : new Date(value).toISOString()
+}
+
+/** 状态标签：枚举值是契约字面量，文案键静态写出以便 i18n 门禁核对 */
+export function requestStatusLabel(t: Translate, status: PermissionRequestStatus): string {
+  switch (status) {
+    case 'Approved': return t('access.permission_requests.statuses.approved')
+    case 'Rejected': return t('access.permission_requests.statuses.rejected')
+    case 'Withdrawn': return t('access.permission_requests.statuses.withdrawn')
+    default: return t('access.permission_requests.statuses.pending')
+  }
+}
+
+/** 状态色调：待审批黄、已批准绿、已驳回红、已撤回中性 */
+export const REQUEST_STATUS_TONE: Record<PermissionRequestStatus, Tone> = {
+  Pending: 'warning',
+  Approved: 'success',
+  Rejected: 'danger',
+  Withdrawn: 'neutral',
+}
+
+/** 「{from} 至 {to}」：两头都可以不填 */
+export function expectedValidity(t: Translate, row: Pick<PermissionRequestRow, 'expectedEffectiveAt' | 'expectedExpiresAt'>): string {
+  return t('access.permission_requests.validity_range', {
+    from: row.expectedEffectiveAt
+      ? formatDate(row.expectedEffectiveAt)
+      : '-',
+    to: row.expectedExpiresAt
+      ? formatDate(row.expectedExpiresAt)
+      : '-',
+  })
+}
+
+/** 申请的对象：角色名或权限名（二选一，后端已按界面语言给出） */
+export function requestTarget(row: Pick<PermissionRequestRow, 'permissionCode' | 'permissionName' | 'roleCode' | 'roleId' | 'roleName'>): string {
+  const parts: string[] = []
+  if (row.roleId)
+    parts.push(row.roleName ?? row.roleCode ?? row.roleId)
+  if (row.permissionCode)
+    parts.push(row.permissionName ?? row.permissionCode)
+  return parts.join(' / ') || '-'
+}
+
+/** 确认框里的申请名：申请人 · 申请的对象 */
+export function requestName(row: PermissionRequestRow): string {
+  return `${row.requestUserName ?? row.requestUserId} · ${requestTarget(row)}`
+}
+
+/** 是不是本人提交、还在待审批的申请 */
+function isOwnPending(row: Pick<PermissionRequestRow, 'requestUserId' | 'status'>, me: null | string): boolean {
+  return row.status === 'Pending' && !!me && row.requestUserId === me
+}
+
+/** 撤回：申请人撤回自己待审批的申请 */
+export function canWithdraw(row: Pick<PermissionRequestRow, 'requestUserId' | 'status'>, me: null | string): boolean {
+  return isOwnPending(row, me)
+}
+
+/** 修改重提：申请人改自己待审批的申请并重新发起审批 */
+export function canResubmit(row: Pick<PermissionRequestRow, 'requestUserId' | 'status'>, me: null | string): boolean {
+  return isOwnPending(row, me)
+}
+
+/** 手工驳回 / 撤回：管理员处理别人待审批的申请（不能处理自己的） */
+export function canClose(row: Pick<PermissionRequestRow, 'requestUserId' | 'status'>, me: null | string): boolean {
+  return row.status === 'Pending' && !!me && row.requestUserId !== me
+}
+
+/** 查看审批：审批启用且发起过流程 */
+export function canTrace(row: Pick<PermissionRequestRow, 'approvalEnabled' | 'workflowInstanceId'>): boolean {
+  return row.approvalEnabled && !!row.workflowInstanceId
+}
+
+/** 提交前要校验的字段 */
+export type PermissionRequestField = 'permissionCode' | 'reason' | 'roleId'
+
+/** 申请表单的全部问题，字段名 → 文案；申请对象只看选中的那一种 */
+export function permissionRequestProblems(t: Translate, form: PermissionRequestForm): FieldProblems<PermissionRequestField> {
+  return {
+    roleId: form.targetKind === 'role' && !form.roleId && t('access.permission_requests.msg_role_required'),
+    permissionCode: form.targetKind === 'permission' && !form.permissionCode && t('access.permission_requests.msg_permission_required'),
+    reason: !form.reason.trim() && t('access.permission_requests.msg_reason_required'),
+  }
+}
+
+/** 表单 → 提交请求：只带当前申请类型的对象，时间换成 ISO，空备注不传 */
+export function toCreateRequest(form: PermissionRequestForm): RequestOf<'permission-requests.create'> {
+  return {
+    roleId: form.targetKind === 'role'
+      ? form.roleId
+      : null,
+    permissionCode: form.targetKind === 'permission'
+      ? form.permissionCode
+      : null,
+    reason: form.reason.trim(),
+    expectedEffectiveAt: toIso(form.expectedEffectiveAt),
+    expectedExpiresAt: toIso(form.expectedExpiresAt),
+    remark: form.remark.trim() || null,
+  }
+}
+
+/** 表单 → 修改重提请求 */
+export function toUpdateRequest(id: string, form: PermissionRequestForm): RequestOf<'permission-requests.update'> {
+  return {
+    id,
+    ...toCreateRequest(form),
+  }
+}
+
+/** 申请 → 表单（修改重提时回填；申请类型按申请里有的对象取，角色优先） */
+export function toForm(row: PermissionRequestRow): PermissionRequestForm {
+  return {
+    targetKind: row.roleId ? 'role' : 'permission',
+    roleId: row.roleId ?? '',
+    permissionCode: row.permissionCode ?? '',
+    expectedEffectiveAt: toMillis(row.expectedEffectiveAt),
+    expectedExpiresAt: toMillis(row.expectedExpiresAt),
+    reason: row.reason,
+    remark: row.remark ?? '',
+  }
+}
+
+/** 权限申请列表的筛选登记 */
+const PERMISSION_REQUEST_QUERY: PageQueryMapping = {
+  multiples: ['status'],
+}
+
+/**
+ * 权限申请的 SchemaPage 资源
+ * 作用侧为当前租户或平台；关键字匹配申请原因与备注，排序只放提交时间
+ */
+export function permissionRequestsResource(): SchemaResource<PermissionRequestRow> {
+  return {
+    page: async (params: SchemaQueryParams) => toSchemaPageResult(await requestsApi.list(toPageRequest(params, PERMISSION_REQUEST_QUERY)), params),
+    export: exportCenter('permission-requests.list', PERMISSION_REQUEST_QUERY),
+  }
+}
+
+/** 撤回自己待审批的一条申请（批量接口传单个 ID） */
+export async function withdrawPermissionRequest(id: string): Promise<void> {
+  throwOnFailed(await requestsApi.withdraw({
+    ids: [id],
+  }))
+}
+
+/**
+ * 发起申请与修改重提共用的弹窗
+ * 申请对象二选一：启用的角色，或本侧权限目录
+ * Workflow 关掉时提交返回 503 `ACCESS_UNAVAILABLE_002`，与其他失败一样原样抛给调用处提示
+ */
+export function usePermissionRequestEditor() {
+  const open = ref(false)
+  const editingId = ref<null | string>(null)
+  const form = reactive<PermissionRequestForm>(emptyForm())
+  const submitting = ref(false)
+  const roleOptions = ref<RequestOption[]>([])
+  const permissionOptions = ref<RequestOption[]>([])
+  const targetLoading = ref(false)
+
+  /**
+   * 打开弹窗时取一次候选：本侧启用的角色与可授予的权限
+   * 走申请自己的候选操作，申请人不必能读角色列表与权限目录
+   */
+  async function loadTargets() {
+    targetLoading.value = true
+    try {
+      const candidates = await requestsApi.candidates({})
+      roleOptions.value = candidates.roles.map(role => ({ value: role.id, label: role.name, description: role.code }))
+      permissionOptions.value = candidates.permissions.map(item => ({ value: item.code, label: item.displayName, description: item.code }))
+    }
+    finally {
+      targetLoading.value = false
+    }
+  }
+
+  /** 打开弹窗：不带申请即发起，带申请即修改重提（回填原内容） */
+  function start(row?: PermissionRequestRow) {
+    Object.assign(form, row
+      ? toForm(row)
+      : emptyForm())
+    editingId.value = row?.id ?? null
+    open.value = true
+    return loadTargets()
+  }
+
+  /** 提交成功即关闭弹窗；失败原样抛出，由调用处提示 */
+  async function submit(): Promise<void> {
+    submitting.value = true
+    try {
+      // 有编辑中的申请就是修改重提，否则是新申请
+      if (editingId.value)
+        await requestsApi.update(toUpdateRequest(editingId.value, form))
+      else
+        await requestsApi.create(toCreateRequest(form))
+      open.value = false
+    }
+    finally {
+      submitting.value = false
+    }
+  }
+
+  return {
+    open,
+    editingId,
+    form,
+    submitting,
+    roleOptions,
+    permissionOptions,
+    targetLoading,
+    start,
+    submit,
+  }
+}
+
+/** 手工驳回 / 撤回的弹窗；备注也是流程的取消原因 */
+export function usePermissionRequestCloser() {
+  const open = ref(false)
+  const target = ref<null | PermissionRequestRow>(null)
+  const status = ref<CloseStatus>('Rejected')
+  const remark = ref('')
+  const submitting = ref(false)
+
+  /** 打开处理弹窗，缺省选「驳回」 */
+  function start(row: PermissionRequestRow) {
+    target.value = row
+    status.value = 'Rejected'
+    remark.value = ''
+    open.value = true
+  }
+
+  /** 处理成功即关闭弹窗、返回 true；没有目标返回 false；失败原样抛出，由调用处提示 */
+  async function submit(): Promise<boolean> {
+    if (!target.value)
+      return false
+    submitting.value = true
+    try {
+      // 批量操作传单个 ID，没处理成的在 failed 里，抛给调用处提示
+      throwOnFailed(await requestsApi.setStatus({
+        ids: [target.value.id],
+        status: status.value,
+        remark: remark.value.trim() || null,
+      }))
+      open.value = false
+      return true
+    }
+    finally {
+      submitting.value = false
+    }
+  }
+
+  return {
+    open,
+    target,
+    status,
+    remark,
+    submitting,
+    start,
+    submit,
+  }
+}

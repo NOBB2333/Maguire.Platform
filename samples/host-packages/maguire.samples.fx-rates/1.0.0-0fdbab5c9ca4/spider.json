@@ -1,0 +1,36 @@
+{
+  "manifestVersion": 1,
+  "packageId": "maguire.samples.fx-rates",
+  "version": "1.0.0",
+  "sdkVersion": "1.1.0",
+  "runtime": "managed",
+  "entryAssembly": "Maguire.Spiders.FxRates.dll",
+  "entryType": "Maguire.Sdk.Generated.GeneratedSpiderPackageRegistration_Maguire_Spiders_FxRates",
+  "spiders": [
+    {
+      "id": "fx-rates",
+      "operations": [
+        "rates.latest",
+        "rates.pair"
+      ]
+    }
+  ],
+  "capabilities": [
+    "http"
+  ],
+  "configurationSchema": "schemas/config.json",
+  "operationMetadata": [
+    {
+      "operationId": "rates.latest",
+      "isOpenApi": true,
+      "isRetryable": true,
+      "spiderId": "fx-rates"
+    },
+    {
+      "operationId": "rates.pair",
+      "isOpenApi": true,
+      "isRetryable": true,
+      "spiderId": "fx-rates"
+    }
+  ]
+}

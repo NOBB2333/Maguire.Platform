@@ -1,0 +1,70 @@
+/*
+ * Copyright (c) 2021-Present XiHanFun and contributors.
+ * Licensed under the MIT License. See LICENSE in the project root for license information.
+ */
+
+/*
+ * 样式总入口，只由 main.ts 导入，@tailwindcss/vite 处理整张依赖图
+ *
+ * 层序在这里一次定死：CSS 层序按首次出现排定，@xihan-ui/styles 与 Tailwind 各自再声明的层只是复述
+ * utilities 排在 xihan.components 之后：页面常给组件库部件补 w-full、shrink-0 这类工具类，工具类要压得住皮肤
+ * xihan.overrides 垫底，只放令牌改写与皮肤补丁，不与工具类争抢
+ * 组件的 <style scoped> 不进层，压得住全部层，是页面级微调的出口
+ */
+@layer xihan.reset, xihan.tokens, xihan.motion, xihan.components, theme, base, components, utilities,
+  xihan.overrides;
+
+/* 应用配色令牌，Tailwind 主题与令牌桥都引用它 */
+@import '../../packages/design/variables.css';
+
+/* XiHan.UI 皮肤：reset、令牌与全部组件样式 */
+@import '@xihan-ui/styles';
+
+/* Tailwind 只引主题与工具类，基础重置由 XiHan.UI 的 xihan.reset 层负责 */
+@import 'tailwindcss/theme.css' layer(theme);
+@import 'tailwindcss/utilities.css' layer(utilities);
+
+@import '../../packages/design/global.css';
+@import '../../packages/design/motion.css';
+@import '../../packages/design/transition.css';
+@import '../../packages/design/scrollbar.css';
+@import '../../packages/design/ui.css';
+/* 令牌桥把 --xh-* 改写到应用配色与圆角上，须排在皮肤之后 */
+@import '../../packages/design/xihan-ui.css';
+@import './admin-page.css';
+
+/*
+ * 页面用到的主题色与排版工具类（bg-card、text-muted-foreground、text-fg-danger、text-caption…）
+ * inline：工具类在使用处直接解析取值，嵌套的 .dark 与 [data-theme] 容器随之切换；只列页面实际用到的项
+ */
+@theme inline {
+  --color-border: hsl(var(--border));
+  --color-background: hsl(var(--background));
+  --color-foreground: hsl(var(--foreground));
+  --color-overlay: hsl(var(--overlay));
+  --color-sidebar: hsl(var(--sidebar));
+  --color-header: hsl(var(--header));
+  --color-card: hsl(var(--card));
+  --color-card-foreground: hsl(var(--card-foreground));
+  --color-muted: hsl(var(--muted));
+  --color-muted-foreground: hsl(var(--muted-foreground));
+  --color-accent: hsl(var(--accent));
+  --color-primary: hsl(var(--primary));
+  --color-primary-foreground: hsl(var(--primary-foreground));
+  --color-destructive: hsl(var(--destructive));
+
+  --color-fg: var(--xh-fg-default);
+  --color-fg-muted: var(--xh-fg-muted);
+  --color-fg-danger: var(--xh-fg-danger);
+
+  --text-caption: var(--xh-text-caption-size);
+  --text-secondary: var(--xh-text-secondary-size);
+  --text-body: var(--xh-text-body-size);
+}
+
+/* 暗色按 class 切换，匹配 .dark 容器及其后代 */
+@custom-variant dark (&:where(.dark, .dark *));
+
+@source '../../src';
+@source '../../packages';
+@source '../../index.html';

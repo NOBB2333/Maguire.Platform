@@ -1,0 +1,36 @@
+{
+  "hubs": [
+    {
+      "path": "/hubs/chat",
+      "methods": [
+        "ChatAssistantCompleted",
+        "ChatAssistantDelta",
+        "ChatCallChanged",
+        "ChatCallSignal",
+        "ChatConversationChanged",
+        "ChatMessageEdited",
+        "ChatMessageRecalled",
+        "ChatPresenceChanged",
+        "ChatReactionChanged",
+        "ChatReadPositionChanged",
+        "ChatTyping",
+        "ReceiveChatMessage"
+      ],
+      "invocations": [
+        "CallSignal",
+        "JoinConversation",
+        "LeaveConversation",
+        "Typing"
+      ]
+    },
+    {
+      "path": "/hubs/notification",
+      "methods": [
+        "ForceLogout",
+        "ReceiveNotification",
+        "TaskProgress",
+        "UserSettingChanged"
+      ]
+    }
+  ]
+}

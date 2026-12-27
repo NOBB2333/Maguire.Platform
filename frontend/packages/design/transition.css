@@ -1,0 +1,101 @@
+/*
+ * Copyright (c) 2021-Present XiHanFun and contributors.
+ * Licensed under the MIT License. See LICENSE in the project root for license information.
+ */
+
+/*
+ * 页面自绘的过渡
+ *
+ * 路由切换动画不走 CSS 类：类式过渡要在页面根上增删 class，会惊动页内浮层的 Portal 视觉环境桥，
+ * 改由 layouts/basic/core/page-motion.ts 以 WAAPI 逐帧播放
+ */
+
+/*
+ * 主题切换的扩散动画（ViewTransition）
+ *
+ * 亮色时新层在上、由中心扩散覆盖；暗色时旧层在上、收缩消退
+ */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+::view-transition-old(root),
+html.dark::view-transition-new(root) {
+  z-index: 1;
+}
+
+::view-transition-new(root),
+html.dark::view-transition-old(root) {
+  z-index: 2147483646;
+}
+
+/*
+ * backdrop-filter 自成 GPU 合成层，部分 Chrome 版本会浮到 ViewTransition 伪元素之上挡住动画
+ * 过渡期间 html 带 :active-view-transition，这段时间停掉全部 backdrop-filter
+ */
+html:active-view-transition *,
+html:active-view-transition *::before,
+html:active-view-transition *::after {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+/*
+ * 图标换形：同一颗按钮里两枚图标互换（明暗主题、全屏进出、侧栏开合、内容最大化）
+ *
+ * 用法：<span class="icon-swap"><Transition name="icon-swap"><Icon :key="icon" … /></Transition></span>
+ * 新旧两枚叠在同一格里同时播，旧的转走、新的从另一侧转进来，不走 out-in，中间不空一拍
+ * 旋转与缩放挂几何时长（move / nudge），减少动态效果时瞬时完成，只留淡变
+ */
+.icon-swap {
+  display: inline-grid;
+  place-items: center;
+}
+
+.icon-swap > * {
+  grid-area: 1 / 1;
+}
+
+.icon-swap-enter-active {
+  transition:
+    opacity var(--xh-motion-duration-enter) var(--xh-motion-ease-enter),
+    rotate var(--xh-motion-duration-move) var(--xh-motion-ease-enter-strong),
+    scale var(--xh-motion-duration-move) var(--xh-motion-ease-enter-strong);
+}
+
+.icon-swap-leave-active {
+  transition:
+    opacity var(--xh-motion-duration-exit) var(--xh-motion-ease-exit),
+    rotate var(--xh-motion-duration-nudge) var(--xh-motion-ease-exit),
+    scale var(--xh-motion-duration-nudge) var(--xh-motion-ease-exit);
+}
+
+.icon-swap-enter-from {
+  opacity: 0;
+  rotate: -90deg;
+  scale: 0.5;
+}
+
+.icon-swap-leave-to {
+  opacity: 0;
+  rotate: 90deg;
+  scale: 0.5;
+}
+
+/*
+ * 应用自己的成块内容到达（数据回来后出现的面板、看板、浮条）：淡入并上移一点落定
+ * .app-arrive 挂载时播一次；<Transition name="app-arrive"> 进场时播、离场即撤；.app-fade 只淡入不位移
+ * 关键帧取组件库的共享关键帧（family/motion.css），节奏与组件库空态入场一致；位移幅度令牌在减弱动效下归零
+ * 组件库部件自带的动画（空态、对话框、浮层等）不再叠加
+ */
+.app-arrive,
+.app-arrive-enter-active {
+  animation: xh-rise-in var(--xh-motion-duration-enter) var(--xh-motion-ease-enter-strong) backwards;
+}
+
+.app-fade,
+.app-fade-enter-active {
+  animation: xh-fade-in var(--xh-motion-duration-enter) var(--xh-motion-ease-enter) backwards;
+}

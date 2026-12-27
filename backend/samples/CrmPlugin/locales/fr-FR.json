@@ -1,0 +1,26 @@
+{
+  "crm": {
+    "customers": {
+      "title": "Clients",
+      "name": "Nom",
+      "email": "E-mail",
+      "email_help": "Facultatif ; l’adresse à laquelle joindre le client."
+    },
+    "board": {
+      "title": "Tableau des clients",
+      "summary": "{total} clients, dont {reachable} joignables par e-mail",
+      "refresh": "Actualiser",
+      "empty": "Aucun client pour l’instant",
+      "no_email": "Pas d’e-mail"
+    },
+    "discounts": {
+      "title": "Demandes de remise",
+      "business_name": "Demande de remise",
+      "customer": "Client",
+      "percent": "Remise (%)",
+      "percent_help": "Entre 1 et 50 ; la soumettre lance une approbation par un administrateur.",
+      "status": "Statut",
+      "form_title": "Demande de remise"
+    }
+  }
+}

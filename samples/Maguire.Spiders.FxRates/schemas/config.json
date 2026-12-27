@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "baseCurrency": { "type": "string", "default": "USD", "description": "Base ISO-4217 currency code" },
+    "symbols": { "type": "string", "default": "CNY,EUR,JPY,GBP,HKD,SGD,AUD", "description": "Comma-separated target currency codes" },
+    "quoteCurrency": { "type": "string", "default": "CNY", "description": "Target currency for pair lookup" }
+  }
+}

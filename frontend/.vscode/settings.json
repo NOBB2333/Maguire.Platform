@@ -1,0 +1,7 @@
+{
+  "i18n-ally.localesPaths": [
+    "packages/locales",
+    "packages/locales/langs",
+    "src/modules/identity/locales"
+  ]
+}

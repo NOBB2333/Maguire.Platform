@@ -1,0 +1,510 @@
+<!doctype html>
+<!--
+  XiHan.BasicApp 架构图源文件
+
+  导出为 assets/architecture_cn.png（中文）与 assets/architecture.png（英文）。改架构时只改下面 DATA 里的内容，再重新导出两张 PNG。
+  文档站「系统概述」的整体架构图是组件 docs/.vitepress/theme/diagrams/StartArchitectureDiagram.vue，分层图是同目录的 ArchTierDiagram.vue，能力包或依赖有变化时一起改。
+
+  预览：浏览器直接打开本文件；地址后加 ?lang=en 切换英文。
+  导出（Chrome / Edge）：
+    1. 打开 DevTools，切到设备工具栏（Ctrl+Shift+M），尺寸设为 Responsive，宽 1760，DPR 设为 2
+    2. Ctrl+Shift+P 输入 “Capture full size screenshot” 回车
+    3. 中文存为 assets/architecture_cn.png，?lang=en 存为 assets/architecture.png
+-->
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=1760" />
+    <title>XiHan.BasicApp 架构</title>
+    <style>
+      :root {
+        --bg: #f4f6fa;
+        --card: #ffffff;
+        --line: #e2e7ef;
+        --text: #1e2533;
+        --muted: #5f6b7d;
+        --faint: #8a95a6;
+        --fe: #22936b;
+        --fe-tint: #e9f6f0;
+        --fe-soft: #f5fbf8;
+        --fe-line: #bfe3d3;
+        --fe-dash: #8fd0b4;
+        --be: #5b3fd1;
+        --be-tint: #efebfc;
+        --be-soft: #f8f6fe;
+        --be-line: #d3c9f6;
+        --be-dash: #b4a4f0;
+        --link: #2f6fe0;
+        --build: #b26a00;
+        --infra: #eef1f6;
+      }
+      * { box-sizing: border-box; margin: 0; }
+      body { width: 1760px; background: var(--bg); color: var(--text); font: 14px/1.45 "Microsoft YaHei UI", "PingFang SC", "Segoe UI", sans-serif; padding: 40px 44px 36px; }
+      code, .mono { font-family: "Cascadia Code", Consolas, "Microsoft YaHei UI", monospace; }
+
+      .title { display: flex; align-items: baseline; gap: 16px; margin-bottom: 22px; }
+      .title h1 { font-size: 30px; letter-spacing: 0.2px; }
+      .title p { color: var(--muted); font-size: 15px; }
+
+      /* 四列：层标签 · 前端 · 通道 · 后端 */
+      .clients, .cols { display: grid; grid-template-columns: 96px 1fr 184px 1.24fr; gap: 14px; }
+      .clients { margin-bottom: 10px; }
+      .cols { align-items: stretch; }
+      .side-label { border-radius: 12px; background: var(--card); border: 1px solid var(--line); display: flex; align-items: center; justify-content: center; text-align: center; font-weight: 700; color: var(--muted); padding: 8px; }
+      .clients .side-label { background: transparent; border: 0; }
+      .client-group { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+      .client { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 16px; display: flex; flex-direction: column; gap: 2px; position: relative; }
+      .client b { font-size: 15px; }
+      .client span { color: var(--muted); font-size: 13px; }
+      .client.fe { border-top: 3px solid var(--fe); }
+      .client.be { border-top: 3px solid var(--be); }
+      .client::after { content: ""; position: absolute; left: 50%; bottom: -12px; width: 2px; height: 10px; background: var(--faint); }
+
+      .col-head { padding: 10px 16px; border-radius: 12px; color: #fff; display: flex; align-items: baseline; gap: 12px; }
+      .col-head b { font-size: 18px; }
+      .col-head span { opacity: 0.88; font-size: 14px; }
+      .col-head.fe { background: var(--fe); }
+      .col-head.be { background: var(--be); }
+      .col-head.mid { background: transparent; color: var(--link); justify-content: center; font-weight: 700; }
+      .layer-label { border-radius: 12px; background: var(--card); border: 1px solid var(--line); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; text-align: center; padding: 8px; }
+      .layer-label b { font-size: 16px; }
+      html[lang="zh-CN"] .layer-label b { writing-mode: vertical-rl; letter-spacing: 6px; }
+      .layer-label span { font-size: 12px; color: var(--faint); }
+      .cell { display: flex; flex-direction: column; gap: 10px; }
+
+      .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+      .card.fe { border-color: var(--fe-line); }
+      .card.be { border-color: var(--be-line); }
+      .card.base.fe { background: var(--fe-soft); }
+      .card.base.be { background: var(--be-soft); }
+      .card-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+      .card-head code { font-size: 16px; font-weight: 700; }
+      .card.fe .card-head code, .card.fe .card-head b { color: var(--fe); }
+      .card.be .card-head code, .card.be .card-head b { color: var(--be); }
+      .card-head span { color: var(--muted); font-size: 13px; }
+      .card-head.big b { font-size: 20px; }
+
+      .rows { display: flex; flex-direction: column; gap: 6px; }
+      .kv { display: grid; grid-template-columns: 78px 1fr; gap: 10px; align-items: baseline; }
+      .kv code { color: var(--fe); font-weight: 600; }
+      .kv span { font-size: 13px; }
+      .sub { border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+      .sub-head { display: flex; align-items: center; gap: 10px; }
+      .sub-head code { font-weight: 700; color: var(--fe); }
+      .solid.fe { background: var(--fe-soft); border: 1px solid var(--fe-line); }
+      .dashed { border: 1.5px dashed; }
+      .dashed.fe { border-color: var(--fe-dash); background: var(--fe-soft); }
+      .dashed.be { border-color: var(--be-dash); background: var(--be-soft); }
+      .tag { font-size: 11.5px; padding: 1px 8px; border-radius: 999px; }
+      .fe .tag { background: var(--fe-tint); color: var(--fe); }
+      .be .tag { background: var(--be-tint); color: var(--be); }
+
+      .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+      .chip { font-size: 12.5px; padding: 3px 9px; border-radius: 6px; background: #f1f4f8; border: 1px solid transparent; white-space: nowrap; }
+      .fe .chip { background: var(--fe-tint); }
+      .be .chip { background: var(--be-tint); }
+      .chip.lib { background: #ffffff; border-color: var(--line); color: var(--muted); }
+      .fe .chip.on { background: var(--fe); color: #fff; }
+      .be .chip.on { background: var(--be); color: #fff; }
+      .chip.off { background: #ffffff; color: var(--faint); }
+      .fe .chip.off { background: #ffffff; border-color: var(--fe-line); }
+      .be .chip.off { background: #ffffff; border-color: var(--be-line); }
+
+      .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+      .mini { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; gap: 2px; background: #fff; }
+      .mini code { color: var(--fe); font-weight: 600; font-size: 13px; }
+      .mini span { color: var(--muted); font-size: 12.5px; }
+      .mini.gen { border-color: var(--build); }
+      .mini.gen code { color: var(--build); }
+
+      .ui-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+      .ui-group { background: #fff; border: 1px solid var(--fe-line); border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
+      .ui-name { display: flex; align-items: baseline; gap: 8px; }
+      .ui-name code { font-weight: 700; color: var(--fe); }
+      .ui-name span { font-size: 12px; color: var(--faint); }
+      .legend-inline { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+      .legend-inline .chip { margin-left: 8px; }
+      .designers-head { padding-top: 10px; border-top: 1px dashed var(--fe-line); }
+      .stack { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 10px; border-top: 1px dashed var(--line); }
+
+      .bar { border-radius: 12px; padding: 10px 16px; display: flex; align-items: baseline; gap: 14px; background: var(--be); }
+      .bar code { color: #fff; font-weight: 700; font-size: 15px; white-space: nowrap; }
+      .bar span { color: #fff; opacity: 0.9; font-size: 13px; }
+      .mods-head { margin: -2px 0 -4px; }
+      .mods { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+      .mod { border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; gap: 2px; }
+      .mod code { color: var(--be); font-weight: 700; font-size: 13.5px; }
+      .mod span { font-size: 12.5px; color: var(--muted); }
+      .tier { display: grid; gap: 8px; }
+      .tier.c2 { grid-template-columns: repeat(2, 1fr); }
+      .tier.c4 { grid-template-columns: repeat(4, 1fr); }
+      .pkg { position: relative; border: 1px solid var(--be-line); border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; gap: 2px; background: #fff; }
+      .pkg code { color: var(--be); font-weight: 600; font-size: 13px; }
+      .pkg span { color: var(--muted); font-size: 12.5px; }
+      .tier.c4 .pkg:last-child:nth-child(4n + 3) { grid-column: span 2; }
+      .tier.chain { gap: 20px; }
+      .tier.chain .pkg + .pkg::before { content: "→"; position: absolute; left: -18px; top: 50%; translate: 0 -50%; width: 14px; text-align: center; color: var(--be); font-weight: 700; }
+      .tier-name { font-size: 15px; }
+
+      .pipe { display: flex; flex-direction: column; gap: 8px; border: 1px solid var(--be-line); border-radius: 10px; padding: 9px 12px; background: #fff; }
+      .pipe-head { display: flex; align-items: baseline; gap: 10px; }
+      .pipe-head b { color: var(--be); font-size: 13.5px; }
+      .pipe-head span { color: var(--muted); font-size: 12.5px; }
+      .stages { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 3px; }
+      .stages i { font-style: normal; color: var(--faint); font-size: 12px; }
+      .stages .chip { padding: 3px 7px; font-size: 12px; }
+
+      .fw { display: flex; flex-direction: column; gap: 7px; }
+      .fw-row { display: grid; grid-template-columns: 74px 1fr; gap: 10px; align-items: start; }
+      .fw-row b { font-size: 13px; color: var(--be); padding-top: 3px; }
+
+      .mid { display: flex; flex-direction: column; justify-content: center; gap: 22px; }
+      .link { display: flex; flex-direction: column; gap: 6px; }
+      .link-text { text-align: center; display: flex; flex-direction: column; }
+      .link-text b { font-size: 13.5px; color: var(--link); }
+      .link-text span { font-size: 12px; color: var(--muted); }
+      .arrow { position: relative; height: 12px; }
+      .arrow .line { position: absolute; left: 8px; right: 8px; top: 5px; height: 2px; background: var(--link); }
+      .link.dash .arrow .line { background: repeating-linear-gradient(90deg, var(--link) 0 6px, transparent 6px 11px); }
+      .arrow::before, .arrow::after { content: ""; position: absolute; top: 0; border: 6px solid transparent; }
+      .link.both .arrow::before, .link.left .arrow::before { left: -4px; border-right: 10px solid var(--link); }
+      .link.both .arrow::after, .link.right .arrow::after { right: -4px; border-left: 10px solid var(--link); }
+      .link.build .link-text b { color: var(--build); }
+      .link.build .arrow .line { background: var(--build); }
+      .link.build.left .arrow::before { border-right-color: var(--build); }
+
+      .infra { display: grid; grid-template-columns: 96px 1fr; gap: 14px; margin-top: 14px; }
+      .infra-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; }
+      .infra-item { background: var(--infra); border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; display: flex; flex-direction: column; gap: 2px; }
+      .infra-item.must { border-color: var(--be); }
+      .infra-item b { font-size: 13.5px; }
+      .infra-item em { font-style: normal; font-size: 11.5px; font-weight: 400; color: var(--be); margin-left: 6px; }
+      .infra-item span { font-size: 12.5px; color: var(--muted); }
+      .foot { margin-top: 16px; display: flex; gap: 22px; color: var(--muted); font-size: 12.5px; align-items: center; }
+      .foot i { display: inline-block; width: 26px; height: 0; vertical-align: middle; margin-right: 6px; }
+      .foot .solid { border-top: 2px solid var(--link); }
+      .foot .build { border-top: 2px solid var(--build); }
+      .foot .dash { border-top: 2px dashed var(--be); }
+      .foot .brand { margin-left: auto; color: var(--faint); }
+    </style>
+  </head>
+  <body>
+    <script>
+      // 文案写法：两种语言相同时直接写字符串，不同时写 [中文, English]
+      const DATA = {
+        title: ['XiHan.BasicApp 架构', 'XiHan.BasicApp Architecture'],
+        subtitle: ['前端 Vue + XiHan.UI · 后端 .NET + XiHan.Framework · 业务接口即操作，一份契约同时服务 HTTP、gRPC 与 MCP', 'Vue + XiHan.UI frontend · .NET + XiHan.Framework backend · every business API is an operation, one contract for HTTP, gRPC and MCP'],
+
+        clients: {
+          label: ['客户端', 'Clients'],
+          frontend: [{ name: ['浏览器', 'Browser'], note: ['PC · 平板 · 手机（小屏适配），与后端同源', 'Desktop · tablet · phone (small-screen layout), same origin as the backend'] }],
+          backend: [
+            { name: ['第三方系统', 'Third-party systems'], note: ['签名开放接口 · OAuth 2.0 / OIDC · Webhook', 'Signed OpenAPI · OAuth 2.0 / OIDC · webhooks'] },
+            { name: ['AI 客户端', 'AI clients'], note: ['MCP · 只读操作作为工具', 'MCP · read-only operations as tools'] },
+            { name: ['内部服务', 'Internal services'], note: ['gRPC · operations.proto', 'gRPC · operations.proto'] },
+          ],
+        },
+
+        heads: {
+          frontend: { name: ['前端', 'Frontend'], note: ['Vue · TypeScript · Vite · pnpm 单仓多包', 'Vue · TypeScript · Vite · pnpm monorepo'] },
+          bridge: ['通信与契约', 'Contracts'],
+          backend: { name: ['后端', 'Backend'], note: ['.NET 10 · C# · 能力包分层，只能向下依赖', '.NET 10 · C# · tiered capability packages, downward dependencies only'] },
+        },
+
+        layers: [
+          { name: ['应用层', 'App'], note: ['页面与入口', 'pages & entry'] },
+          { name: ['内核层', 'Kernel'], note: ['平台能力', 'platform'] },
+          { name: ['底座层', 'Base'], note: ['自研框架', 'own frameworks'] },
+        ],
+
+        frontend: {
+          src: {
+            name: 'frontend/src',
+            note: ['别名 @ · 业务模块与后端能力包同名，各带页面、文案与 setup.ts', 'alias @ · modules mirror the backend packages'],
+            rows: [
+              ['app', ['启动装配，向壳层注入接口实现；附加语言登记', 'Bootstrapping, API implementations injected into the shell, extra languages']],
+              ['router', ['少量静态路由，其余由后端菜单下发', 'A few static routes, the rest come from backend menus']],
+            ],
+            core: { name: 'modules', note: ['平台模块', 'Platform modules'], items: ['identity', 'tenancy', 'organization', 'access', 'settings', 'files', 'notification', 'auditing', 'maintenance', 'openplatform'] },
+            optional: { name: 'modules', note: ['可选模块', 'Optional modules'], items: ['workbench', 'workflow', 'forms', 'printing', 'reporting', 'codegeneration', 'chat', 'ai', 'plugins'] },
+          },
+          packages: {
+            name: 'frontend/packages',
+            note: ['别名 ~ · 壳层与通用能力，不反向引用 src', 'alias ~ · shell and shared capabilities, never imports src'],
+            items: [
+              ['contracts', ['由契约生成：类型、操作客户端、权限码、推送方法', 'Generated: types, operation clients, permission codes, push methods'], 'gen'],
+              ['request', ['Problem Details · 刷新令牌 · 锁屏与维护钩子', 'Problem Details · token refresh · lock and maintenance hooks']],
+              ['router', ['守卫 · 菜单转动态路由', 'Guards · menus to dynamic routes']],
+              ['layouts', ['7 种布局 · 标签栏 · 分屏 · 偏好设置', '7 layouts · tabs · split view · preferences']],
+              ['components', ['SchemaPage 列表页 · 编辑弹窗 · 公共组件', 'SchemaPage lists · edit dialogs · shared components']],
+              ['views', ['认证 · 控制中心 · 个人中心', 'Sign-in · control center · profile']],
+              ['stores', ['会话 · 权限 · 偏好 · 标签', 'Session · permissions · preferences · tabs']],
+              ['locales', ['10 种语言', '10 languages']],
+              ['files', ['秒传 · 分片 · 续传', 'Instant, chunked and resumable upload']],
+              ['designers', ['设计器共用接线 · 流程 · 表单', 'Shared designer wiring · workflow · forms']],
+              ['printing · reporting', ['打印与直打 · 报表取数与导出', 'Printing · report data and export']],
+              ['plugin-runtime · kit', ['插件页面运行时 · 构建工具', 'Plugin page runtime · build tool']],
+              ['design · iconify', ['令牌桥 · 离线图标', 'Token bridge · offline icons']],
+              ['composables · hooks', ['灵动岛 · 主题 · 快捷键', 'Dynamic island · theme · shortcuts']],
+              ['utils · types', ['工具、公共类型与常量', 'Utilities, shared types and constants']],
+            ],
+          },
+          ui: {
+            name: 'XiHan.UI',
+            note: ['框架无关的 Headless 组件库 · 设计令牌驱动', 'Framework-agnostic headless component library · token-driven'],
+            groups: [
+              { name: 'adapters', note: ['适配器', 'renderers'], pkgs: ['vue', 'web-components', '!react'] },
+              { name: 'design', note: ['外观', 'look and feel'], pkgs: ['tokens', 'styles', 'icons'] },
+              { name: 'engine', note: ['无头内核', 'headless engine'], pkgs: ['core', 'headless', 'motion', 'pointer', 'position', 'viz', 'expression'] },
+              { name: 'features', note: ['按需自选', 'opt-in'], pkgs: ['code-highlight', 'markdown', 'sound', 'backgrounds', 'xlsx', 'designer-kit', 'designer-shell', '!animations', '!chat-stream'] },
+            ],
+          },
+          designers: {
+            name: ['设计器', 'Designers'],
+            note: ['基于 XiHan.UI 的 Web Components，各自独立发布', 'Web Components built on XiHan.UI, released independently'],
+            items: [
+              ['@xihan-flow', ['流程设计器 · 流程图查看', 'Workflow designer and viewer']],
+              ['@xihan-form', ['表单设计器 · 填表渲染', 'Form designer and renderer']],
+              ['@xihan-print', ['打印设计器 · 排版运行时', 'Print designer and layout runtime']],
+              ['@xihan-report', ['报表设计器 · 报表与大屏查看', 'Report designer, report and screen viewer']],
+            ],
+          },
+          stack: ['Vue', 'TypeScript', 'Vite', 'Pinia', 'Vue Router', 'vue-i18n', 'Tailwind CSS', 'SignalR', 'Monaco', 'md-editor-v3', 'Iconify', 'Vitest', 'Playwright'],
+        },
+
+        bridge: {
+          app: [
+            { dir: 'both', kind: 'dash', name: ['可选模块', 'Optional modules'], note: ['BasicApp:Modules 同一开关', 'one BasicApp:Modules switch'] },
+            { dir: 'left', name: ['菜单 · 权限码', 'Menus · permissions'], note: ['页面登记 → 动态路由', 'page registry → dynamic routes'] },
+          ],
+          kernel: [
+            { dir: 'left', kind: 'build', name: ['契约导出', 'Contract export'], note: ['openapi.json · realtime.json → ~/contracts', 'openapi.json · realtime.json → ~/contracts'] },
+            { dir: 'both', name: 'HTTP /api', note: ['操作 · JWT · Problem Details', 'operations · JWT · Problem Details'] },
+            { dir: 'both', name: 'SignalR /hubs', note: ['通知 · 聊天与通话信令 · 任务进度 · 设置同步', 'notifications · chat and call signaling · progress · settings sync'] },
+          ],
+        },
+
+        backend: {
+          host: { name: 'XiHan.BasicApp.Host', note: ['装配能力包 · 配置 · 协议与普通端点 · 表结构升级 · 种子 · 契约导出', 'Composition · configuration · endpoints · schema upgrade · seeding · contract export'] },
+          modulesNote: ['Tier 3 可选模块 · 各有开关，关掉后操作、页面与权限码一起消失', 'Tier 3 optional modules · each has a switch that removes its operations, pages and permissions'],
+          modules: [
+            ['Workbench', ['工作台 · 各包登记的小组件', 'Dashboard · widgets registered by packages']],
+            ['Workflow', ['流程定义与实例 · 审批中心 · 效率统计', 'Definitions · instances · approvals · statistics']],
+            ['Forms', ['零代码表单 · 字段权限 · 流程单据', 'No-code forms · field permissions · records']],
+            ['Printing', ['打印模板 · 按编码解析 · 数据源', 'Print templates · resolve by code · data sources']],
+            ['Reporting', ['报表 · 数据大屏 · 按查看人取数', 'Reports · data screens · data as the viewer']],
+            ['CodeGeneration', ['表结构导入 · 前后端代码生成 · 零代码', 'Table import · full-stack generation · no-code']],
+            ['Chat', ['单聊 · 群聊 · 音视频通话 · 聊天审计', 'Direct and group chat · calls · audit']],
+            ['AI', ['提供商 · 提示词 · 知识库 · 助手', 'Providers · prompts · knowledge base · assistants']],
+            ['Plugins', ['进程外插件 · 验签 · 授予 · 升级回滚', 'Out-of-process plugins · signing · grants · rollback']],
+          ],
+          tiers: [
+            {
+              name: ['Tier 2 平台能力', 'Tier 2 Platform'],
+              note: ['同层不互相引用，经 Contracts 的接口与消息主题协作', 'No sideways references, packages collaborate through Contracts'],
+              cls: 'c4',
+              pkgs: [
+                ['Settings', ['参数 · 字典 · 编号 · 站点', 'Settings · dictionaries · numbering · site']],
+                ['Files', ['文件 · 存储 · 导出 · 导入', 'Files and storage · exports · imports']],
+                ['Notification', ['通知 · 收件箱 · 模板 · 邮件 · 短信 · 机器人', 'Notices · inbox · templates · email, SMS, bots']],
+                ['Auditing', ['日志 · 链路追踪 · 清理', 'Logs · tracing · retention']],
+                ['Maintenance', ['任务 · 缓存 · 监控 · 版本', 'Jobs · cache · monitoring · versions']],
+                ['OpenPlatform', ['签名接口 · OAuth / OIDC · Webhook', 'Signed API · OAuth / OIDC · webhooks']],
+                ['Realtime', ['通知 Hub · 在线状态 · 按受众推送', 'Notification hub · presence · targeted push']],
+              ],
+            },
+            {
+              name: ['Tier 1 身份与权限', 'Tier 1 Identity and access'],
+              note: ['从左到右，后者可依赖前者；权限、租户与数据范围都在后端执行', 'Left to right, later ones may depend on earlier ones; enforced on the server'],
+              cls: 'c4 chain',
+              pkgs: [
+                ['Identity', ['登录 · 会话 · 用户 · 凭证', 'Sign-in · sessions · users · credentials']],
+                ['Tenancy', ['租户 · 套餐 · 成员', 'Tenants · editions · members']],
+                ['Organization', ['部门 · 岗位', 'Departments · positions']],
+                ['Access', ['角色 · 授权 · 策略 · 菜单', 'Roles · grants · policies · menus']],
+              ],
+            },
+            {
+              name: ['Tier 0 基座', 'Tier 0 Foundation'],
+              note: ['架构测试守护分层与约定', 'Architecture tests guard tiers and conventions'],
+              cls: 'c2 chain',
+              pkgs: [
+                ['Contracts', ['实体基类 · 权限与页面描述 · 跨包接口 · 公开事件', 'Entity bases · permission and page descriptors · cross-package interfaces · events']],
+                ['Runtime', ['SqlSugar 接线 · 租户查询 · 表结构升级 · 种子 · 维护模式', 'SqlSugar wiring · tenant queries · schema upgrade · seeding · maintenance mode']],
+              ],
+            },
+          ],
+          framework: {
+            name: 'XiHan.Framework',
+            note: ['微内核 · 能力图谱 · 管道执行，以 NuGet 包引用', 'Microkernel · capability graph · pipeline execution, referenced as NuGet packages'],
+            pipeline: {
+              name: ['操作管道', 'Operation pipeline'],
+              note: ['每个操作调用依次经过；实心的阶段有 BasicApp 的中间件', 'Every call runs through it; BasicApp adds middleware to the solid stages'],
+              stages: ['Ingress', 'Observe', 'Resilience', 'Authenticate', 'Tenant', 'Authorize', 'Validate', 'Idempotency', 'Transaction', 'Handle', 'Egress'],
+              extended: ['Observe', 'Authenticate', 'Tenant', 'Authorize', 'Transaction', 'Handle'],
+            },
+            groups: [
+              [['内核', 'Kernel'], ['Kernel', 'Primitives', 'Domain', 'Hosting.AspNetCore', 'Hosting.CommandLine', 'Profiles.Full']],
+              [['协议', 'Protocols'], ['Http', 'Grpc', 'Mcp', 'CloudEvents', 'Webhooks']],
+              [['持久化', 'Persistence'], ['SqlSugar', '!EntityFrameworkCore']],
+              [['缓存', 'Caching'], ['InMemory', 'Redis', 'Hybrid', '!Remote']],
+              [['消息', 'Messaging'], ['InMemory', 'RabbitMQ', 'Redis', '!Kafka']],
+              [['安全', 'Security'], ['Database', 'Jwt', 'WebAuthn', 'Ip2Region', '!OpenIdConnect']],
+              [['业务支撑', 'Services'], ['MultiTenancy.Database', 'Auditing.Database', 'Scheduling.Database', 'Workflow.Database', 'Localization.Database', '!Scheduling.Kubernetes']],
+              [['存储与 AI', 'Storage, AI'], ['ObjectStorage.FileSystem', 'ObjectStorage.S3', 'AI.OpenAI', 'AI.VectorData']],
+              [['运维', 'Operations'], ['Observability.OpenTelemetry', 'Observability.Host', 'Configuration.Nacos']],
+              [['插件', 'Plugins'], ['OutOfProcess', '!InProcess', '!Wasm']],
+            ],
+            stack: ['.NET 10', 'C#', 'SqlSugar', 'SignalR', 'gRPC', 'Scalar', 'OpenTelemetry', 'MailKit', 'Scriban', 'xUnit'],
+          },
+        },
+
+        pkgLegend: [['BasicApp 已使用', 'used by BasicApp'], ['可选未用', 'available']],
+
+        infra: {
+          label: ['基础设施', 'Infra'],
+          must: ['必需', 'required'],
+          items: [
+            [['数据库', 'Database'], ['PostgreSQL（缺省）· MySQL · SQL Server，租户可分独立库', 'PostgreSQL (default) · MySQL · SQL Server, optional per-tenant databases'], true],
+            [['缓存与锁', 'Cache and locks'], ['Redis，不配走进程内；多实例共享缓存与推送', 'Redis, in-process when absent; shared cache and push across instances']],
+            [['消息代理', 'Message broker'], ['RabbitMQ 或 Redis Streams，不配走进程内', 'RabbitMQ or Redis Streams, in-process when absent']],
+            [['文件存储', 'File storage'], ['本地 · S3 · 阿里云 OSS · 腾讯云 COS · MinIO', 'Local · S3 · Alibaba OSS · Tencent COS · MinIO']],
+            [['向量库', 'Vector store'], ['Qdrant（AI 知识库）', 'Qdrant (AI knowledge base)']],
+            [['投递渠道', 'Delivery channels'], ['SMTP · 阿里云 / 腾讯云短信 · 钉钉 · 飞书 · 企业微信 · Telegram', 'SMTP · Alibaba / Tencent SMS · DingTalk · Lark · WeCom · Telegram']],
+            [['第三方登录', 'External sign-in'], ['GitHub · Gitee · GitLab · Google · Microsoft · QQ · 微信 · 企业微信 · 飞书 · 钉钉', 'GitHub · Gitee · GitLab · Google · Microsoft · QQ · WeChat · WeCom · Lark · DingTalk']],
+            [['配置中心', 'Configuration center'], ['Nacos，不配只读本地配置', 'Nacos, local configuration only when absent']],
+            [['可观测', 'Observability'], ['健康检查 · OpenTelemetry 追踪、指标与日志（OTLP）', 'Health checks · OpenTelemetry traces, metrics and logs (OTLP)']],
+            [['部署', 'Deployment'], ['Docker Compose · Linux / Windows 原生 · 多实例集群', 'Docker Compose · native Linux / Windows · multi-instance cluster']],
+          ],
+        },
+
+        legend: { channel: ['运行时通信', 'Runtime channel'], build: ['构建期生成', 'Generated at build time'], optional: ['可选，可整块关掉', 'Optional, can be switched off'] },
+        brand: 'github.com/XiHanFun/XiHan.BasicApp',
+      }
+
+      // ---------- 渲染 ----------
+      const LANG = new URLSearchParams(location.search).get('lang') === 'en' ? 'en' : 'zh'
+      document.documentElement.lang = LANG === 'zh' ? 'zh-CN' : 'en'
+      const L = v => (Array.isArray(v) ? v[LANG === 'zh' ? 0 : 1] : v)
+      const chips = (list, cls = '') => list.map(c => `<span class="chip ${cls}">${L(c)}</span>`).join('')
+      // 以 ! 开头的包可选、BasicApp 没有引用
+      const pkgs = list => list.map(p => `<span class="chip mono ${p.startsWith('!') ? 'off' : 'on'}">${p.replace('!', '')}</span>`).join('')
+      const pkgLegend = () => `<div class="legend-inline"><span class="chip mono on">pkg</span>${L(DATA.pkgLegend[0])}<span class="chip mono off">pkg</span>${L(DATA.pkgLegend[1])}</div>`
+      document.title = L(DATA.title)
+
+      const client = (c, side) => `<div class="client ${side}"><b>${L(c.name)}</b><span>${L(c.note)}</span></div>`
+      const clientsHtml = `
+        <div class="clients">
+          <div class="side-label">${L(DATA.clients.label)}</div>
+          ${DATA.clients.frontend.map(c => client(c, 'fe')).join('')}
+          <div></div>
+          <div class="client-group">${DATA.clients.backend.map(c => client(c, 'be')).join('')}</div>
+        </div>`
+
+      const fe = DATA.frontend
+      const feApp = `
+        <div class="card fe">
+          <div class="card-head"><code>${fe.src.name}</code><span>${L(fe.src.note)}</span></div>
+          <div class="rows">${fe.src.rows.map(([k, v]) => `<div class="kv"><code>${k}</code><span>${L(v)}</span></div>`).join('')}</div>
+          <div class="sub solid fe">
+            <div class="sub-head"><code>${fe.src.core.name}</code><span class="tag">${L(fe.src.core.note)}</span></div>
+            <div class="chips">${chips(fe.src.core.items, 'mono')}</div>
+          </div>
+          <div class="sub dashed fe">
+            <div class="sub-head"><code>${fe.src.optional.name}</code><span class="tag">${L(fe.src.optional.note)}</span></div>
+            <div class="chips">${chips(fe.src.optional.items, 'mono')}</div>
+          </div>
+        </div>`
+      const feKernel = `
+        <div class="card fe">
+          <div class="card-head"><code>${fe.packages.name}</code><span>${L(fe.packages.note)}</span></div>
+          <div class="grid3">${fe.packages.items.map(([n, d, cls = '']) => `<div class="mini ${cls}"><code>${n}</code><span>${L(d)}</span></div>`).join('')}</div>
+        </div>`
+      const feBase = `
+        <div class="card base fe">
+          <div class="card-head big"><b>${fe.ui.name}</b><span>${L(fe.ui.note)}</span></div>
+          <div class="ui-grid">${fe.ui.groups
+            .map(g => `
+            <div class="ui-group">
+              <div class="ui-name"><code>${g.name}</code><span>${L(g.note)}</span></div>
+              <div class="chips">${pkgs(g.pkgs)}</div>
+            </div>`)
+            .join('')}</div>
+          ${pkgLegend()}
+          <div class="card-head big designers-head"><b>${L(fe.designers.name)}</b><span>${L(fe.designers.note)}</span></div>
+          <div class="ui-grid">${fe.designers.items.map(([n, d]) => `<div class="mini"><code>${n}</code><span>${L(d)}</span></div>`).join('')}</div>
+          <div class="stack">${chips(fe.stack, 'lib')}</div>
+        </div>`
+
+      const link = l => `
+        <div class="link ${l.dir} ${l.kind ?? ''}">
+          <div class="link-text"><b>${L(l.name)}</b><span>${L(l.note)}</span></div>
+          <div class="arrow"><i class="line"></i></div>
+        </div>`
+
+      const be = DATA.backend
+      const beApp = `
+        <div class="bar"><code>${be.host.name}</code><span>${L(be.host.note)}</span></div>
+        <div class="mods-head be"><span class="tag">${L(be.modulesNote)}</span></div>
+        <div class="mods">${be.modules.map(([n, d]) => `<div class="mod dashed be"><code>${n}</code><span>${L(d)}</span></div>`).join('')}</div>`
+      const beKernel = be.tiers
+        .map(t => `
+        <div class="card be">
+          <div class="card-head"><b class="tier-name">${L(t.name)}</b><span>${L(t.note)}</span></div>
+          <div class="tier ${t.cls}">${t.pkgs.map(([n, d]) => `<div class="pkg"><code>${n}</code><span>${L(d)}</span></div>`).join('')}</div>
+        </div>`)
+        .join('')
+      const pipe = be.framework.pipeline
+      const beBase = `
+        <div class="card base be">
+          <div class="card-head big"><b>${be.framework.name}</b><span>${L(be.framework.note)}</span></div>
+          <div class="pipe">
+            <div class="pipe-head"><b>${L(pipe.name)}</b><span>${L(pipe.note)}</span></div>
+            <div class="stages">${pipe.stages.map(s => `<span class="chip mono ${pipe.extended.includes(s) ? 'on' : ''}">${s}</span>`).join('<i>›</i>')}</div>
+          </div>
+          <div class="fw">${be.framework.groups.map(([g, list]) => `<div class="fw-row"><b>${L(g)}</b><div class="chips">${pkgs(list)}</div></div>`).join('')}</div>
+          ${pkgLegend()}
+          <div class="stack">${chips(be.framework.stack, 'lib')}</div>
+        </div>`
+
+      const layer = l => `<div class="layer-label"><b>${L(l.name)}</b><span>${L(l.note)}</span></div>`
+      const [appLayer, kernelLayer, baseLayer] = DATA.layers
+      const h = DATA.heads
+
+      document.body.innerHTML = `
+        <div class="title"><h1>${L(DATA.title)}</h1><p>${L(DATA.subtitle)}</p></div>
+        ${clientsHtml}
+        <div class="cols">
+          <div></div>
+          <div class="col-head fe"><b>${L(h.frontend.name)}</b><span>${L(h.frontend.note)}</span></div>
+          <div class="col-head mid">${L(h.bridge)}</div>
+          <div class="col-head be"><b>${L(h.backend.name)}</b><span>${L(h.backend.note)}</span></div>
+
+          ${layer(appLayer)}
+          <div class="cell">${feApp}</div>
+          <div class="mid">${DATA.bridge.app.map(link).join('')}</div>
+          <div class="cell">${beApp}</div>
+
+          ${layer(kernelLayer)}
+          <div class="cell">${feKernel}</div>
+          <div class="mid">${DATA.bridge.kernel.map(link).join('')}</div>
+          <div class="cell">${beKernel}</div>
+
+          ${layer(baseLayer)}
+          <div class="cell">${feBase}</div>
+          <div class="mid"></div>
+          <div class="cell">${beBase}</div>
+        </div>
+        <div class="infra">
+          <div class="side-label">${L(DATA.infra.label)}</div>
+          <div class="infra-grid">${DATA.infra.items.map(([k, v, must]) => `<div class="infra-item ${must ? 'must' : ''}"><b>${L(k)}${must ? `<em>${L(DATA.infra.must)}</em>` : ''}</b><span>${L(v)}</span></div>`).join('')}</div>
+        </div>
+        <div class="foot">
+          <span><i class="solid"></i>${L(DATA.legend.channel)}</span>
+          <span><i class="build"></i>${L(DATA.legend.build)}</span>
+          <span><i class="dash"></i>${L(DATA.legend.optional)}</span>
+          <span class="brand">${DATA.brand}</span>
+        </div>`
+    </script>
+  </body>
+</html>

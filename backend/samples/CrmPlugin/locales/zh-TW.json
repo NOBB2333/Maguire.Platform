@@ -1,0 +1,26 @@
+{
+  "crm": {
+    "customers": {
+      "title": "客戶",
+      "name": "名稱",
+      "email": "電子郵件",
+      "email_help": "選填，聯絡這位客戶用的地址。"
+    },
+    "board": {
+      "title": "客戶看板",
+      "summary": "共 {total} 位客戶，{reachable} 位留了電子郵件",
+      "refresh": "重新整理",
+      "empty": "還沒有客戶",
+      "no_email": "沒有電子郵件"
+    },
+    "discounts": {
+      "title": "折扣申請",
+      "business_name": "折扣申請",
+      "customer": "客戶",
+      "percent": "折扣（%）",
+      "percent_help": "1 到 50；提交即發起審批，由管理員審批。",
+      "status": "狀態",
+      "form_title": "折扣申請"
+    }
+  }
+}

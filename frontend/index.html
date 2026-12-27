@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <!-- CSS 层序按首次出现排定：在任何样式表之前先声明一次，组件 scoped 样式里写的 @layer 就抢不了先；与 src/styles/index.css 开头的声明一致 -->
+    <style>
+      @layer xihan.reset, xihan.tokens, xihan.motion, xihan.components, theme, base, components, utilities, xihan.overrides;
+    </style>
+    <meta name="description" content="%VITE_APP_META_DESCRIPTION%" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1.0,minimum-scale=1.0,maximum-scale=1.0,user-scalable=0"
+    />
+    <title>%VITE_APP_TITLE%</title>
+    <link rel="icon" href="%VITE_APP_LOGO%" />
+    <script>
+      // 首屏引导：应用挂载前先把根字号与圆角写到 <html>，让首帧就是最终值。
+      // 存储键取自 packages/constants/storage.ts，默认值与换算规则跟 constants/app.ts、useHtmlStyle、useTheme 保持一致；
+      // 没存过或值不合法时按默认值写——新装的浏览器正是没存过的那一批，不写的话首帧仍会按 CSS 默认值画一遍再跳。
+      ;(function () {
+        function readNumber(key, fallback) {
+          try {
+            var raw = localStorage.getItem(key)
+            if (raw === null) return fallback
+            var value = JSON.parse(raw)
+            return typeof value === 'number' && isFinite(value) ? value : fallback
+          } catch (e) {
+            return fallback
+          }
+        }
+
+        var el = document.documentElement
+        el.style.fontSize = (readNumber('xihan_font_size', 14) / 16) * 100 + '%'
+
+        var radius = readNumber('xihan_ui_radius', 0.25)
+        el.style.setProperty('--radius', Math.round(4 + radius * 12) + 'px')
+        el.style.setProperty('--radius-card', Math.round(6 + radius * 10) + 'px')
+      })()
+    </script>
+    <!-- 首屏加载圈：应用挂载前就画，取不到令牌，颜色与 packages/constants/app.ts 的 DEFAULT_THEME_COLOR 一致 -->
+    <style>
+      #app-loading {
+        position: fixed;
+        top: 0;
+        left: 0;
+        width: 100%;
+        height: 100%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: #fff;
+        z-index: 9999;
+        transition: opacity 0.3s ease;
+      }
+
+      #app-loading.hidden {
+        opacity: 0;
+        pointer-events: none;
+      }
+
+      .loading-spinner {
+        width: 40px;
+        height: 40px;
+        border: 3px solid #f0f0f0;
+        border-top-color: #5887f7;
+        border-radius: 50%;
+        animation: spin 0.8s linear infinite;
+      }
+
+      @keyframes spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+
+      @media (prefers-color-scheme: dark) {
+        #app-loading {
+          background: #1a1a1a;
+        }
+
+        .loading-spinner {
+          border-color: #333;
+          border-top-color: #5887f7;
+        }
+      }
+    </style>
+  </head>
+
+  <body>
+    <div id="app-loading">
+      <div class="loading-spinner"></div>
+    </div>
+    <div id="app"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

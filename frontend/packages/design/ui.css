@@ -1,0 +1,450 @@
+/*
+ * Copyright (c) 2021-Present XiHanFun and contributors.
+ * Licensed under the MIT License. See LICENSE in the project root for license information.
+ */
+
+/*
+ * 应用自己的结构件与组件库部件补丁
+ *
+ * 不进层：压得住组件库皮肤的分档尺寸，无需 !important
+ * 颜色、间距与圆角只取 --xh-* 语义令牌
+ */
+
+/* 偏好设置：分组标题行，面内标题，与 md 控件同档字号 */
+.section-title {
+  margin: 0 0 var(--xh-space-1);
+  padding-inline: var(--xh-space-1_5);
+  font-size: var(--xh-text-label-size);
+  font-weight: var(--xh-font-weight-semibold);
+  color: var(--xh-fg-default);
+}
+
+/* 偏好设置：数值输入框后的单位文字 */
+.unit-label {
+  flex-shrink: 0;
+  font-size: var(--xh-text-caption-size);
+  color: var(--xh-fg-muted);
+}
+
+/*
+ * 偏好设置：等高等距的设置行，悬停换底
+ *
+ * 右侧取值列只有百来像素，组件库的输入类控件自带 12rem 最小宽：放开各族的最小宽钩子，
+ * 视觉盒按调用点给的宽度铺满，否则会顶破这一行
+ */
+.pref-row {
+  --xh-number-field-control-min-w: 0;
+  --xh-select-control-min-w: 0;
+  --xh-text-field-control-min-w: 0;
+
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  inline-size: 100%;
+  block-size: 38px;
+  margin-block: 1px;
+  padding-inline: var(--xh-space-1_5);
+  border-radius: var(--xh-shape-control);
+  /* 行内文字与右侧的 md 控件同档 */
+  font-size: var(--xh-font-size-md);
+  transition: background-color var(--xh-motion-duration-micro) var(--xh-motion-ease-enter);
+}
+
+.pref-row:hover {
+  background-color: var(--xh-bg-subtle-hover);
+}
+
+.pref-row [data-scope='number-field'][data-part='control'],
+.pref-row [data-scope='select'][data-part='control'],
+.pref-row [data-scope='text-field'][data-part='control'] {
+  inline-size: 100%;
+}
+
+/* 首列是该行的标签：行距取紧档，折成两行的标签仍装得进行高 */
+.pref-row > span:first-child,
+.pref-row > label:first-child {
+  flex-shrink: 1;
+  min-inline-size: 0;
+  font-size: var(--xh-text-label-size);
+  line-height: var(--xh-leading-tight);
+}
+
+/* 偏好设置的分区面：无边框的内距面 */
+.pref-card {
+  display: block;
+  padding-block: var(--xh-space-1_5);
+  padding-inline: var(--xh-space-4);
+  border-radius: var(--xh-shape-control);
+  background-color: var(--xh-bg-surface);
+}
+
+/*
+ * 加载罩层：组件库的旋转标记不带遮罩，罩层由这里补上
+ *
+ * 容器给定位上下文，罩层半透明盖住内容，读数期间旧数据可见但点不到
+ * 罩层常驻 DOM、由容器上的 is-loading 决定显隐：留着节点才能做进场过渡，也省得各处写 v-if
+ */
+.xh-loading-stage {
+  position: relative;
+}
+
+.xh-loading-stage:not(.is-loading) > .xh-loading-stage__veil {
+  display: none;
+}
+
+.xh-loading-stage.is-loading > .xh-loading-stage__veil {
+  animation: xh-fade-in var(--xh-motion-duration-enter) var(--xh-motion-ease-enter) backwards;
+}
+
+.xh-loading-stage__veil {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-color: color-mix(in srgb, var(--xh-bg-surface) 70%, transparent);
+}
+
+/*
+ * 对话框与抽屉三段式的正文段，照不分段时的面板排
+ *
+ * 组件库的 body 是块级滚动面：接回纵向排布与同一档间距，多段内容照旧隔开，
+ * 写了 flex: 1 的编辑区仍撑满头尾之间的剩余高度
+ */
+.xh-overlay-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--xh-stack-gap-md);
+}
+
+/* 命令式取值弹窗（prompt）的正文：字段竖排，全部种类占满弹窗的取值宽度 */
+.x-prompt__fields {
+  --xh-control-w: 100%;
+
+  display: flex;
+  flex-direction: column;
+  gap: var(--xh-space-3);
+  margin-block: var(--xh-space-3);
+  inline-size: 380px;
+  max-inline-size: 100%;
+}
+
+/*
+ * 嵌在行内、表格单元格与详情描述里的文字链（含浮层触发器：触发器 as-child 合到这颗按钮上）
+ *
+ * 按钮写 variant="link"，铺面、描边、字色与悬停下划线都由组件库给；这里只经按钮的公开槽压掉盒高与内距，
+ * 不把行撑高，焦点环照旧由组件库画
+ */
+.xh-link-button {
+  --xh-button-h: auto;
+  --xh-button-px: 0;
+
+  min-block-size: 0;
+  max-inline-size: 100%;
+}
+
+/* 嵌在一句话里的文字链（认证页的「忘记密码」「返回登录」与文书入口）：字号随这句话 */
+.xh-link-button--inline {
+  --xh-button-font-size: 1em;
+
+  vertical-align: baseline;
+}
+
+/*
+ * 正文滚动区：内容层按视口宽排版，不跟着页内最宽的元素长
+ *
+ * 组件库给 content 的 min-inline-size: fit-content 是为整块内容一起横向滚准备的；页面外壳要的是页面占满视口宽、
+ * 超宽的表格由它自己的滚动容器收，否则页面被撑到表格那么宽，靠右的搜索按钮会被推出屏幕
+ * 只收外壳这一层，按子代链写：页内再放的滚动区仍靠 fit-content 按表格宽撑开，否则表格根被压成视口宽，
+ * 横向滚开后外框在半路收口
+ */
+.xh-content-scroll
+  > [data-scope='scroll-area'][data-part='viewport']
+  > [data-scope='scroll-area'][data-part='content'] {
+  min-inline-size: 0;
+}
+
+/*
+ * 定高滚动区：只要溢出滚动，不要自绘滚动条
+ *
+ * 表格等组件里有绝对定位的朗读文字，按这里定位才跟着一起滚；不然它们撑高外层，抽屉会多出第二条滚动条
+ */
+.xh-scroll-area {
+  position: relative;
+  overflow: auto;
+}
+
+/*
+ * 骨架条：加载占位的一块微光圆角
+ *
+ * 不用组件库的 bone 部件：它要求有 SkeletonRoot 祖先，而这些占位散在各处容器里
+ */
+.xh-skeleton-bone {
+  display: block;
+  /* 缺省一行正文高：空 span 撑不出盒子，调用处可用 block-size 覆盖 */
+  block-size: var(--xh-text-body-size);
+  border-radius: var(--xh-shape-control);
+  background: linear-gradient(90deg, var(--xh-bg-subtle) 25%, var(--xh-bg-subtle-hover) 37%, var(--xh-bg-subtle) 63%);
+  background-size: 400% 100%;
+  animation: xh-app-skeleton-shimmer var(--xh-motion-loop-shimmer) var(--xh-motion-ease-loop) infinite;
+}
+
+.xh-skeleton-bone--circle {
+  border-radius: var(--xh-shape-pill);
+}
+
+@keyframes xh-app-skeleton-shimmer {
+  0% {
+    background-position: 100% 50%;
+  }
+
+  100% {
+    background-position: 0 50%;
+  }
+}
+
+/* 减少动态效果时停掉微光，只留底色 */
+@media (prefers-reduced-motion: reduce) {
+  .xh-skeleton-bone {
+    animation: none;
+  }
+}
+
+/* 通知正文保留换行：多行结果（如连通性探测逐项结果）直接用 \n 分行；轻提示只出一句话，多行的一律走通知 */
+[data-scope='notification'][data-part='item-description'] {
+  white-space: pre-line;
+}
+
+/* 卡片正文兜底限高：长文在卡片里滚动，不把卡片撑到整屏高；主动推送本就只给一句摘要（utils/notification-text），这条只防漏网 */
+[data-scope='notification'][data-part='item-description'][data-preset='card'],
+[data-scope='notification'][data-part='item'][data-preset='card'] [data-part='item-description'] {
+  max-block-size: 40vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/*
+ * 手写表格的共享皮肤：结构由页面写 thead / tbody，这里只给行线与紧排
+ *
+ * 单元格文字与组件库 Table 的 md 档同一支令牌；行高与列表的紧凑数据行同一把尺（control-h-sm 加上下各一档间距），
+ * md 标签的行框落在里面不撑高，纯文本行也补到同高
+ */
+.xh-plain-table {
+  inline-size: 100%;
+  border-collapse: collapse;
+  font-size: var(--xh-control-font-md);
+}
+
+.xh-plain-table th,
+.xh-plain-table td {
+  block-size: calc(var(--xh-control-h-sm) + 2 * var(--xh-space-1));
+  padding-block: var(--xh-space-1);
+  padding-inline: var(--xh-space-3);
+  border-block-end: 1px solid var(--xh-border-subtle);
+  text-align: start;
+}
+
+.xh-plain-table th {
+  font-weight: var(--xh-font-weight-semibold);
+  color: var(--xh-fg-muted);
+  background-color: var(--xh-bg-subtle);
+}
+
+/* 抽屉与弹窗里的明细表（角色、权限、租户成员）：与 .xh-plain-table 同一把尺，四边描边的网格形态 */
+.xh-detail-table {
+  inline-size: 100%;
+  border-collapse: collapse;
+  font-size: var(--xh-control-font-md);
+}
+
+.xh-detail-table th,
+.xh-detail-table td {
+  block-size: calc(var(--xh-control-h-sm) + 2 * var(--xh-space-1));
+  padding-block: var(--xh-space-1);
+  padding-inline: var(--xh-space-2_5);
+  border: 1px solid var(--xh-border-default);
+  text-align: start;
+  vertical-align: middle;
+}
+
+.xh-detail-table th {
+  font-weight: var(--xh-font-weight-medium);
+  background-color: var(--xh-bg-subtle);
+}
+
+/*
+ * 直接塞进按钮与触发器的 Iconify 图标随控件档位定尺
+ *
+ * @iconify/vue 的 svg 只认 1em，跟着字号走在图标钮里显得太小；XhIcon 自己读家族下发的槽，
+ * 这里按 Action Control 的档位属性给 Iconify 图标接上同一把尺（xs / sm 16、md 20、lg 24）；
+ * 按钮经 --xh-button-icon-size 压过字形尺寸的（标签、横条上的小关闭钮），以它为准
+ */
+[data-xh-action-control] > svg {
+  flex: none;
+  inline-size: var(--xh-button-icon-size, var(--xh-glyph-size-sm));
+  block-size: var(--xh-button-icon-size, var(--xh-glyph-size-sm));
+}
+
+[data-xh-action-control][data-xh-action-size='md'] > svg {
+  inline-size: var(--xh-button-icon-size, var(--xh-glyph-size-md));
+  block-size: var(--xh-button-icon-size, var(--xh-glyph-size-md));
+}
+
+[data-xh-action-control][data-xh-action-size='lg'] > svg {
+  inline-size: var(--xh-button-icon-size, var(--xh-glyph-size-lg));
+  block-size: var(--xh-button-icon-size, var(--xh-glyph-size-lg));
+}
+
+/* 菜单行首图标格里的 Iconify 图标（Schema 行操作、页面「更多」经 item-prefix 放入）按 --xh-icon-size 定尺，颜色随条目字色 */
+[data-scope='menu'][data-part='item-icon'] > svg {
+  inline-size: var(--xh-icon-size);
+  block-size: var(--xh-icon-size);
+}
+
+/* 工具栏圆形图标钮：XIconButton 与同排的菜单、浮层触发钮都是组件库的 sm 纯图标按钮，这里只把圆角换成整圆 */
+.x-icon-btn {
+  --xh-button-radius: var(--xh-shape-pill);
+}
+
+/*
+ * 顶栏图标钮（AppIconButton：主题、全屏、偏好、语言、时区、铃铛、星标、聊天入口、上下文与用户菜单）
+ * 本体是组件库的 ghost 钮，禁用、聚焦环与过渡都由它给；悬停、按下与「开着面板」的底色经按钮的公开槽换成品牌浅底，
+ * 与上下文切换钮同一档，一排钮的反馈底色一致
+ */
+.app-icon-btn {
+  --xh-button-bg-hover: var(--xh-bg-brand-subtle);
+  --xh-button-bg-pressed: var(--xh-bg-brand-subtle-hover);
+  flex-shrink: 0;
+}
+
+.app-icon-btn.app-icon-btn--active {
+  --xh-button-bg: var(--xh-bg-brand-subtle);
+  --xh-button-fg: var(--xh-fg-brand);
+}
+
+/* 主题、全屏的图标外面套着切换动画的格子，铃铛、聊天的外面套着角标，接不上上面按档位定尺的规则；补上同一把尺，一排图标一样大 */
+.app-icon-btn[data-xh-action-size='md'] > :is(.icon-swap, [data-scope='badge'][data-part='root']) > svg {
+  inline-size: var(--xh-button-icon-size, var(--xh-glyph-size-md));
+  block-size: var(--xh-button-icon-size, var(--xh-glyph-size-md));
+}
+
+/* 认证页的主提交钮（账号、手机、邮箱登录，注册，找回与重置密码）：尺寸与形状取控件令牌，与 size="lg" 的输入框同一套，随密度与圆角偏好走 */
+.auth-submit {
+  block-size: var(--xh-control-h-lg);
+  border-radius: var(--xh-shape-control);
+  font-size: var(--xh-control-font-lg);
+  font-weight: var(--xh-font-weight-semibold);
+}
+
+/*
+ * 认证页的验证码行：六格分格输入在左，「发送验证码」钮在右
+ *
+ * 放得下时同一行、钮靠右缘；放不下（手机宽）时钮整颗换到下一行仍靠右。格子不参与收缩，一收就成扁格
+ */
+.auth-code-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--xh-control-gap-lg);
+}
+
+.auth-code-row > [data-scope='button'],
+.auth-code-row > .auth-captcha {
+  flex: none;
+  margin-inline-start: auto;
+}
+
+/*
+ * 账号登录的图形验证码
+ *
+ * 高度取 lg 档控件高、随密度换档，宽度按服务端 SVG 画布（CaptchaSvgRenderer 的 120×44）的比例随高度走，
+ * 图片铺满不留边；框若比画布扁，图片等比缩进去后左右会露出垫底色
+ */
+.auth-captcha {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  block-size: var(--xh-control-h-lg);
+  aspect-ratio: 120 / 44;
+  border-radius: var(--xh-shape-control);
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.auth-captcha > img {
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+}
+
+/*
+ * 认证页的辅助文字按角色取语义排版令牌，与控件文字成阶
+ *
+ * tailwind 的 text-xs / text-sm 在 14px 根下是 10.5 / 12.25px，不在字号阶上，字号与行高一律取令牌
+ * 正文：标题下的副标题、记住我与忘记密码一行、注册页同意条款、两步验证方式名、品牌面板的标语
+ */
+.auth-body {
+  font-size: var(--xh-text-body-size);
+  line-height: var(--xh-text-body-leading);
+}
+
+/* 说明：验证码提示、扫码提示、表单下的引导句（还没有账号、已有账号、返回登录）、第三方回调页的跳转提示 */
+.auth-helper {
+  font-size: var(--xh-text-secondary-size);
+  line-height: var(--xh-leading-normal);
+}
+
+/* 次级标注：分隔线中缝的「第三方登录」、密码强度读数、品牌面板 logo 下的品牌字、页脚版本行 */
+.auth-caption {
+  font-size: var(--xh-text-caption-size);
+  line-height: var(--xh-leading-normal);
+}
+
+/*
+ * 玻璃拟态（Glassmorphism）：命令面板、登录与注册页的卡片和右上角工具条、灵动岛、标签总览的遮罩、控制中心面板、页面切换的加载遮罩
+ * 只在这里定义，用的地方直接取，不在组件里另写半透明底与模糊：
+ * - 面板加 .app-glass（半透明底、玻璃描边、顶部高光、投影、背景模糊）
+ * - 自带底色的（灵动岛恒为深色、遮罩是压暗层）只取 --app-glass-backdrop；整块罩层（加载遮罩）取 --app-glass-bg 与 --app-glass-backdrop，不要描边与投影
+ * 底色取组件库液态材质的半透明底；模糊取 md 一档：再轻，身后的字会和面板上的字叠在一起，再重或底色再实就看不出透明
+ * 减少透明度、提高对比度时底色随液态令牌退回实心，模糊也撤掉
+ */
+:root {
+  --app-glass-bg: var(--xh-material-liquid-bg);
+  --app-glass-border: var(--xh-material-liquid-border);
+  --app-glass-shadow:
+    inset 0 var(--xh-stroke-thin) 0 0 var(--xh-material-liquid-highlight), var(--xh-material-liquid-shadow);
+  --app-glass-backdrop: blur(var(--xh-blur-md)) saturate(160%);
+}
+
+/* 不写 :where()：零特指度压不过上面的 :root，根元素自己带着这两个属性时撤不掉模糊 */
+[data-transparency='reduce'],
+[data-contrast='more'] {
+  --app-glass-backdrop: none;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --app-glass-backdrop: none;
+  }
+}
+
+.app-glass {
+  background: var(--app-glass-bg);
+  border: var(--xh-stroke-thin) solid var(--app-glass-border);
+  box-shadow: var(--app-glass-shadow);
+  -webkit-backdrop-filter: var(--app-glass-backdrop);
+  backdrop-filter: var(--app-glass-backdrop);
+}
+
+/*
+ * 布局外壳的几何联动：侧栏收放、顶栏隐现、内容最大化时，侧栏、顶栏、正文与页脚走同一段时长、同一条曲线，
+ * 与组件库侧导航的收放一致；减少动态效果时时长随令牌压到 1ms
+ * 行内样式写 transition: none 的那一刻（如内容最大化）照旧瞬切
+ */
+.layout-motion {
+  transition-duration: var(--xh-motion-duration-move);
+  transition-timing-function: var(--xh-motion-ease-continuous);
+  transition-property:
+    flex-basis, inline-size, width, min-width, max-width, margin-left, margin-top, left, top, transform;
+}

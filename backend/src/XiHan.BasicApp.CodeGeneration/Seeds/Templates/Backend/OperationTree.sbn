@@ -1,0 +1,63 @@
+{{~ if IsTree ~}}
+// Copyright (c) 2021-Present XiHanFun and contributors.
+// Licensed under the MIT License. See LICENSE in the project root for license information.
+
+using {{ EntityNamespace }};
+using {{ Namespace }}.Queries;
+using XiHan.Framework.Kernel.Operations;
+using XiHan.Framework.Primitives;
+
+namespace {{ Namespace }}.Operations.{{ ResourcePascal }};
+
+/// <summary>
+/// {{ DisplayName | xml_doc }}树
+/// </summary>
+/// <remarks>
+/// <c>GET /api/{{ Resource }}:tree</c>。取当前租户的全部行在内存里组树（不按关键字裁，裁了会截断上级链）；上级不在的当作顶层，不丢行
+/// </remarks>
+/// <param name="queries">列表查询</param>
+[Operation(Id, Stability = Stability.Preview, ReadOnly = true, Expose = Expose.Http, Permission = {{ ModuleName }}Permissions.{{ ResourcePascal }}Read)]
+public sealed class Get{{ ClassName }}Tree({{ ClassName }}Queries queries) : IOperation<{{ ClassName }}TreeRequest, {{ ClassName }}TreeResponse>
+{
+    /// <summary>
+    /// 操作 ID
+    /// </summary>
+    public const string Id = "{{ Resource }}.tree";
+
+    /// <inheritdoc />
+    public async ValueTask<Result<{{ ClassName }}TreeResponse>> HandleAsync({{ ClassName }}TreeRequest request, InvocationContext context)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(context);
+        var all = await queries.AllAsync(context).ConfigureAwait(false);
+        var known = all.Select(static e => e.Id).ToHashSet();
+        var byParent = all.GroupBy(static e => ParentOf(e)).ToDictionary(static g => g.Key, static g => g.ToList());
+
+        // 每个节点只挂一次：自己挂自己、成环的数据也不会无限展开
+        var visited = new HashSet<Guid>();
+        List<{{ ClassName }}Node> Build(Guid parent)
+            => byParent.TryGetValue(parent, out var children)
+                ? [.. children.Where(e => visited.Add(e.Id)).Select(e => new {{ ClassName }}Node({{ ClassName }}Response.From(e), Build(e.Id)))]
+                : [];
+
+        // 先从顶层展开，再把没挂上的补成顶层：先补上级已不在的，最后补成环的，一行都不丢
+        var items = Build(Guid.Empty);
+        foreach (var entity in all.Where(e => !known.Contains(ParentOf(e))).Concat(all))
+        {
+            if (visited.Add(entity.Id))
+            {
+                items.Add(new {{ ClassName }}Node({{ ClassName }}Response.From(entity), Build(entity.Id)));
+            }
+        }
+
+        return new {{ ClassName }}TreeResponse(items, all.Count);
+    }
+
+    /// <summary>
+    /// 节点的上级
+    /// </summary>
+    /// <param name="entity">节点</param>
+    /// <returns>上级主键；顶层为 <see cref="Guid.Empty"/></returns>
+    private static Guid ParentOf({{ ClassName }} entity) => entity.{{ TreeParentColumn.CSharpProperty }}{{ if TreeParentColumn.IsNullableType }} ?? Guid.Empty{{ end }};
+}
+{{~ end ~}}

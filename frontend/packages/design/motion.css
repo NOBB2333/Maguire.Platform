@@ -1,0 +1,18 @@
+/*
+ * Copyright (c) 2021-Present XiHanFun and contributors.
+ * Licensed under the MIT License. See LICENSE in the project root for license information.
+ */
+
+/*
+ * 动效令牌桥
+ *
+ * 时长与曲线由组件库定：应用侧的速度名指向 --xh-motion-* 语义令牌，不另持一套
+ * 跟随之后，减少动态效果时几何时长随组件库压到 1ms、淡变保留，页面自绘的过渡与组件库内部同步
+ * 组件局部的过渡直接写 --xh-motion-*；这里只留路由动画（layouts/basic/core/page-motion.ts）读的快、常规两档
+ * 未挂层，与 variables.css 同级
+ */
+
+:root {
+  --transition-fast: var(--xh-motion-duration-enter);
+  --transition-normal: var(--xh-motion-duration-slide);
+}

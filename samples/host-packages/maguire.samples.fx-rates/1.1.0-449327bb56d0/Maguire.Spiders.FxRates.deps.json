@@ -1,0 +1,61 @@
+{
+  "runtimeTarget": {
+    "name": ".NETCoreApp,Version=v11.0",
+    "signature": ""
+  },
+  "compilationOptions": {},
+  "targets": {
+    ".NETCoreApp,Version=v11.0": {
+      "Maguire.Spiders.FxRates/1.0.0": {
+        "dependencies": {
+          "Maguire.Sdk": "1.1.0"
+        },
+        "runtime": {
+          "Maguire.Spiders.FxRates.dll": {}
+        }
+      },
+      "Maguire.Abstractions/1.1.0": {
+        "runtime": {
+          "lib/net11.0/Maguire.Abstractions.dll": {
+            "assemblyVersion": "1.1.0.0",
+            "fileVersion": "1.1.0.0",
+            "localPath": "Maguire.Abstractions.dll"
+          }
+        }
+      },
+      "Maguire.Sdk/1.1.0": {
+        "dependencies": {
+          "Maguire.Abstractions": "1.1.0"
+        },
+        "runtime": {
+          "lib/net11.0/Maguire.Sdk.dll": {
+            "assemblyVersion": "1.1.0.0",
+            "fileVersion": "1.1.0.0",
+            "localPath": "Maguire.Sdk.dll"
+          }
+        }
+      }
+    }
+  },
+  "libraries": {
+    "Maguire.Spiders.FxRates/1.0.0": {
+      "type": "project",
+      "serviceable": false,
+      "sha512": ""
+    },
+    "Maguire.Abstractions/1.1.0": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-6lb/91vzhBU/BjLLepupQiv14glUeJ6gqPkIlrWHGiqahEiB1UGSAAQllg1rMXA0yi+FjifmRds7C65t8vSH0A==",
+      "path": "maguire.abstractions/1.1.0",
+      "hashPath": "maguire.abstractions.1.1.0.nupkg.sha512"
+    },
+    "Maguire.Sdk/1.1.0": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-eVFsKm4MlUxSmzFQ97gFob1CNo/AC+cgTEWZw38kBRCfittYfMfamIHHanb3UZNi0jYGXiUOPCv7yFF4zzZoXg==",
+      "path": "maguire.sdk/1.1.0",
+      "hashPath": "maguire.sdk.1.1.0.nupkg.sha512"
+    }
+  }
+}

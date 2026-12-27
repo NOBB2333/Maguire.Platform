@@ -1,0 +1,103 @@
+/*
+ * Copyright (c) 2021-Present XiHanFun and contributors.
+ * Licensed under the MIT License. See LICENSE in the project root for license information.
+ */
+
+/*
+ * 应用配色令牌
+ *
+ * 取值是 "H S% L%" 分量，用的地方写 hsl(var(--x))，带透明度写 hsl(var(--x) / 40%)
+ * 主色一族、圆角与部分底色由 useTheme 按偏好在运行时写成 html 上的内联值，这里是首帧缺省
+ * 组件库经 xihan-ui.css 的令牌桥跟着这一套走；页面样式读 --xh-* 语义令牌，不直接读这里
+ * 未挂层：xihan-ui.css 与 Tailwind 主题都按这里的当前值解析
+ */
+
+:root {
+  --font-family:
+    var(--xh-font-family-sans), 'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol', 'Noto Color Emoji';
+
+  --background: 0 0% 100%;
+  --background-deep: 216 20.11% 95.47%;
+  --foreground: 210 6% 21%;
+  --card: 0 0% 100%;
+  --card-foreground: 222.2 84% 4.9%;
+  --popover: 0 0% 100%;
+  --muted: 240 4.8% 95.9%;
+  --muted-foreground: 240 3.8% 46.1%;
+  --primary: 212 100% 45%;
+  --primary-foreground: 0 0% 98%;
+  --primary-hover: var(--primary);
+  --primary-active: var(--primary);
+  --primary-suppl: var(--primary);
+  --secondary: 240 5% 96%;
+  --secondary-foreground: 240 6% 10%;
+  --accent: 240 5% 96%;
+  --accent-foreground: 240 6% 10%;
+  --heavy: 192deg 9.43% 89.61%;
+  --border: 240 5.9% 90%;
+  --input: 240deg 5.88% 90%;
+  --ring: 222.2 84% 4.9%;
+  --overlay: 0 0% 0% / 40%;
+  --sidebar: 0 0% 100%;
+  --header: 0 0% 100%;
+
+  /* 功能色 */
+  --destructive: 359.33 100% 65.1%;
+  --success: 142 71% 45%;
+  --warning: 38 92% 50%;
+  --info: 210 90% 52%;
+
+  /* 圆角偏好默认档（0.25）经 useTheme 换算出的像素值，单位与运行时写入的内联值一致 */
+  --radius: 7px;
+
+  /* 层级：页内浮层压住表格粘性表头，仍在模态与消息之下 */
+  --z-sidebar: 100;
+  --z-page-overlay: 300;
+  --z-loading: 3000;
+}
+
+.dark {
+  --background: 222.34deg 10.43% 12.27%;
+  --background-deep: 220deg 13.06% 9%;
+  --foreground: 0 0% 95%;
+  --card: 222.34deg 10.43% 12.27%;
+  --card-foreground: 210 40% 98%;
+  --popover: 0 0% 14.2%;
+  --muted: 240 3.7% 15.9%;
+  --muted-foreground: 240 5% 64.9%;
+  --primary-foreground: 0 0% 98%;
+  --secondary: 240 5% 17%;
+  --secondary-foreground: 0 0% 98%;
+  --accent: 216 5% 19%;
+  --accent-foreground: 0 0% 98%;
+  --heavy: 216 5% 24%;
+  --border: 240 3.7% 22%;
+  --input: 0deg 0% 100% / 10%;
+  --ring: 222.2 84% 4.9%;
+  --overlay: 0deg 0% 0% / 40%;
+  --sidebar: 222.34deg 10.43% 12.27%;
+  --header: 222.34deg 10.43% 12.27%;
+
+  --destructive: 359.21 68.47% 56.47%;
+  --success: 142 60% 40%;
+  --warning: 38 85% 45%;
+  --info: 210 80% 45%;
+
+  color-scheme: dark;
+}
+
+/*
+ * 高对比度（<html data-contrast="more">）：描边与输入框边框换成实色中性灰，明度对齐组件库高对比档
+ * （亮色描边 neutral-550、输入框 neutral-600，暗色都是 neutral-400），组件库与应用自己的 border-border 一起变深
+ * 选择器叠写抬到 (0,3,0)，压过 Material You 动态配色写的 :root:root / .dark.dark；暗色规则在后，根元素同时是 .dark 时取暗色
+ */
+:root:root[data-contrast='more'] {
+  --border: 240 4% 42%;
+  --input: 240 4% 35%;
+}
+
+.dark.dark[data-contrast='more'],
+[data-contrast='more'] .dark.dark {
+  --border: 240 4% 62%;
+  --input: 240 4% 62%;
+}

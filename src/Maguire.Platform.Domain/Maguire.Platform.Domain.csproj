@@ -1,3 +1,0 @@
-<Project Sdk="Microsoft.NET.Sdk">
-  <!-- Pure Domain model: zero external dependencies and zero Framework references (TECHNICAL-SPEC §2.4). -->
-</Project>

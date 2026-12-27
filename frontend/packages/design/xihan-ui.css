@@ -1,0 +1,198 @@
+/*
+ * Copyright (c) 2021-Present XiHanFun and contributors.
+ * Licensed under the MIT License. See LICENSE in the project root for license information.
+ */
+
+/*
+ * XiHan.UI 令牌桥
+ *
+ * 组件库只认 --xh-* 令牌，应用的视觉真源是 variables.css 的分量令牌，并由 useTheme 按所选主色、圆角、明暗在运行期改写
+ * 这里把前者改写到后者之上，组件库跟着应用配色走，换主色、换圆角、切暗色都不用组件层配合
+ * 挂在 xihan.overrides 层（tokens.css 声明的五层里最后一层），选择器 :root（0,1,0）压过 tokens.css 的 :where()
+ * 同一份映射在 :root 与 .dark 上各写一遍：变量在嵌套 .dark 容器（深色侧栏、深色顶栏）里要按就近重新解析
+ * 语义映射另写到 [data-theme] 上：浮层的 Portal 壳带 data-theme，库在那里重声明整套语义令牌
+ */
+
+@layer xihan.overrides {
+  /*
+   * 品牌色阶只是首帧缺省：useTheme 挂载后由组件库的 deriveBrandScale 按固定明度曲线派生同名令牌内联覆盖
+   * 曲线固定，实心底的明度才定得住、上面的字恒为白色；直接拿用户挑的原色当实心底，挑浅色就只能翻深字
+   */
+  :root,
+  .dark {
+    --xh-color-brand-50: color-mix(in oklab, hsl(var(--primary)) 8%, white);
+    --xh-color-brand-100: color-mix(in oklab, hsl(var(--primary)) 16%, white);
+    --xh-color-brand-200: color-mix(in oklab, hsl(var(--primary)) 32%, white);
+    --xh-color-brand-300: color-mix(in oklab, hsl(var(--primary)) 52%, white);
+    --xh-color-brand-400: hsl(var(--primary-hover));
+    --xh-color-brand-500: hsl(var(--primary));
+    --xh-color-brand-600: hsl(var(--primary-active));
+    --xh-color-brand-700: color-mix(in oklab, hsl(var(--primary)) 82%, black);
+    --xh-color-brand-800: color-mix(in oklab, hsl(var(--primary)) 66%, black);
+    --xh-color-brand-900: color-mix(in oklab, hsl(var(--primary)) 50%, black);
+    --xh-color-brand-950: color-mix(in oklab, hsl(var(--primary)) 34%, black);
+  }
+
+  /*
+   * 语义映射还要写到每个 [data-theme] 上：浮层（对话框、抽屉、弹出面…）经 Portal 挂进带 data-theme 的壳，
+   * tokens.css 在 :where([data-theme]) 上按库缺省重声明整套语义令牌，只写 :root 的话壳里的字、描边与淡底都退回库的取值
+   * 品牌色阶不在此列：库不在壳上重声明它，壳继承 useTheme 写在根上的派生色阶，这里再写一份就盖回首帧缺省了
+   */
+  :root,
+  .dark,
+  [data-theme] {
+    /* 功能色：对齐应用的 success / warning / info / destructive */
+    --xh-color-success-500: hsl(var(--success));
+    --xh-color-success-600: color-mix(in oklab, hsl(var(--success)) 88%, black);
+    --xh-color-success-700: color-mix(in oklab, hsl(var(--success)) 74%, black);
+    --xh-color-warning-500: hsl(var(--warning));
+    --xh-color-warning-600: color-mix(in oklab, hsl(var(--warning)) 88%, black);
+    --xh-color-warning-700: color-mix(in oklab, hsl(var(--warning)) 74%, black);
+    --xh-color-info-500: hsl(var(--info));
+    --xh-color-info-600: color-mix(in oklab, hsl(var(--info)) 88%, black);
+    --xh-color-danger-400: color-mix(in oklab, hsl(var(--destructive)) 78%, white);
+    --xh-color-danger-500: hsl(var(--destructive));
+    --xh-color-danger-600: color-mix(in oklab, hsl(var(--destructive)) 88%, black);
+    --xh-color-danger-700: color-mix(in oklab, hsl(var(--destructive)) 74%, black);
+
+    /* 面：canvas 是页面底、surface 是卡片、raised 是浮层 */
+    --xh-bg-canvas: hsl(var(--background-deep));
+    --xh-bg-surface: hsl(var(--card));
+    --xh-bg-surface-raised: hsl(var(--popover));
+    --xh-bg-subtle: hsl(var(--muted));
+    --xh-bg-subtle-hover: hsl(var(--accent));
+    --xh-bg-subtle-active: hsl(var(--heavy));
+    /* 不透明的一族（表格表头、行悬停、斑马纹、头像底）：应用这几色本身是实色，直接接，表格与 .xh-plain-table 才同色 */
+    --xh-bg-subtle-opaque: hsl(var(--muted));
+    --xh-bg-subtle-hover-opaque: hsl(var(--accent));
+    --xh-bg-subtle-active-opaque: hsl(var(--heavy));
+    /* 实心底走色阶，不用用户挑的原色：原色的明度由用户定，浅一点白字就压不住 */
+    --xh-bg-brand: var(--xh-color-brand-600);
+    --xh-bg-brand-hover: var(--xh-color-brand-700);
+    --xh-bg-brand-active: var(--xh-color-brand-800);
+    /* 淡底必须是实色：表格选中行用它当底，冻结列的单元格靠 background: inherit 取行底，半透明会让横向滚过的列透出来 */
+    --xh-bg-brand-subtle: color-mix(in srgb, hsl(var(--primary)) 12%, hsl(var(--card)));
+    --xh-bg-overlay: hsl(var(--overlay));
+
+    /*
+     * 浮层材质：弹出面（popover、menu、select、日期面板…）读 frosted，对话框与悬浮按钮读 elevated，提示词输入读 soft
+     * 这几族的底与线在库里不经 --xh-bg-surface-raised，单独接到应用的浮层配色上，浮层才跟着换主色、切暗色
+     * frosted 取实色：锚定浮层是实体底加描边加柔和投影，半透明会让下拉与菜单底下的内容透出来
+     * 减少透明与强制色由库在 [data-scope] 上直接改写材质名，压得住这里
+     */
+    --xh-material-frosted-bg: hsl(var(--popover));
+    --xh-material-frosted-border: hsl(var(--border));
+    --xh-material-frosted-separator: hsl(var(--border) / 60%);
+    --xh-material-elevated-bg: hsl(var(--popover));
+    --xh-material-elevated-border: hsl(var(--border));
+    --xh-material-elevated-separator: hsl(var(--border) / 60%);
+    --xh-material-elevated-fg-muted: hsl(var(--muted-foreground));
+    --xh-material-soft-bg: hsl(var(--card));
+
+    /* 字 */
+    --xh-fg-default: hsl(var(--foreground));
+    --xh-fg-muted: hsl(var(--muted-foreground));
+    --xh-fg-subtle: hsl(var(--foreground) / 60%);
+    --xh-fg-disabled: hsl(var(--foreground) / 38%);
+    --xh-fg-on-brand: hsl(var(--primary-foreground));
+    --xh-fg-brand: hsl(var(--primary));
+    --xh-fg-brand-strong: hsl(var(--primary-active));
+    --xh-fg-success: hsl(var(--success));
+    --xh-fg-danger: hsl(var(--destructive));
+    --xh-fg-danger-hover: hsl(var(--destructive) / 85%);
+
+    /* 线与聚焦环 */
+    --xh-border-default: hsl(var(--border));
+    --xh-border-default-opaque: hsl(var(--border));
+    --xh-border-subtle: hsl(var(--border) / 60%);
+    --xh-border-strong: hsl(var(--heavy));
+    --xh-border-control: hsl(var(--input));
+    --xh-border-control-hover: hsl(var(--primary) / 50%);
+    --xh-border-invalid: hsl(var(--destructive));
+    --xh-border-at-limit: hsl(var(--warning));
+    --xh-ring-focus: hsl(var(--ring));
+
+    /* 滚动条：与 scrollbar.css 的原生条同源 */
+    --xh-bg-scrollbar-track: hsl(var(--muted));
+    /* 滑块取 45% 的次要前景：--border 那一档压在画布上对比只有 1.27，几乎看不见 */
+    --xh-fg-scrollbar-thumb: hsl(var(--muted-foreground) / 45%);
+
+    /*
+     * 字号基准：组件库的字号阶按 16px 根设计（md 是 0.875rem，意在 14px），应用的根字号就是偏好里的「字号」，
+     * useHtmlStyle 与 index.html 首屏脚本把它写成 html { font-size: N/16*100% }，缺省 14 即 87.5%
+     * 库的 rem 在这个根下再缩一次，控件文字就成了 12.25px；这里把九档按 16/14 补回（每档 = 库值 × 8/7），
+     * md 回到 1rem，偏好里填的 N 就是 md 控件文字的 px。--xh-control-font-* 与 --xh-text-*-size 都引这九档，不必逐个再桥
+     * 不动根字号：应用的 tailwind 间距是在 14px 根下调好的，根回 100% 会整体涨 14%
+     */
+    --xh-font-size-xs: 0.857142857rem;
+    --xh-font-size-sm: 0.928571429rem;
+    --xh-font-size-md: 1rem;
+    --xh-font-size-lg: 1.142857143rem;
+    --xh-font-size-xl: 1.428571429rem;
+    --xh-font-size-2xl: 1.714285714rem;
+    --xh-font-size-3xl: 2rem;
+    --xh-font-size-4xl: 2.285714286rem;
+    --xh-font-size-5xl: 2.571428571rem;
+
+    /*
+     * 形状跟随偏好里的圆角滑块（useTheme 写 --radius / --radius-card）。组件库的圆角整族由一颗种子按比例派生
+     * （2xs / xs / sm / md / lg = 0.25 / 0.5 / 0.75 / 1 / 1.25 倍）：控件取 1 倍，内嵌件取 0.5 倍，对话框与抽屉朝页面的两角、
+     * 通知卡片取 1.25 倍。种子接到滑块上，各档一起按比例走，内嵌件始终比外层小一档
+     */
+    --xh-radius-seed: var(--radius);
+    /* 卡片另有自己的圆角；浮层由组件库跟着承载面走 */
+    --xh-shape-surface: var(--radius-card, var(--radius));
+
+    /* 层级：整族抬到应用手写浮层（通知下拉一类）之上 */
+    --xh-z-sticky: var(--z-sidebar);
+    /*
+     * 顶部加载条单独抬出 sticky 这一层：它贴在视口上沿，正是顶栏的位置，顶栏的 z-index 从 200 起步
+     * （use-layout-shell-adapter 的 Z_INDEX_BASE），留在 sticky 会被不透明的顶栏整条压住
+     * 不改 --xh-z-sticky 整族抬：表格粘性表头、affix、回到顶部与它同层，抬上去就轮到页内粘性元素盖住顶栏与侧栏
+     */
+    --xh-loading-bar-layer: var(--z-loading);
+    --xh-z-modal: 2200;
+    --xh-z-popover: 2300;
+    --xh-z-toast: 2400;
+    --xh-z-tooltip: 2500;
+  }
+
+  /*
+   * 高对比度：--border / --input 已在 variables.css 换成实色灰；这里把上面按透明度减淡的几支（浅描边、分隔线）改成实色，
+   * 粗描边接到输入框那一档（应用的 --heavy 是淡底色，高对比下比描边还浅），输入框悬停改实色主色，不比静止时更淡
+   * 阴影、模糊与半透明材质的撤除由组件库在同一属性上自己做
+   */
+  [data-contrast='more'],
+  [data-contrast='more'] .dark,
+  [data-contrast='more'] [data-theme] {
+    --xh-border-subtle: hsl(var(--border));
+    --xh-border-strong: hsl(var(--input));
+    --xh-border-control-hover: hsl(var(--primary));
+    --xh-material-frosted-separator: hsl(var(--border));
+    --xh-material-elevated-separator: hsl(var(--border));
+  }
+
+  /*
+   * 通知卡片宽取浮层 lg 档：右下角的通知常带凭证号、文件名这类长串，组件库缺省的卡片宽放不下
+   * 只写组件留给作者的宽度槽，挂在卡片形态的分组上，顶部的轻提示照旧按库的宽度；窄屏仍由库夹到视口宽减两侧留白
+   */
+  [data-scope='notification'][data-part='group'][data-preset='card'] {
+    --xh-notification-item-w: var(--xh-overlay-max-w-lg);
+  }
+
+  /*
+   * 状态色的实心底按固定明度校准：上面那份「原色兑黑八成」的明度由用户挑的状态色定，偏浅就压不住白字，
+   * 深字压在饱和底上小字号下又发糊，这里压到能上白字的深度，色相与彩度原样保留
+   * 黄比另外两族浅一档：压到 0.53 会塌成褐色，0.56 是还能上白字的最浅一档。品牌走 deriveBrandScale，info 本就够深
+   * 相对颜色语法高于浏览器地板，包在 @supports 里，够不着的引擎退回上面那份
+   */
+  @supports (color: oklch(from red l c h)) {
+    :root,
+    .dark,
+    [data-theme] {
+      --xh-color-success-600: oklch(from hsl(var(--success)) 0.53 c h);
+      --xh-color-danger-600: oklch(from hsl(var(--destructive)) 0.53 c h);
+      --xh-color-warning-600: oklch(from hsl(var(--warning)) 0.56 c h);
+    }
+  }
+}
