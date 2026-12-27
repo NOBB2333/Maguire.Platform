@@ -105,6 +105,55 @@ describe('强制下线', () => {
 
     expect(expire).not.toHaveBeenCalled()
   })
+
+  it('先收到强制下线的标签页在清会话前广播，另一标签页收到后原地弹窗而不重复广播', async () => {
+    localStorage.removeItem('xihan.next.force-logout')
+    localStorage.setItem('xihan.next.session', JSON.stringify({
+      accessToken: 'token',
+      refreshToken: 'refresh',
+      sessionId: 's-1',
+      user: { id: 'u-1' },
+    }))
+    const auth = useAuthStore()
+    auth.session = JSON.parse(localStorage.getItem('xihan.next.session')!)
+    const originalReset = access.$reset
+    access.$reset = () => {
+      access.accessToken = null
+      auth.clear()
+    }
+    try {
+      await mountIntegration()
+      const info = vi.spyOn(dialog, 'info').mockResolvedValue(undefined as never)
+      const expire = vi.spyOn(auth, 'expire').mockResolvedValue()
+
+      // 模拟另一个标签页先收到 ForceLogout 并写入广播键，随后才删掉 session 键
+      window.dispatchEvent(new StorageEvent('storage', {
+        key: 'xihan.next.force-logout',
+        newValue: JSON.stringify({ reason: '异地下线', nonce: '1' }),
+        storageArea: localStorage,
+      }))
+      expect(access.accessToken).toBeNull()
+      expect(info).toHaveBeenCalledOnce()
+      expect((info.mock.calls[0]![0] as { content: string }).content).toBe('异地下线')
+      // 紧随其后的 SESSION_KEY 移除不应再触发 expire() 直接跳转
+      localStorage.removeItem('xihan.next.session')
+      window.dispatchEvent(new StorageEvent('storage', {
+        key: 'xihan.next.session',
+        newValue: null,
+        storageArea: localStorage,
+      }))
+      expect(expire).not.toHaveBeenCalled()
+      // 随后本标签页自己的 SignalR ForceLogout 抵达，也不应重复弹窗或再写广播
+      expect(localStorage.getItem('xihan.next.force-logout')).toBeNull()
+      handlers.get(RealtimeMethods.ForceLogout)!({ reason: '异地下线' })
+      expect(info).toHaveBeenCalledOnce()
+    }
+    finally {
+      access.$reset = originalReset
+      localStorage.removeItem('xihan.next.session')
+      localStorage.removeItem('xihan.next.force-logout')
+    }
+  })
 })
 
 describe('页面设置推送', () => {

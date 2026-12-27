@@ -69,6 +69,9 @@ export default defineConfig({
         Kestrel__Endpoints__Grpc__Url: `http://127.0.0.1:${BACKEND_GRPC_PORT}`,
         BasicApp__Auth__CaptchaEnabled: 'false',
         BasicApp__Seed__SuperAdminPassword: SUPER_ADMIN.password,
+        // 通行密钥用例依赖宿主装配 WebAuthn：限定为本机端到端前端来源
+        XiHan__Security__WebAuthn__RelyingPartyId: 'localhost',
+        XiHan__Security__WebAuthn__Origins__0: FRONTEND_URL,
         // 示例插件带脚本页面，要受信任的签名：信任端到端的发布者密钥（plugin-package.ts 用它签包）
         BasicApp__Plugins__TrustedPublishers__0__Name: PLUGIN_PUBLISHER,
         BasicApp__Plugins__TrustedPublishers__0__PublicKey: trustedPublicKey(),

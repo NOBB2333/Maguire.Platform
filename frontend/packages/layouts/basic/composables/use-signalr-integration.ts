@@ -6,6 +6,7 @@
 import type { NotificationTone } from '@xihan-ui/headless'
 import type { ServerTaskProgressPayload } from '~/composables'
 import type { UserSettingChangedPayload } from '~/constants'
+import type { ForceLogoutBroadcast } from '~/stores'
 import type { NotificationContentFormat } from '~/types/enums'
 import { onMounted, onUnmounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -13,7 +14,7 @@ import { applyRemotePageSetting } from '~/components/schema'
 import { applyServerTaskProgress, dialog, islandStatus, notification, playNotificationSound, showDesktopNotification, useSignalR } from '~/composables'
 import { FAVORITES_SETTING_KEY, PREFERENCE_SETTING_KEY, USER_SETTING_CLIENT_ID } from '~/constants'
 import { RealtimeMethods } from '~/contracts'
-import { applyRemotePreferenceSnapshot, useAccessStore, useAppStore, useAuthStore, useFavoritesStore } from '~/stores'
+import { announceForceLogout, applyRemotePreferenceSnapshot, subscribeForceLogoutBroadcast, useAccessStore, useAppStore, useAuthStore, useFavoritesStore } from '~/stores'
 import { notificationSummary } from '~/utils'
 
 /**
@@ -61,7 +62,7 @@ export function useSignalRIntegration() {
   let reconnectTimer: ReturnType<typeof setInterval> | null = null
 
   /** 会话被吊销或被别处登录挤下线：清掉登录状态，弹窗说明原因，确认后回登录页；标签页留着，本人重新登录接着做 */
-  function handleForceLogout(payload: { reason?: string, targetSessionIds?: string[] }) {
+  function handleForceLogout(payload: ForceLogoutBroadcast, broadcast = true) {
     // 弹窗已经开着，不再叠一个
     if (isHandlingForceLogout)
       return
@@ -75,8 +76,10 @@ export function useSignalRIntegration() {
 
     isHandlingForceLogout = true
 
-    // 立即清除登录状态，防止刷新浏览器后仍可操作
+    // 立即清除登录状态，防止刷新浏览器后仍可操作；广播先于清会话，免得别的标签页先把会话清空当成静默过期
     signalR.stop()
+    if (broadcast)
+      announceForceLogout(payload)
     accessStore.$reset()
 
     // 被强制登出没有第二条路：只有一颗确认钮，关掉也当确认处理
@@ -272,12 +275,17 @@ export function useSignalRIntegration() {
     },
   )
 
+  const stopForceLogoutBroadcast = subscribeForceLogoutBroadcast((payload) => {
+    handleForceLogout(payload, false)
+  })
+
   onMounted(() => {
     void connect()
   })
 
   // 布局卸载：停掉监听与定时器、收起断开提示，再断开连接
   onUnmounted(() => {
+    stopForceLogoutBroadcast()
     stopTokenWatch()
     stopConnectedWatch()
     clearReconnectTimer()

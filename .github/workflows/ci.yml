@@ -163,7 +163,7 @@ jobs:
       - name: 分片
         working-directory: XiHan.BasicApp
         run: |
-          dotnet backend/test/XiHan.BasicApp.Integration.Tests/bin/Release/net10.0/XiHan.BasicApp.Integration.Tests.dll -list methods/json -noColor > "$RUNNER_TEMP/methods.json"
+          dotnet backend/test/XiHan.BasicApp.Integration.Tests/bin/Release/net11.0/XiHan.BasicApp.Integration.Tests.dll -list methods/json -noColor > "$RUNNER_TEMP/methods.json"
           node .github/scripts/test-shard.mjs "$RUNNER_TEMP/methods.json" "${{ matrix.shard }}" "$SHARDS" .github/scripts/test-weights.json "${{ matrix.db }}" > "$RUNNER_TEMP/classes.txt"
 
       - name: 集成测试

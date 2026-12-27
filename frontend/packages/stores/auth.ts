@@ -29,6 +29,8 @@ const REFRESH_LOCK = 'xihan.next.session-refresh'
 const SESSION_CONTEXT_KEY = 'xihan.next.session-context'
 /** 退出登录的广播：主动退出时写一下，别的标签页跟着清掉本地状态。会话只是过期时不写，各标签页留着自己的标签页与分屏 */
 const SIGNED_OUT_KEY = 'xihan.next.signed-out'
+/** 强制下线的广播：先收到实时推送的标签页在清会话前写一下，避免别的标签页把随后的会话清空当成静默过期而直接跳回登录页 */
+const FORCE_LOGOUT_KEY = 'xihan.next.force-logout'
 /** 会话没了时记下是谁的：本标签页的标签页与分屏还是他的，登录时据此认出换没换人 */
 const EXPIRED_USER_KEY = 'xihan.next.expired-user'
 /** 模仿 / 退出模仿后整页重建前留的标记：重建后的偏好水合不拿本地那份（属于上一身份）给新身份播种 */
@@ -261,9 +263,36 @@ function leavingPage(): Promise<never> {
   return new Promise<never>(() => {})
 }
 
+/** 强制下线时广播给别的标签页的载荷 */
+export interface ForceLogoutBroadcast {
+  reason?: string
+  targetSessionIds?: string[]
+}
+
 /** 别的标签页改了会话：只交给最近建起的 store（测试与热更新会重建它），监听只挂一次 */
 let storageFollower: ((event: StorageEvent) => void) | null = null
+let forceLogoutFollower: ((payload: ForceLogoutBroadcast) => void) | null = null
 let storageListening = false
+
+/** 订阅别的标签页转发过来的强制下线；返回取消订阅函数 */
+export function subscribeForceLogoutBroadcast(handler: (payload: ForceLogoutBroadcast) => void): () => void {
+  forceLogoutFollower = handler
+  return () => {
+    if (forceLogoutFollower === handler)
+      forceLogoutFollower = null
+  }
+}
+
+/** 广播强制下线给别的标签页：写入唯一值，确保每次都触发它们的 storage 事件 */
+export function announceForceLogout(payload: ForceLogoutBroadcast): void {
+  try {
+    localStorage.setItem(FORCE_LOGOUT_KEY, JSON.stringify({
+      ...payload,
+      nonce: `${Date.now()}-${Math.random()}`,
+    }))
+  }
+  catch {}
+}
 
 /** 换上处理别的标签页改动的函数；监听只挂一次，没有 window 的环境不挂 */
 function followStorage(handler: (event: StorageEvent) => void): void {
@@ -363,6 +392,21 @@ export const useAuthStore = defineStore('auth', () => {
       if (session.value || readExpiredUser() !== null) {
         clear()
         void endSession({ revoke: false, broadcast: false })
+      }
+    }
+    else if (event.key === FORCE_LOGOUT_KEY && event.newValue) {
+      // 先收到 ForceLogout 的标签页广播过来：交由实时集成原地清会话并弹窗说明，避免紧随其后的 SESSION_KEY 移除把本页静默跳走
+      if (session.value && forceLogoutFollower) {
+        try {
+          const parsed = JSON.parse(event.newValue) as ForceLogoutBroadcast
+          forceLogoutFollower({
+            reason: parsed.reason,
+            targetSessionIds: parsed.targetSessionIds,
+          })
+        }
+        catch {
+          forceLogoutFollower({})
+        }
       }
     }
     else if (event.key === SESSION_KEY) {

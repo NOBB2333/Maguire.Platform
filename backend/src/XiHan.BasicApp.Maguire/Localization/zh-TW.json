@@ -1,4 +1,8 @@
 {
+  "jobs.maguire.alerts.evaluator.description": "依週期評估已啟用的 Maguire 告警規則，依執行階段去重並自動恢復已解除的告警事件。",
+  "jobs.maguire.alerts.evaluator.title": "Maguire 告警規則評估",
+  "jobs.maguire.metrics.sampler.description": "依分鐘取樣已啟用的 Maguire 執行階段摘要與資源快照，寫入指標彙總桶。",
+  "jobs.maguire.metrics.sampler.title": "Maguire 指標取樣",
   "maguire.alert_incident.not_found": "告警事件 '{id}' 不存在。",
   "maguire.alert_incident.state_invalid": "目前告警狀態 '{status}' 不允許此操作。",
   "maguire.alert_rule.name_taken": "該執行環境下已存在同名告警規則 '{name}'。",

@@ -1,4 +1,8 @@
 {
+  "jobs.maguire.alerts.evaluator.description": "활성화된 Maguire 알림 규칙을 주기적으로 평가하고 중복 인시던트를 병합하며 복구된 알림을 자동 해결합니다.",
+  "jobs.maguire.alerts.evaluator.title": "Maguire 알림 규칙 평가",
+  "jobs.maguire.metrics.sampler.description": "활성화된 Maguire 런타임 지표를 매분 수집하여 집계 버킷에 기록합니다.",
+  "jobs.maguire.metrics.sampler.title": "Maguire 지표 샘플링",
   "maguire.alert_incident.not_found": "Alert incident '{id}' was not found.",
   "maguire.alert_incident.state_invalid": "Alert incident in status '{status}' cannot perform this transition.",
   "maguire.alert_rule.name_taken": "Alert rule '{name}' already exists on this runtime.",

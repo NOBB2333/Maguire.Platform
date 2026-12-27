@@ -1,4 +1,8 @@
 {
+  "jobs.maguire.alerts.evaluator.description": "Avalia regras de alerta habilitadas do Maguire, desduplica incidentes e resolve automaticamente alertas recuperados.",
+  "jobs.maguire.alerts.evaluator.title": "Avaliar regras de alerta do Maguire",
+  "jobs.maguire.metrics.sampler.description": "Coleta métricas dos runtimes habilitados do Maguire a cada minuto em buckets de agregação.",
+  "jobs.maguire.metrics.sampler.title": "Coletar métricas do Maguire",
   "maguire.alert_incident.not_found": "Alert incident '{id}' was not found.",
   "maguire.alert_incident.state_invalid": "Alert incident in status '{status}' cannot perform this transition.",
   "maguire.alert_rule.name_taken": "Alert rule '{name}' already exists on this runtime.",

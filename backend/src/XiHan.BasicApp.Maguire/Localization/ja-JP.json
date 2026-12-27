@@ -1,4 +1,8 @@
 {
+  "jobs.maguire.alerts.evaluator.description": "有効な Maguire アラートルールを定期評価し、インシデントを重複排除して復旧済みを自動解決します。",
+  "jobs.maguire.alerts.evaluator.title": "Maguire アラートルール評価",
+  "jobs.maguire.metrics.sampler.description": "有効な Maguire ランタイムの指標を毎分サンプリングし、集計バケットに保存します。",
+  "jobs.maguire.metrics.sampler.title": "Maguire 指標サンプリング",
   "maguire.alert_incident.not_found": "Alert incident '{id}' was not found.",
   "maguire.alert_incident.state_invalid": "Alert incident in status '{status}' cannot perform this transition.",
   "maguire.alert_rule.name_taken": "Alert rule '{name}' already exists on this runtime.",

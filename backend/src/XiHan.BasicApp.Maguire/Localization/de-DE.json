@@ -1,4 +1,8 @@
 {
+  "jobs.maguire.alerts.evaluator.description": "Wertet aktivierte Maguire-Warnregeln zyklisch aus, dedupliziert Vorfälle und löst behobene Vorfälle automatisch auf.",
+  "jobs.maguire.alerts.evaluator.title": "Maguire-Warnregelauswertung",
+  "jobs.maguire.metrics.sampler.description": "Erfasst jede Minute Laufzeitmetriken aller aktivierten Maguire-Runtimes in Aggregationsbuckets.",
+  "jobs.maguire.metrics.sampler.title": "Maguire-Metriksampling",
   "maguire.alert_incident.not_found": "Alert incident '{id}' was not found.",
   "maguire.alert_incident.state_invalid": "Alert incident in status '{status}' cannot perform this transition.",
   "maguire.alert_rule.name_taken": "Alert rule '{name}' already exists on this runtime.",

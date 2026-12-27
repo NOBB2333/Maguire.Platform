@@ -1,4 +1,8 @@
 {
+  "jobs.maguire.alerts.evaluator.description": "Оценивает включённые правила оповещений Maguire, дедуплицирует инциденты и автоматически закрывает восстановленные оповещения.",
+  "jobs.maguire.alerts.evaluator.title": "Оценка правил оповещений Maguire",
+  "jobs.maguire.metrics.sampler.description": "Каждую минуту собирает метрики включённых сред выполнения Maguire в агрегированные бакеты.",
+  "jobs.maguire.metrics.sampler.title": "Сбор метрик Maguire",
   "maguire.alert_incident.not_found": "Alert incident '{id}' was not found.",
   "maguire.alert_incident.state_invalid": "Alert incident in status '{status}' cannot perform this transition.",
   "maguire.alert_rule.name_taken": "Alert rule '{name}' already exists on this runtime.",
