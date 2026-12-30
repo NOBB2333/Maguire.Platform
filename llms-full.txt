@@ -2024,7 +2024,7 @@ Vite 按模式叠加读取，后者覆盖前者（见 [Vite 文档](https://cn.v
 
 | 工具 | 要求 | 用途 |
 | --- | --- | --- |
-| .NET SDK | .NET 10（目标框架 `net10.0`） | 后端构建、测试与运行；仓库根的 `global.json` 只指定测试运行器，不锁 SDK 版本 |
+| .NET SDK | .NET 11（目标框架 `net11.0`，C# 15.0） | 后端构建、测试与运行；仓库根的 `global.json` 只指定测试运行器，不锁 SDK 版本 |
 | Node.js | 24+ | 前端与文档站 |
 | pnpm | 11+ | 前端包管理；`frontend/package.json` 的 `packageManager` 写了确切版本，pnpm 会自动切换。前端没有锁文件，安装一律带 `--no-frozen-lockfile` |
 | Git | 近期版本即可 | 检出 BasicApp；以源码联调框架时再检出 XiHan.Framework |
@@ -3095,7 +3095,7 @@ XiHan.BasicApp 是曦寒生态的多租户中后台应用：后端基于 XiHan.F
 
 | 项 | 选型 |
 | --- | --- |
-| 运行时 | .NET 10（`net10.0`；警告即错误、Nullable、代码风格在构建期执行） |
+| 运行时 | .NET 11（`net11.0` / C# 15.0；警告即错误、Nullable、代码风格在构建期执行） |
 | 框架 | XiHan.Framework（Full Profile，NuGet 包；联调时以源码引用锁定提交） |
 | 数据 | SqlSugar（框架 `Persistence.SqlSugar`），PostgreSQL 为缺省库 |
 | 认证 | 框架 `Security.Jwt` 校验 HS256；签发、刷新与会话由 Identity 负责 |
@@ -3447,7 +3447,7 @@ XiHan.BasicApp/
 backend/
 ├─ XiHan.BasicApp.slnx           # 用框架的 NuGet 包，克隆即可构建
 ├─ XiHanFun.Local.slnx           # 另含同级框架的源码工程，联调框架用
-├─ Directory.Build.props         # net10.0、版本号、警告即错误、生成文档文件
+├─ Directory.Build.props         # net11.0、C# 15.0、版本号、警告即错误、生成文档文件
 ├─ Directory.Packages.props      # 中央包版本
 ├─ Directory.Build.targets       # 把 XiHanFrameworkReference 转成包引用或源码引用
 ├─ props/framework.props         # 框架引用方式：包版本与源码的锁定提交
@@ -5672,8 +5672,8 @@ cd frontend && pnpm gen:contracts
 
 ```bash
 dotnet build backend/XiHan.BasicApp.slnx -c Release --no-restore
-backend/test/XiHan.BasicApp.Architecture.Tests/bin/Release/net10.0/XiHan.BasicApp.Architecture.Tests
-backend/test/XiHan.BasicApp.Integration.Tests/bin/Release/net10.0/XiHan.BasicApp.Integration.Tests \
+backend/test/XiHan.BasicApp.Architecture.Tests/bin/Release/net11.0/XiHan.BasicApp.Architecture.Tests
+backend/test/XiHan.BasicApp.Integration.Tests/bin/Release/net11.0/XiHan.BasicApp.Integration.Tests \
   -class XiHan.BasicApp.Integration.Tests.PageViewsTests
 cd frontend && pnpm check
 ```

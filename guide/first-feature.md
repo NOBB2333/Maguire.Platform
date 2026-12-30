@@ -1412,8 +1412,8 @@ cd frontend && pnpm gen:contracts
 
 ```bash
 dotnet build backend/XiHan.BasicApp.slnx -c Release --no-restore
-backend/test/XiHan.BasicApp.Architecture.Tests/bin/Release/net10.0/XiHan.BasicApp.Architecture.Tests
-backend/test/XiHan.BasicApp.Integration.Tests/bin/Release/net10.0/XiHan.BasicApp.Integration.Tests \
+backend/test/XiHan.BasicApp.Architecture.Tests/bin/Release/net11.0/XiHan.BasicApp.Architecture.Tests
+backend/test/XiHan.BasicApp.Integration.Tests/bin/Release/net11.0/XiHan.BasicApp.Integration.Tests \
   -class XiHan.BasicApp.Integration.Tests.PageViewsTests
 cd frontend && pnpm check
 ```

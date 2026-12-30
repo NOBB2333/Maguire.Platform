@@ -42,7 +42,7 @@ XiHan.BasicApp/
 backend/
 ├─ XiHan.BasicApp.slnx           # 用框架的 NuGet 包，克隆即可构建
 ├─ XiHanFun.Local.slnx           # 另含同级框架的源码工程，联调框架用
-├─ Directory.Build.props         # net10.0、版本号、警告即错误、生成文档文件
+├─ Directory.Build.props         # net11.0、C# 15.0、版本号、警告即错误、生成文档文件
 ├─ Directory.Packages.props      # 中央包版本
 ├─ Directory.Build.targets       # 把 XiHanFrameworkReference 转成包引用或源码引用
 ├─ props/framework.props         # 框架引用方式：包版本与源码的锁定提交
