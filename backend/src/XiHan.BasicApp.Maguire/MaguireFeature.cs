@@ -27,7 +27,7 @@ namespace XiHan.BasicApp.Maguire;
 /// Maguire 采集控制平面模块（Tier 3，可选）
 /// </summary>
 /// <remarks>
-/// 宿主按 <c>BasicApp:Modules:Maguire:Enabled</c> 决定是否装配；登记 14 张控制平面表、84 个操作、28 个权限码、16 个页面与分钟级指标采样作业
+/// 宿主按 <c>BasicApp:Modules:Maguire:Enabled</c> 决定是否装配；登记 14 张控制平面表、92 个操作、29 个权限码、13 个页面与分钟级指标采样作业
 /// </remarks>
 public sealed class MaguireFeature : IFeature
 {

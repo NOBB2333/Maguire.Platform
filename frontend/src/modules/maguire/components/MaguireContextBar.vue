@@ -5,12 +5,7 @@
 
 <script setup lang="ts">
 import type { MaguireRangePreset } from '../composables/useMaguireContext'
-import { Icon } from '@iconify/vue'
 import {
-  XhButton,
-  XhButtonIndicator,
-  XhButtonLabel,
-  XhButtonPrefix,
   XhSwitch,
   XhTagLabel,
   XhTagRoot,
@@ -18,12 +13,12 @@ import {
 import { computed, onMounted, onUnmounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
-import { XInput, XSegmented, XSelect } from '~/components'
+import { XIconButton, XInput, XSegmented, XSelect } from '~/components'
 import { coverageTone, healthTone } from '../composables/maguire-helpers'
 import { useMaguireContext } from '../composables/useMaguireContext'
 
 /**
- * Maguire 顶部共享上下文栏：统一控制运行域选择、目标租户、UTC 时间窗、自动刷新与控制平面 / 数据平面快速跳转
+ * Maguire 紧凑顶部共享上下文栏：单行汇聚标题、状态徽标、运行域选择、时间窗、自动刷新与主操作槽
  */
 defineOptions({ name: 'MaguireContextBar' })
 
@@ -95,20 +90,6 @@ const rangeOptions = computed<Array<{ label: string, value: MaguireRangePreset }
   { label: '7d', value: '168' },
 ])
 
-/** 当前路径是否位于数据与开放服务平面 */
-const isDataPlane = computed(() => {
-  const dataRoutes = [
-    '/maguire/results',
-    '/maguire/deliveries',
-    '/maguire/services',
-    '/maguire/clients',
-    '/maguire/calls',
-    '/maguire/alerts',
-    '/maguire/runtimes',
-  ]
-  return dataRoutes.some(prefix => route.path.startsWith(prefix))
-})
-
 let autoTimer: ReturnType<typeof setInterval> | null = null
 
 /** 清理自动刷新定时器 */
@@ -154,69 +135,26 @@ onUnmounted(() => {
 
 <template>
   <header class="mg-context-bar">
-    <div class="mg-context-bar__row">
-      <div class="mg-context-bar__heading">
-        <h2 class="mg-context-bar__title">
-          {{ props.title }}
-        </h2>
-        <XhTagRoot
-          v-if="ctx.selectedRuntime"
-          variant="subtle"
-          size="sm"
-          :tone="healthTone(ctx.selectedRuntime.lastHealthState)"
-        >
-          <XhTagLabel>{{ ctx.selectedRuntime.lastHealthState || t('maguire.common.unknown') }}</XhTagLabel>
-        </XhTagRoot>
-        <XhTagRoot
-          v-if="ctx.selectedRuntime?.dbEngine"
-          variant="outline"
-          size="sm"
-          tone="neutral"
-        >
-          <XhTagLabel>{{ ctx.selectedRuntime.dbEngine }}</XhTagLabel>
-        </XhTagRoot>
-        <XhTagRoot
-          v-if="props.coverage"
-          variant="subtle"
-          size="sm"
-          :tone="coverageTone(props.coverage)"
-        >
-          <XhTagLabel>{{ t('maguire.context.coverage') }}: {{ props.coverage }}</XhTagLabel>
-        </XhTagRoot>
-      </div>
-
-      <div class="mg-context-bar__nav">
-        <XhButton
-          size="sm"
-          :variant="isDataPlane ? 'ghost' : 'subtle'"
-          @click="jumpTo('/maguire/overview')"
-        >
-          <XhButtonPrefix>
-            <Icon icon="lucide:layout-dashboard" width="14" height="14" />
-          </XhButtonPrefix>
-          <XhButtonLabel>{{ t('maguire.context.control_plane') }}</XhButtonLabel>
-        </XhButton>
-        <XhButton
-          size="sm"
-          :variant="isDataPlane ? 'subtle' : 'ghost'"
-          @click="jumpTo('/maguire/services')"
-        >
-          <XhButtonPrefix>
-            <Icon icon="lucide:plug-zap" width="14" height="14" />
-          </XhButtonPrefix>
-          <XhButtonLabel>{{ t('maguire.context.data_api_plane') }}</XhButtonLabel>
-        </XhButton>
-        <XhButton
-          size="sm"
-          variant="ghost"
-          @click="jumpTo('/maguire/runtimes')"
-        >
-          <XhButtonPrefix>
-            <Icon icon="lucide:server" width="14" height="14" />
-          </XhButtonPrefix>
-          <XhButtonLabel>{{ t('maguire.runtimes.title') }}</XhButtonLabel>
-        </XhButton>
-      </div>
+    <div class="mg-context-bar__heading">
+      <h2 class="mg-context-bar__title">
+        {{ props.title }}
+      </h2>
+      <XhTagRoot
+        v-if="ctx.selectedRuntime"
+        variant="subtle"
+        size="sm"
+        :tone="healthTone(ctx.selectedRuntime.lastHealthState)"
+      >
+        <XhTagLabel>{{ ctx.selectedRuntime.lastHealthState || t('maguire.common.unknown') }}</XhTagLabel>
+      </XhTagRoot>
+      <XhTagRoot
+        v-if="props.coverage"
+        variant="subtle"
+        size="sm"
+        :tone="coverageTone(props.coverage)"
+      >
+        <XhTagLabel>{{ t('maguire.context.coverage') }}: {{ props.coverage }}</XhTagLabel>
+      </XhTagRoot>
     </div>
 
     <div class="mg-context-bar__controls">
@@ -251,18 +189,20 @@ onUnmounted(() => {
         <span>{{ t('maguire.context.auto_refresh') }}</span>
       </label>
 
-      <XhButton
-        size="sm"
+      <XIconButton
+        icon="lucide:server"
+        :label="t('maguire.runtimes.title')"
+        variant="ghost"
+        @click="jumpTo('/maguire/runtimes')"
+      />
+
+      <XIconButton
+        icon="lucide:refresh-cw"
+        :label="t('maguire.common.refresh')"
         variant="outline"
         :loading="props.loading"
         @click="onRefresh"
-      >
-        <XhButtonPrefix>
-          <Icon icon="lucide:refresh-cw" width="14" height="14" />
-        </XhButtonPrefix>
-        <XhButtonIndicator />
-        <XhButtonLabel>{{ t('maguire.common.refresh') }}</XhButtonLabel>
-      </XhButton>
+      />
 
       <slot name="actions" />
     </div>
@@ -272,19 +212,13 @@ onUnmounted(() => {
 <style scoped>
 .mg-context-bar {
   display: flex;
-  flex-direction: column;
-  gap: var(--xh-space-2);
-  padding: var(--xh-space-3) var(--xh-space-4);
-  background-color: var(--xh-bg-surface);
-  border-block-end: 1px solid var(--xh-border-subtle);
-}
-
-.mg-context-bar__row {
-  display: flex;
   flex-wrap: wrap;
   gap: var(--xh-space-2);
   align-items: center;
   justify-content: space-between;
+  padding: var(--xh-space-2) var(--xh-space-4);
+  background-color: var(--xh-bg-surface);
+  border-block-end: 1px solid var(--xh-border-subtle);
 }
 
 .mg-context-bar__heading {
@@ -297,38 +231,33 @@ onUnmounted(() => {
 
 .mg-context-bar__title {
   margin: 0;
-  font-size: var(--xh-text-heading-3-size);
-  font-weight: var(--xh-text-heading-3-weight);
+  font-size: var(--xh-font-size-md);
+  font-weight: var(--xh-font-weight-semibold);
   color: var(--xh-fg-default);
-}
-
-.mg-context-bar__nav {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--xh-space-1);
-  align-items: center;
+  white-space: nowrap;
 }
 
 .mg-context-bar__controls {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: var(--xh-space-2);
   align-items: center;
+  flex-shrink: 0;
 }
 
 .mg-context-bar__field--runtime {
-  min-inline-size: 14rem;
+  min-inline-size: 11.5rem;
 }
 
 .mg-context-bar__field--tenant {
-  min-inline-size: 11rem;
+  inline-size: 8.5rem;
 }
 
 .mg-context-bar__auto {
   display: inline-flex;
-  gap: var(--xh-space-2);
+  gap: var(--xh-space-1);
   align-items: center;
-  font-size: var(--xh-text-secondary-size);
+  font-size: var(--xh-text-caption-size);
   color: var(--xh-fg-muted);
   white-space: nowrap;
 }

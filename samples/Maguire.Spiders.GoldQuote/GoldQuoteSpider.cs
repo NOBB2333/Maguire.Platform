@@ -7,9 +7,8 @@ using Maguire.Sdk;
 namespace Maguire.Spiders.GoldQuote;
 
 /// <summary>
-/// Live gold benchmark quote spider adapted from HeMaCup's <c>GoldQuoteService</c>.
-/// Primary source: Sina Finance (<c>AUTD</c>, <c>GC</c>, <c>XAU</c>, Latin1 decoded to avoid GB18030 exceptions).
-/// Backup source: Eastmoney push2 API.
+/// 黄金基准实时行情示例爬虫：支持上海金 Au(T+D)、COMEX 黄金（GC）、伦敦现货黄金（XAU）。
+/// 主源为新浪财经（按 Latin1 解码规避 GB18030 编码异常），缺失品种自动回退东方财富 push2 接口补齐。
 /// </summary>
 [Spider("gold-quote")]
 public sealed class GoldQuoteSpider : Spider
@@ -19,7 +18,10 @@ public sealed class GoldQuoteSpider : Spider
     private const string EastmoneyQuoteUrl = "https://push2.eastmoney.com/api/qt/ulist.np/get?fltt=2&fields=f2,f3,f4,f12,f13,f14,f18&secids=118.AUTD,101.GC00Y,122.XAU";
     private static readonly string[] _symbolOrder = ["AUTD", "GC", "XAU"];
 
-    [SpiderOperation("gold.snapshot", IsOpenApi = true, IsRetryable = true, Description = "Fetches latest AUTD, COMEX GC, and London XAU spot gold benchmarks.")]
+    /// <summary>
+    /// 拉取全部黄金基准品种的最新快照，逐品种落库并输出批次汇总。
+    /// </summary>
+    [SpiderOperation("gold.snapshot", IsOpenApi = true, IsRetryable = true, Description = "获取上海金 Au(T+D)、COMEX 黄金（GC）和伦敦现货黄金（XAU）最新基准行情")]
     public async ValueTask<GoldSnapshotDto> FetchSnapshotAsync(
         GoldSnapshotInput input,
         SpiderContext context,
@@ -46,7 +48,10 @@ public sealed class GoldQuoteSpider : Spider
         return snapshot;
     }
 
-    [SpiderOperation("gold.symbol", IsOpenApi = true, IsRetryable = true, Description = "Fetches live quote for a single gold benchmark symbol (AUTD, GC, or XAU).")]
+    /// <summary>
+    /// 查询单个黄金基准品种（AUTD / GC / XAU）的实时报价。
+    /// </summary>
+    [SpiderOperation("gold.symbol", IsOpenApi = true, IsRetryable = true, Description = "查询单个黄金基准品种（AUTD、GC 或 XAU）的实时行情")]
     public async ValueTask<GoldQuoteDto> FetchSymbolAsync(
         GoldSymbolInput input,
         SpiderContext context,
@@ -73,7 +78,7 @@ public sealed class GoldQuoteSpider : Spider
         string sinaUrl = string.IsNullOrWhiteSpace(apiBaseUrl) ? SinaQuoteUrl : $"{apiBaseUrl.TrimEnd('/')}/gold/sina";
         string eastmoneyUrl = string.IsNullOrWhiteSpace(apiBaseUrl) ? EastmoneyQuoteUrl : $"{apiBaseUrl.TrimEnd('/')}/gold/eastmoney";
 
-        // Primary: Sina Finance
+        // 主数据源：新浪财经行情接口
         try
         {
             RequestTarget sinaTarget = RequestTarget.ForSource(
@@ -106,10 +111,10 @@ public sealed class GoldQuoteSpider : Spider
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _ = ex;
-            // Fall through to Eastmoney backup source.
+            // 主源异常时自动降级到东方财富备用源
         }
 
-        // Backup: Eastmoney push2
+        // 备用数据源：东方财富 push2 接口（仅在主源品种不全时补齐）
         if (merged.Count < _symbolOrder.Length)
         {
             RequestTarget emTarget = RequestTarget.ForSource(
@@ -153,6 +158,7 @@ public sealed class GoldQuoteSpider : Spider
         return ordered;
     }
 
+    /// <summary>解析新浪财经逗号分隔的行情文本。</summary>
     public static IReadOnlyList<GoldQuoteDto> ParseSinaQuotes(string raw)
     {
         List<GoldQuoteDto> list = [];
@@ -197,6 +203,7 @@ public sealed class GoldQuoteSpider : Spider
         return list;
     }
 
+    /// <summary>解析东方财富 push2 JSON 行情响应。</summary>
     public static IReadOnlyList<GoldQuoteDto> ParseEastmoneyQuotes(string raw)
     {
         List<GoldQuoteDto> list = [];
@@ -269,10 +276,13 @@ public sealed class GoldQuoteSpider : Spider
         => decimal.TryParse(raw.Trim(), CultureInfo.InvariantCulture, out decimal value) ? value : 0m;
 }
 
+/// <summary>批量黄金行情快照入参。</summary>
 public sealed record GoldSnapshotInput(bool IncludeBackup = true, string? ApiBaseUrl = null);
 
+/// <summary>单品种黄金查询入参（AUTD / GC / XAU）。</summary>
 public sealed record GoldSymbolInput(string Symbol = "XAU", string? ApiBaseUrl = null);
 
+/// <summary>单品种黄金行情输出 DTO。</summary>
 public sealed record GoldQuoteDto(
     string Symbol,
     string Name,
@@ -284,6 +294,7 @@ public sealed record GoldQuoteDto(
     string Source,
     DateTimeOffset CollectedAtUtc);
 
+/// <summary>黄金行情批量快照输出 DTO。</summary>
 public sealed record GoldSnapshotDto(
     DateTimeOffset CollectedAtUtc,
     int Count,

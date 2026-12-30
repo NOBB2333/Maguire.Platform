@@ -3,6 +3,7 @@
 
 using System.Diagnostics;
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
@@ -51,6 +52,35 @@ public sealed record RuntimeGatewayResponse(
     long DurationMs,
     DateTimeOffset SampledAtUtc,
     JsonElement? Payload,
+    string? ErrorMessage)
+{
+    /// <summary>
+    /// 远端是否返回 2xx 成功状态
+    /// </summary>
+    public bool IsSuccess => HttpStatus is >= 200 and < 300;
+}
+
+/// <summary>
+/// 单次运行时文本或导出响应的包装
+/// </summary>
+/// <param name="RuntimeCode">目标运行时编码</param>
+/// <param name="Coverage">数据覆盖度（complete、partial、unreachable）</param>
+/// <param name="HttpStatus">远端 HTTP 状态码（不可达时为 0）</param>
+/// <param name="DurationMs">调用耗时毫秒</param>
+/// <param name="SampledAtUtc">采样时间（UTC）</param>
+/// <param name="ContentType">响应内容类型</param>
+/// <param name="FileName">建议下载文件名</param>
+/// <param name="Content">文本响应内容</param>
+/// <param name="ErrorMessage">失败或不可达时的诊断信息</param>
+public sealed record RuntimeGatewayTextResponse(
+    string RuntimeCode,
+    string Coverage,
+    int HttpStatus,
+    long DurationMs,
+    DateTimeOffset SampledAtUtc,
+    string ContentType,
+    string? FileName,
+    string Content,
     string? ErrorMessage)
 {
     /// <summary>
@@ -308,6 +338,191 @@ public sealed partial class MaguireRuntimeGateway(
         }
 
         return await GetAsync(runtime, relativePath, cancellationToken, targetTenantId).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// 按运行时编码解析并读取文本或导出流响应
+    /// </summary>
+    /// <param name="runtimeCode">可选的运行时编码</param>
+    /// <param name="relativePath">相对路径</param>
+    /// <param name="accept">期望的 Accept 头</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <param name="targetTenantId">可选目标租户查询参数</param>
+    /// <param name="ownerTenantId">可选属主租户标识（为空时不限制）</param>
+    /// <returns>文本或导出响应包装</returns>
+    public async Task<RuntimeGatewayTextResponse> GetTextAsync(
+        string? runtimeCode,
+        string relativePath,
+        string accept,
+        CancellationToken cancellationToken,
+        string? targetTenantId = null,
+        string? ownerTenantId = null)
+    {
+        var sampledAt = clock.GetUtcNow();
+        var resolved = await ResolveRuntimeAsync(runtimeCode, cancellationToken, ownerTenantId).ConfigureAwait(false);
+        if (!resolved.TryGetValue(out var runtime))
+        {
+            return new RuntimeGatewayTextResponse(
+                runtimeCode?.Trim() ?? "none",
+                MaguireCoverage.Unreachable,
+                0,
+                0,
+                sampledAt,
+                "text/plain",
+                null,
+                string.Empty,
+                resolved.Error?.Code ?? MaguireErrors.RuntimeNotFound);
+        }
+
+        var validated = ValidateBaseUrl(runtime.BaseUrl);
+        if (!validated.TryGetValue(out var baseUrl))
+        {
+            return new RuntimeGatewayTextResponse(runtime.RuntimeCode, MaguireCoverage.Unreachable, 0, 0, sampledAt, "text/plain", null, string.Empty, "invalid_base_url");
+        }
+
+        var path = relativePath.StartsWith('/') ? relativePath : "/" + relativePath;
+        path = AppendTenantQuery(path, targetTenantId);
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, baseUrl + path);
+        if (!string.IsNullOrWhiteSpace(accept))
+        {
+            request.Headers.Accept.ParseAdd(accept);
+        }
+
+        if (!AttachAuthHeader(runtime, request, out var authError))
+        {
+            return new RuntimeGatewayTextResponse(runtime.RuntimeCode, MaguireCoverage.Unreachable, 0, 0, sampledAt, "text/plain", null, string.Empty, authError);
+        }
+
+        var timeout = TimeSpan.FromSeconds(Math.Max(options.RuntimeTimeoutSeconds, 30));
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        linked.CancelAfter(timeout);
+
+        var watch = Stopwatch.StartNew();
+        try
+        {
+            using var response = await httpClientFactory.CreateClient(HttpClientName)
+                .SendAsync(request, HttpCompletionOption.ResponseContentRead, linked.Token)
+                .ConfigureAwait(false);
+            watch.Stop();
+
+            var body = await response.Content.ReadAsStringAsync(linked.Token).ConfigureAwait(false);
+            var status = (int)response.StatusCode;
+            var contentType = response.Content.Headers.ContentType?.MediaType ?? "text/plain";
+            var fileName = response.Content.Headers.ContentDisposition?.FileNameStar
+                ?? response.Content.Headers.ContentDisposition?.FileName?.Trim('"');
+            var coverage = response.IsSuccessStatusCode
+                ? MaguireCoverage.Complete
+                : status is 404 or 405 or 501
+                    ? MaguireCoverage.Partial
+                    : MaguireCoverage.Unreachable;
+            var errorText = response.IsSuccessStatusCode ? null : $"HTTP {status}: {ClipText(body, 256)}";
+
+            return new RuntimeGatewayTextResponse(runtime.RuntimeCode, coverage, status, watch.ElapsedMilliseconds, sampledAt, contentType, fileName, response.IsSuccessStatusCode ? body : string.Empty, errorText);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            watch.Stop();
+            LogRuntimeTimeout(logger, runtime.RuntimeCode, path, (int)timeout.TotalMilliseconds);
+            return new RuntimeGatewayTextResponse(runtime.RuntimeCode, MaguireCoverage.Unreachable, 0, watch.ElapsedMilliseconds, sampledAt, "text/plain", null, string.Empty, $"Timeout after {(int)timeout.TotalMilliseconds}ms");
+        }
+        catch (HttpRequestException exception)
+        {
+            watch.Stop();
+            LogRuntimeFailed(logger, exception, runtime.RuntimeCode, path);
+            return new RuntimeGatewayTextResponse(runtime.RuntimeCode, MaguireCoverage.Unreachable, 0, watch.ElapsedMilliseconds, sampledAt, "text/plain", null, string.Empty, exception.Message);
+        }
+    }
+
+    /// <summary>
+    /// 向指定运行时上传 multipart 二进制文件
+    /// </summary>
+    /// <param name="runtimeCode">目标运行时编码（必填）</param>
+    /// <param name="relativePath">相对路径（含查询参数）</param>
+    /// <param name="fieldName">表单文件字段名</param>
+    /// <param name="fileName">上传文件名</param>
+    /// <param name="content">文件二进制内容</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <param name="ownerTenantId">可选属主租户标识</param>
+    /// <returns>上传结果响应</returns>
+    public async Task<Result<RuntimeGatewayResponse>> UploadMultipartAsync(
+        string? runtimeCode,
+        string relativePath,
+        string fieldName,
+        string fileName,
+        byte[] content,
+        CancellationToken cancellationToken,
+        string? ownerTenantId = null)
+    {
+        var resolved = await ResolveRuntimeForWriteAsync(runtimeCode, cancellationToken, ownerTenantId).ConfigureAwait(false);
+        if (!resolved.TryGetValue(out var runtime))
+        {
+            return resolved.Error!;
+        }
+
+        var sampledAt = clock.GetUtcNow();
+        var validated = ValidateBaseUrl(runtime.BaseUrl);
+        if (!validated.TryGetValue(out var baseUrl))
+        {
+            return InvalidUrl(runtime.BaseUrl);
+        }
+
+        var path = relativePath.StartsWith('/') ? relativePath : "/" + relativePath;
+        using var form = new MultipartFormDataContent();
+        using var fileContent = new ByteArrayContent(content);
+        fileContent.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+        form.Add(fileContent, fieldName, fileName);
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, baseUrl + path) { Content = form };
+        request.Headers.Accept.ParseAdd("application/json");
+        if (!AttachAuthHeader(runtime, request, out _))
+        {
+            return Error.Unavailable(MaguireErrors.CredentialUnreadable, MaguireMessages.CredentialUnreadable, MessageArguments.Of(("code", runtime.RuntimeCode)));
+        }
+
+        var timeout = TimeSpan.FromSeconds(Math.Max(options.RuntimeTimeoutSeconds, 60));
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        linked.CancelAfter(timeout);
+
+        var watch = Stopwatch.StartNew();
+        try
+        {
+            using var response = await httpClientFactory.CreateClient(HttpClientName)
+                .SendAsync(request, HttpCompletionOption.ResponseContentRead, linked.Token)
+                .ConfigureAwait(false);
+            watch.Stop();
+
+            var body = await response.Content.ReadAsStringAsync(linked.Token).ConfigureAwait(false);
+            var payload = TryParseJson(body);
+            var status = (int)response.StatusCode;
+            if (!response.IsSuccessStatusCode)
+            {
+                return Error.Unavailable(
+                    MaguireErrors.RuntimeRequestFailed,
+                    MaguireMessages.RuntimeRequestFailed,
+                    MessageArguments.Of(("code", runtime.RuntimeCode), ("status", status)));
+            }
+
+            return new RuntimeGatewayResponse(runtime.RuntimeCode, MaguireCoverage.Complete, status, watch.ElapsedMilliseconds, sampledAt, payload, null);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            watch.Stop();
+            LogRuntimeTimeout(logger, runtime.RuntimeCode, path, (int)timeout.TotalMilliseconds);
+            return Error.Unavailable(
+                MaguireErrors.RuntimeUnreachable,
+                MaguireMessages.RuntimeUnreachable,
+                MessageArguments.Of(("code", runtime.RuntimeCode), ("reason", $"Timeout after {(int)timeout.TotalMilliseconds}ms")));
+        }
+        catch (HttpRequestException exception)
+        {
+            watch.Stop();
+            LogRuntimeFailed(logger, exception, runtime.RuntimeCode, path);
+            return Error.Unavailable(
+                MaguireErrors.RuntimeUnreachable,
+                MaguireMessages.RuntimeUnreachable,
+                MessageArguments.Of(("code", runtime.RuntimeCode), ("reason", exception.Message)));
+        }
     }
 
     /// <summary>

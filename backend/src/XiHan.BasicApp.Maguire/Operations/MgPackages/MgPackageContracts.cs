@@ -128,3 +128,16 @@ public sealed record MgPackageActionResponse(
     string RuntimeCoverage,
     JsonElement? RuntimeResponse,
     string? RuntimeError);
+
+/// <summary>
+/// 直接上传爬虫包制品请求
+/// </summary>
+/// <param name="RuntimeCode">目标运行时编码</param>
+/// <param name="FileName">上传文件名（如 demo.spider）</param>
+/// <param name="Base64Content">制品文件 Base64 编码内容</param>
+/// <param name="Activate">上传完成后是否立即激活</param>
+public sealed record UploadMgPackageRequest(
+    [Required, StringLength(64, MinimumLength = 1)] string RuntimeCode,
+    [Required, StringLength(256, MinimumLength = 1)] string FileName,
+    [Required] string Base64Content,
+    bool Activate = false);

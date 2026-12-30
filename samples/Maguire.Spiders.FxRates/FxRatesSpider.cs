@@ -5,8 +5,8 @@ using Maguire.Sdk;
 namespace Maguire.Spiders.FxRates;
 
 /// <summary>
-/// Free public FX reference-rate spider backed by Frankfurter / ECB (no API key required).
-/// Supports multi-currency batch snapshots (<c>rates.latest</c>) and real-time pair lookup (<c>rates.pair</c>).
+/// 公共汇率参考价示例爬虫（数据源：Frankfurter / 欧洲央行 ECB，免 API Key）。
+/// 支持多币种批量快照（<c>rates.latest</c>）与单货币对实时查询（<c>rates.pair</c>）。
 /// </summary>
 [Spider("fx-rates")]
 public sealed class FxRatesSpider : Spider
@@ -14,7 +14,10 @@ public sealed class FxRatesSpider : Spider
     private const string FrankfurterBaseUrl = "https://api.frankfurter.dev/v1/latest";
     private const string DefaultSymbols = "CNY,EUR,JPY,GBP,HKD,SGD,AUD";
 
-    [SpiderOperation("rates.latest", IsOpenApi = true, IsRetryable = true, Description = "Fetches latest ECB reference FX rates for configured target currencies.")]
+    /// <summary>
+    /// 批量拉取基准货币对多目标货币的最新参考汇率，逐币种写出明细并汇总批次结果。
+    /// </summary>
+    [SpiderOperation("rates.latest", IsOpenApi = true, IsRetryable = true, Description = "获取欧洲央行（ECB）指定目标货币的最新参考汇率")]
     public async ValueTask<FxBatchDto> FetchLatestAsync(
         FxLatestInput input,
         SpiderContext context,
@@ -45,7 +48,10 @@ public sealed class FxRatesSpider : Spider
         return batch;
     }
 
-    [SpiderOperation("rates.pair", IsOpenApi = true, IsRetryable = true, Description = "Fetches a single live currency pair rate from Frankfurter / ECB.")]
+    /// <summary>
+    /// 查询单个货币对（如 USD/CNY）的实时参考汇率。
+    /// </summary>
+    [SpiderOperation("rates.pair", IsOpenApi = true, IsRetryable = true, Description = "查询 Frankfurter / ECB 指定货币对的实时参考汇率")]
     public async ValueTask<FxRateRowDto> FetchPairAsync(
         FxPairInput input,
         SpiderContext context,
@@ -68,6 +74,9 @@ public sealed class FxRatesSpider : Spider
         return row;
     }
 
+    /// <summary>
+    /// 经由 Maguire 托管 HTTP 客户端请求 Frankfurter 接口并反序列化 JSON。
+    /// </summary>
     private static async ValueTask<FrankfurterPayload> FetchPayloadAsync(string url, SpiderContext context, CancellationToken ct)
     {
         RequestTarget target = RequestTarget.ForSource(
@@ -91,10 +100,13 @@ public sealed class FxRatesSpider : Spider
     }
 }
 
+/// <summary>批量汇率查询入参（基准币种、逗号分隔的目标币种、可选中继地址）。</summary>
 public sealed record FxLatestInput(string BaseCurrency = "USD", string Symbols = "CNY,EUR,JPY,GBP,HKD,SGD,AUD", string? ApiBaseUrl = null);
 
+/// <summary>单货币对查询入参。</summary>
 public sealed record FxPairInput(string BaseCurrency = "USD", string QuoteCurrency = "CNY", string? ApiBaseUrl = null);
 
+/// <summary>单条汇率记录输出 DTO。</summary>
 public sealed record FxRateRowDto(
     string BaseCurrency,
     string QuoteCurrency,
@@ -103,6 +115,7 @@ public sealed record FxRateRowDto(
     string Source,
     DateTimeOffset CollectedAtUtc);
 
+/// <summary>批量汇率汇总输出 DTO。</summary>
 public sealed record FxBatchDto(
     string BaseCurrency,
     string RateDate,

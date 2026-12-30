@@ -2,6 +2,6 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "type": "object",
   "properties": {
-    "symbol": { "type": "string", "enum": ["AUTD", "GC", "XAU"], "description": "Gold benchmark symbol (AUTD=Shanghai Gold, GC=COMEX, XAU=London Spot)" }
+    "symbol": { "type": "string", "enum": ["AUTD", "GC", "XAU"], "description": "黄金基准品种代码（AUTD=上海金，GC=COMEX 黄金，XAU=伦敦现货黄金）" }
   }
 }

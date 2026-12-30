@@ -169,6 +169,11 @@ public static class MaguireJsonHelpers
                 {
                     return prop.Value.GetString();
                 }
+
+                if (prop.Value.ValueKind == JsonValueKind.Number)
+                {
+                    return prop.Value.GetRawText();
+                }
             }
         }
 

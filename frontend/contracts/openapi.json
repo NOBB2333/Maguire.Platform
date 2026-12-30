@@ -336,6 +336,11 @@
       "description": "Maguire \u722C\u866B\u76EE\u5F55\u76F8\u5173\u63A5\u53E3\u3002"
     },
     {
+      "name": "mg-traces",
+      "x-displayName": "\u6293\u5305\u8FFD\u8E2A",
+      "description": "Maguire HTTP \u8BF7\u6C42\u4E0E\u54CD\u5E94\u6293\u5305\u8FFD\u8E2A\u76F8\u5173\u63A5\u53E3\u3002"
+    },
+    {
       "name": "migrations",
       "x-displayName": "\u5347\u7EA7\u8BB0\u5F55",
       "description": "\u6BCF\u4E00\u6B65\u7ED3\u6784\u5347\u7EA7\u7684\u6279\u6B21\u3001\u7248\u672C\u3001\u811A\u672C\u3001\u6267\u884C\u7684 SQL\u3001\u8017\u65F6\u3001\u7ED3\u679C\u4E0E\u8282\u70B9\u3002"
@@ -45698,6 +45703,108 @@
         }
       }
     },
+    "/api/mg-packages:upload": {
+      "post": {
+        "operationId": "mg-packages.upload",
+        "tags": [
+          "mg-packages"
+        ],
+        "summary": "\u722C\u866B\u5305\u7BA1\u7406 - \u4E0A\u4F20\u5236\u54C1",
+        "description": "\u9700\u8981\u6743\u9650 maguire.mg-packages.manage\uFF08\u7BA1\u7406\u722C\u866B\u5305\u7BA1\u7406\uFF09\u3002",
+        "x-xihan-stability": "Preview",
+        "x-xihan-permission": "maguire.mg-packages.manage",
+        "parameters": [],
+        "requestBody": {
+          "description": "\u76F4\u63A5\u4E0A\u4F20\u722C\u866B\u5305\u5236\u54C1\u8BF7\u6C42",
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "UploadMgPackageRequest",
+                "description": "\u76F4\u63A5\u4E0A\u4F20\u722C\u866B\u5305\u5236\u54C1\u8BF7\u6C42",
+                "type": "object",
+                "properties": {
+                  "runtimeCode": {
+                    "description": "\u76EE\u6807\u8FD0\u884C\u65F6\u7F16\u7801",
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "fileName": {
+                    "description": "\u4E0A\u4F20\u6587\u4EF6\u540D\uFF08\u5982 demo.spider\uFF09",
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "base64Content": {
+                    "description": "\u5236\u54C1\u6587\u4EF6 Base64 \u7F16\u7801\u5185\u5BB9",
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "activate": {
+                    "description": "\u4E0A\u4F20\u5B8C\u6210\u540E\u662F\u5426\u7ACB\u5373\u6FC0\u6D3B",
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "runtimeCode",
+                  "fileName",
+                  "base64Content"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "\u722C\u866B\u5305\u751F\u547D\u5468\u671F\u64CD\u4F5C\u54CD\u5E94",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "MgPackageActionResponse",
+                  "description": "\u722C\u866B\u5305\u751F\u547D\u5468\u671F\u64CD\u4F5C\u54CD\u5E94",
+                  "type": "object",
+                  "properties": {
+                    "package": {
+                      "description": "\u66F4\u65B0\u540E\u7684\u722C\u866B\u5305\u4FE1\u606F",
+                      "$ref": "#/components/schemas/MgSpiderPackageResponse"
+                    },
+                    "runtimeCoverage": {
+                      "description": "\u8FD0\u884C\u65F6\u540C\u6B65\u8986\u76D6\u5EA6",
+                      "type": "string"
+                    },
+                    "runtimeResponse": {
+                      "description": "\u8FD0\u884C\u65F6\u8FD4\u56DE\u8F7D\u8377"
+                    },
+                    "runtimeError": {
+                      "description": "\u8FD0\u884C\u65F6\u540C\u6B65\u5F02\u5E38\u4FE1\u606F",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "package",
+                    "runtimeCoverage"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "\u9519\u8BEF",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/mg-plans": {
       "delete": {
         "operationId": "mg-plans.delete",
@@ -46874,20 +46981,6 @@
             }
           },
           {
-            "name": "itemType",
-            "in": "query",
-            "description": "\u4FDD\u7559\u5B57\u6BB5\uFF08\u8FD0\u884C\u65F6\u4E0D\u652F\u6301\u6309\u6570\u636E\u7C7B\u578B\u670D\u52A1\u7AEF\u7B5B\u9009\uFF09",
-            "required": false,
-            "schema": {
-              "description": "\u4FDD\u7559\u5B57\u6BB5\uFF08\u8FD0\u884C\u65F6\u4E0D\u652F\u6301\u6309\u6570\u636E\u7C7B\u578B\u670D\u52A1\u7AEF\u7B5B\u9009\uFF09",
-              "type": [
-                "string",
-                "null"
-              ],
-              "maxLength": 128
-            }
-          },
-          {
             "name": "cursor",
             "in": "query",
             "description": "\u6E38\u6807\u5206\u9875\u4EE4\u724C",
@@ -47138,6 +47231,697 @@
                     "coverage",
                     "httpStatus",
                     "sampledAtUtc"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "\u9519\u8BEF",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/mg-results:dataset-dictionary": {
+      "get": {
+        "operationId": "mg-results.dataset-dictionary",
+        "tags": [
+          "mg-results"
+        ],
+        "description": "\u9700\u8981\u6743\u9650 maguire.mg-results.read\uFF08\u67E5\u770B\u91C7\u96C6\u7ED3\u679C\uFF09\u3002",
+        "x-xihan-stability": "Preview",
+        "x-xihan-permission": "maguire.mg-results.read",
+        "parameters": [
+          {
+            "name": "runtimeCode",
+            "in": "query",
+            "description": "\u53EF\u9009\u8FD0\u884C\u65F6\u7F16\u7801",
+            "required": false,
+            "schema": {
+              "description": "\u53EF\u9009\u8FD0\u884C\u65F6\u7F16\u7801",
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 64
+            }
+          },
+          {
+            "name": "targetTenantId",
+            "in": "query",
+            "description": "\u53EF\u9009\u76EE\u6807\u79DF\u6237",
+            "required": false,
+            "schema": {
+              "description": "\u53EF\u9009\u76EE\u6807\u79DF\u6237",
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 64
+            }
+          },
+          {
+            "name": "spiderId",
+            "in": "query",
+            "description": "\u53EF\u9009\u722C\u866B\u6807\u8BC6\u8FC7\u6EE4",
+            "required": false,
+            "schema": {
+              "description": "\u53EF\u9009\u722C\u866B\u6807\u8BC6\u8FC7\u6EE4",
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 128
+            }
+          },
+          {
+            "name": "packageId",
+            "in": "query",
+            "description": "\u53EF\u9009\u5236\u54C1\u5305\u6807\u8BC6\u8FC7\u6EE4",
+            "required": false,
+            "schema": {
+              "description": "\u53EF\u9009\u5236\u54C1\u5305\u6807\u8BC6\u8FC7\u6EE4",
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 128
+            }
+          },
+          {
+            "name": "schemaId",
+            "in": "query",
+            "description": "\u53EF\u9009\u6570\u636E\u96C6 Schema \u6807\u8BC6\u8FC7\u6EE4",
+            "required": false,
+            "schema": {
+              "description": "\u53EF\u9009\u6570\u636E\u96C6 Schema \u6807\u8BC6\u8FC7\u6EE4",
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 128
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "description": "\u5BFC\u51FA\u683C\u5F0F\uFF08markdown\u3001csv \u6216 json\uFF09",
+            "required": false,
+            "schema": {
+              "description": "\u5BFC\u51FA\u683C\u5F0F\uFF08markdown\u3001csv \u6216 json\uFF09",
+              "type": "string",
+              "maxLength": 16
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "\u6570\u636E\u96C6\u7269\u7406\u6570\u636E\u5B57\u5178\u5BFC\u51FA\u54CD\u5E94",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "MgDatasetDictionaryResponse",
+                  "description": "\u6570\u636E\u96C6\u7269\u7406\u6570\u636E\u5B57\u5178\u5BFC\u51FA\u54CD\u5E94",
+                  "type": "object",
+                  "properties": {
+                    "runtimeCode": {
+                      "description": "\u8FD0\u884C\u65F6\u7F16\u7801",
+                      "type": "string"
+                    },
+                    "coverage": {
+                      "description": "\u6570\u636E\u8986\u76D6\u5EA6",
+                      "type": "string"
+                    },
+                    "format": {
+                      "description": "\u5BFC\u51FA\u683C\u5F0F\uFF08markdown\u3001csv \u6216 json\uFF09",
+                      "type": "string"
+                    },
+                    "contentType": {
+                      "description": "\u6587\u4EF6 MIME \u7C7B\u578B",
+                      "type": "string"
+                    },
+                    "fileName": {
+                      "description": "\u5EFA\u8BAE\u5BFC\u51FA\u6587\u4EF6\u540D",
+                      "type": "string"
+                    },
+                    "content": {
+                      "description": "\u5BFC\u51FA\u7684\u5B57\u5178\u6587\u672C\u5185\u5BB9",
+                      "type": "string"
+                    },
+                    "errorMessage": {
+                      "description": "\u5931\u8D25\u8BCA\u65AD\u4FE1\u606F",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "runtimeCode",
+                    "coverage",
+                    "format",
+                    "contentType",
+                    "fileName",
+                    "content"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "\u9519\u8BEF",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/mg-results:dataset-export": {
+      "get": {
+        "operationId": "mg-results.dataset-export",
+        "tags": [
+          "mg-results"
+        ],
+        "summary": "\u91C7\u96C6\u7ED3\u679C - \u5BFC\u51FA\u6570\u636E\u96C6",
+        "description": "\u9700\u8981\u6743\u9650 maguire.mg-results.read\uFF08\u67E5\u770B\u91C7\u96C6\u7ED3\u679C\uFF09\u3002",
+        "x-xihan-stability": "Preview",
+        "x-xihan-permission": "maguire.mg-results.read",
+        "parameters": [
+          {
+            "name": "schemaId",
+            "in": "query",
+            "description": "\u76EE\u6807\u6570\u636E\u96C6 Schema \u6807\u8BC6",
+            "required": true,
+            "schema": {
+              "description": "\u76EE\u6807\u6570\u636E\u96C6 Schema \u6807\u8BC6",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "description": "\u5BFC\u51FA\u683C\u5F0F\uFF08csv \u6216 jsonl\uFF09",
+            "required": false,
+            "schema": {
+              "description": "\u5BFC\u51FA\u683C\u5F0F\uFF08csv \u6216 jsonl\uFF09",
+              "type": "string",
+              "maxLength": 16
+            }
+          },
+          {
+            "name": "runtimeCode",
+            "in": "query",
+            "description": "\u53EF\u9009\u8FD0\u884C\u65F6\u7F16\u7801",
+            "required": false,
+            "schema": {
+              "description": "\u53EF\u9009\u8FD0\u884C\u65F6\u7F16\u7801",
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 64
+            }
+          },
+          {
+            "name": "runId",
+            "in": "query",
+            "description": "\u53EF\u9009\u8FD0\u884C\u6807\u8BC6\u8FC7\u6EE4",
+            "required": false,
+            "schema": {
+              "description": "\u53EF\u9009\u8FD0\u884C\u6807\u8BC6\u8FC7\u6EE4",
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 128
+            }
+          },
+          {
+            "name": "latestOnly",
+            "in": "query",
+            "description": "\u662F\u5426\u4EC5\u5BFC\u51FA\u6700\u65B0\u8BB0\u5F55",
+            "required": false,
+            "schema": {
+              "description": "\u662F\u5426\u4EC5\u5BFC\u51FA\u6700\u65B0\u8BB0\u5F55",
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "keyword",
+            "in": "query",
+            "description": "\u53EF\u9009\u5173\u952E\u5B57\u8FC7\u6EE4",
+            "required": false,
+            "schema": {
+              "description": "\u53EF\u9009\u5173\u952E\u5B57\u8FC7\u6EE4",
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "targetTenantId",
+            "in": "query",
+            "description": "\u53EF\u9009\u76EE\u6807\u79DF\u6237",
+            "required": false,
+            "schema": {
+              "description": "\u53EF\u9009\u76EE\u6807\u79DF\u6237",
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 64
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "\u6570\u636E\u96C6\u5BFC\u51FA\u54CD\u5E94",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "MgDatasetExportResponse",
+                  "description": "\u6570\u636E\u96C6\u5BFC\u51FA\u54CD\u5E94",
+                  "type": "object",
+                  "properties": {
+                    "runtimeCode": {
+                      "description": "\u8FD0\u884C\u65F6\u7F16\u7801",
+                      "type": "string"
+                    },
+                    "schemaId": {
+                      "description": "\u6570\u636E\u96C6 Schema \u6807\u8BC6",
+                      "type": "string"
+                    },
+                    "coverage": {
+                      "description": "\u6570\u636E\u8986\u76D6\u5EA6",
+                      "type": "string"
+                    },
+                    "fileName": {
+                      "description": "\u5EFA\u8BAE\u5BFC\u51FA\u6587\u4EF6\u540D",
+                      "type": "string"
+                    },
+                    "contentType": {
+                      "description": "\u6587\u4EF6 MIME \u7C7B\u578B",
+                      "type": "string"
+                    },
+                    "content": {
+                      "description": "\u5BFC\u51FA\u7684\u6587\u672C\u5185\u5BB9",
+                      "type": "string"
+                    },
+                    "errorMessage": {
+                      "description": "\u5931\u8D25\u8BCA\u65AD\u4FE1\u606F",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "runtimeCode",
+                    "schemaId",
+                    "coverage",
+                    "fileName",
+                    "contentType",
+                    "content"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "\u9519\u8BEF",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/mg-results:dataset-records": {
+      "get": {
+        "operationId": "mg-results.dataset-records",
+        "tags": [
+          "mg-results"
+        ],
+        "summary": "\u91C7\u96C6\u7ED3\u679C - \u6570\u636E\u96C6\u8BB0\u5F55",
+        "description": "\u9700\u8981\u6743\u9650 maguire.mg-results.read\uFF08\u67E5\u770B\u91C7\u96C6\u7ED3\u679C\uFF09\u3002",
+        "x-xihan-stability": "Preview",
+        "x-xihan-permission": "maguire.mg-results.read",
+        "parameters": [
+          {
+            "name": "schemaId",
+            "in": "query",
+            "description": "\u76EE\u6807\u6570\u636E\u96C6 Schema \u6807\u8BC6",
+            "required": true,
+            "schema": {
+              "description": "\u76EE\u6807\u6570\u636E\u96C6 Schema \u6807\u8BC6",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          {
+            "name": "runtimeCode",
+            "in": "query",
+            "description": "\u53EF\u9009\u8FD0\u884C\u65F6\u7F16\u7801",
+            "required": false,
+            "schema": {
+              "description": "\u53EF\u9009\u8FD0\u884C\u65F6\u7F16\u7801",
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 64
+            }
+          },
+          {
+            "name": "runId",
+            "in": "query",
+            "description": "\u53EF\u9009\u8FD0\u884C\u6807\u8BC6\u8FC7\u6EE4",
+            "required": false,
+            "schema": {
+              "description": "\u53EF\u9009\u8FD0\u884C\u6807\u8BC6\u8FC7\u6EE4",
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 128
+            }
+          },
+          {
+            "name": "businessKey",
+            "in": "query",
+            "description": "\u53EF\u9009\u4E1A\u52A1\u952E\u8FC7\u6EE4",
+            "required": false,
+            "schema": {
+              "description": "\u53EF\u9009\u4E1A\u52A1\u952E\u8FC7\u6EE4",
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "latestOnly",
+            "in": "query",
+            "description": "\u662F\u5426\u4EC5\u8FD4\u56DE\u6BCF\u4E2A\u4E1A\u52A1\u952E\u7684\u6700\u65B0\u8BB0\u5F55",
+            "required": false,
+            "schema": {
+              "description": "\u662F\u5426\u4EC5\u8FD4\u56DE\u6BCF\u4E2A\u4E1A\u52A1\u952E\u7684\u6700\u65B0\u8BB0\u5F55",
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "keyword",
+            "in": "query",
+            "description": "\u53EF\u9009\u5173\u952E\u5B57\u8FC7\u6EE4",
+            "required": false,
+            "schema": {
+              "description": "\u53EF\u9009\u5173\u952E\u5B57\u8FC7\u6EE4",
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "\u5355\u9875\u6761\u6570\uFF081\u2013500\uFF09",
+            "required": false,
+            "schema": {
+              "description": "\u5355\u9875\u6761\u6570\uFF081\u2013500\uFF09",
+              "type": "integer",
+              "format": "int32",
+              "minimum": 1,
+              "maximum": 500
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "\u8DF3\u8FC7\u6761\u6570",
+            "required": false,
+            "schema": {
+              "description": "\u8DF3\u8FC7\u6761\u6570",
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0,
+              "maximum": 2147483647
+            }
+          },
+          {
+            "name": "targetTenantId",
+            "in": "query",
+            "description": "\u53EF\u9009\u76EE\u6807\u79DF\u6237",
+            "required": false,
+            "schema": {
+              "description": "\u53EF\u9009\u76EE\u6807\u79DF\u6237",
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 64
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "\u6570\u636E\u96C6\u8BB0\u5F55\u67E5\u8BE2\u54CD\u5E94",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "MgDatasetRecordsResponse",
+                  "description": "\u6570\u636E\u96C6\u8BB0\u5F55\u67E5\u8BE2\u54CD\u5E94",
+                  "type": "object",
+                  "properties": {
+                    "runtimeCode": {
+                      "description": "\u8FD0\u884C\u65F6\u7F16\u7801",
+                      "type": "string"
+                    },
+                    "schemaId": {
+                      "description": "\u6570\u636E\u96C6 Schema \u6807\u8BC6",
+                      "type": "string"
+                    },
+                    "tableName": {
+                      "description": "\u7269\u7406\u8868\u540D",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "spiderId": {
+                      "description": "\u6240\u5C5E\u722C\u866B\u6807\u8BC6",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "coverage": {
+                      "description": "\u6570\u636E\u8986\u76D6\u5EA6",
+                      "type": "string"
+                    },
+                    "sampledAtUtc": {
+                      "description": "\u91C7\u6837\u65F6\u95F4\uFF08UTC\uFF09",
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "columns": {
+                      "description": "\u5217\u6E05\u5355",
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "totalCount": {
+                      "description": "\u8BB0\u5F55\u603B\u6570",
+                      "type": "integer",
+                      "format": "int64"
+                    },
+                    "items": {
+                      "description": "\u8BB0\u5F55\u660E\u7EC6\u5217\u8868",
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/MgDatasetRecordItem"
+                      }
+                    },
+                    "errorMessage": {
+                      "description": "\u5931\u8D25\u8BCA\u65AD\u4FE1\u606F",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "runtimeCode",
+                    "schemaId",
+                    "coverage",
+                    "sampledAtUtc",
+                    "columns",
+                    "totalCount",
+                    "items"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "\u9519\u8BEF",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/mg-results:datasets": {
+      "get": {
+        "operationId": "mg-results.datasets",
+        "tags": [
+          "mg-results"
+        ],
+        "summary": "\u91C7\u96C6\u7ED3\u679C - \u6570\u636E\u96C6\u76EE\u5F55",
+        "description": "\u9700\u8981\u6743\u9650 maguire.mg-results.read\uFF08\u67E5\u770B\u91C7\u96C6\u7ED3\u679C\uFF09\u3002",
+        "x-xihan-stability": "Preview",
+        "x-xihan-permission": "maguire.mg-results.read",
+        "parameters": [
+          {
+            "name": "runtimeCode",
+            "in": "query",
+            "description": "\u53EF\u9009\u8FD0\u884C\u65F6\u7F16\u7801",
+            "required": false,
+            "schema": {
+              "description": "\u53EF\u9009\u8FD0\u884C\u65F6\u7F16\u7801",
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 64
+            }
+          },
+          {
+            "name": "targetTenantId",
+            "in": "query",
+            "description": "\u53EF\u9009\u76EE\u6807\u79DF\u6237",
+            "required": false,
+            "schema": {
+              "description": "\u53EF\u9009\u76EE\u6807\u79DF\u6237",
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 64
+            }
+          },
+          {
+            "name": "spiderId",
+            "in": "query",
+            "description": "\u53EF\u9009\u722C\u866B\u6807\u8BC6\u8FC7\u6EE4",
+            "required": false,
+            "schema": {
+              "description": "\u53EF\u9009\u722C\u866B\u6807\u8BC6\u8FC7\u6EE4",
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 128
+            }
+          },
+          {
+            "name": "packageId",
+            "in": "query",
+            "description": "\u53EF\u9009\u5236\u54C1\u5305\u6807\u8BC6\u8FC7\u6EE4",
+            "required": false,
+            "schema": {
+              "description": "\u53EF\u9009\u5236\u54C1\u5305\u6807\u8BC6\u8FC7\u6EE4",
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 128
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "\u91C7\u96C6\u6570\u636E\u96C6\u76EE\u5F55\u54CD\u5E94",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "MgDatasetsListResponse",
+                  "description": "\u91C7\u96C6\u6570\u636E\u96C6\u76EE\u5F55\u54CD\u5E94",
+                  "type": "object",
+                  "properties": {
+                    "runtimeCode": {
+                      "description": "\u8FD0\u884C\u65F6\u7F16\u7801",
+                      "type": "string"
+                    },
+                    "coverage": {
+                      "description": "\u6570\u636E\u8986\u76D6\u5EA6",
+                      "type": "string"
+                    },
+                    "sampledAtUtc": {
+                      "description": "\u91C7\u6837\u65F6\u95F4\uFF08UTC\uFF09",
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "items": {
+                      "description": "\u6570\u636E\u96C6\u5217\u8868",
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/MgDatasetSummaryDto"
+                      }
+                    },
+                    "errorMessage": {
+                      "description": "\u5931\u8D25\u8BCA\u65AD\u4FE1\u606F",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "database": {
+                      "description": "\u7269\u7406\u6570\u636E\u5E93\u6982\u89C8\u4E0E\u5B58\u50A8\u7EDF\u8BA1",
+                      "anyOf": [
+                        {
+                          "$ref": "#/components/schemas/MgDatasetDatabaseInfoDto"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "runtimeCode",
+                    "coverage",
+                    "sampledAtUtc",
+                    "items"
                   ]
                 }
               }
@@ -50281,6 +51065,708 @@
                     "coverage",
                     "httpStatus",
                     "sampledAtUtc"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "\u9519\u8BEF",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/mg-traces/{exchangeId}": {
+      "get": {
+        "operationId": "mg-traces.get",
+        "tags": [
+          "mg-traces"
+        ],
+        "summary": "\u6293\u5305\u8FFD\u8E2A - \u83B7\u53D6\u8BE6\u60C5",
+        "description": "\u9700\u8981\u6743\u9650 maguire.mg-traces.read\uFF08\u67E5\u770B\u6293\u5305\u8FFD\u8E2A\uFF09\u3002",
+        "x-xihan-stability": "Preview",
+        "x-xihan-permission": "maguire.mg-traces.read",
+        "parameters": [
+          {
+            "name": "exchangeId",
+            "in": "path",
+            "description": "\u6293\u5305\u4EA4\u4E92\u552F\u4E00\u6807\u8BC6",
+            "required": true,
+            "schema": {
+              "description": "\u6293\u5305\u4EA4\u4E92\u552F\u4E00\u6807\u8BC6",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          {
+            "name": "runtimeCode",
+            "in": "query",
+            "description": "\u53EF\u9009\u8FD0\u884C\u65F6\u7F16\u7801",
+            "required": false,
+            "schema": {
+              "description": "\u53EF\u9009\u8FD0\u884C\u65F6\u7F16\u7801",
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 64
+            }
+          },
+          {
+            "name": "targetTenantId",
+            "in": "query",
+            "description": "\u53EF\u9009\u76EE\u6807\u79DF\u6237",
+            "required": false,
+            "schema": {
+              "description": "\u53EF\u9009\u76EE\u6807\u79DF\u6237",
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 64
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "HTTP \u6293\u5305\u8BE6\u60C5\u5F3A\u7C7B\u578B\u54CD\u5E94",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "MgHttpExchangeDetailResponse",
+                  "description": "HTTP \u6293\u5305\u8BE6\u60C5\u5F3A\u7C7B\u578B\u54CD\u5E94",
+                  "type": "object",
+                  "properties": {
+                    "runtimeCode": {
+                      "description": "\u8FD0\u884C\u65F6\u7F16\u7801",
+                      "type": "string"
+                    },
+                    "coverage": {
+                      "description": "\u6570\u636E\u8986\u76D6\u5EA6",
+                      "type": "string"
+                    },
+                    "sampledAtUtc": {
+                      "description": "\u91C7\u6837\u65F6\u95F4\uFF08UTC\uFF09",
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "exchangeId": {
+                      "description": "\u4EA4\u4E92\u552F\u4E00\u6807\u8BC6",
+                      "type": "string"
+                    },
+                    "runId": {
+                      "description": "\u6240\u5C5E\u8FD0\u884C\u6807\u8BC6",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "taskId": {
+                      "description": "\u6240\u5C5E\u4EFB\u52A1\u6807\u8BC6",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "attemptEpoch": {
+                      "description": "\u5C1D\u8BD5\u4EE3\u6B21",
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "format": "int32"
+                    },
+                    "hopIndex": {
+                      "description": "\u91CD\u5B9A\u5411\u8DF3\u5E8F\u53F7",
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "format": "int32"
+                    },
+                    "workerId": {
+                      "description": "\u6267\u884C\u8282\u70B9\u6807\u8BC6",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "workerIncarnation": {
+                      "description": "\u8282\u70B9\u8FDB\u7A0B\u4EE3\u6B21",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "workerHost": {
+                      "description": "\u8282\u70B9\u4E3B\u673A\u540D",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "workerIp": {
+                      "description": "\u8282\u70B9 IP \u5730\u5740",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "partitionId": {
+                      "description": "\u5206\u533A\u7F16\u53F7",
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "format": "int32"
+                    },
+                    "scheme": {
+                      "description": "\u534F\u8BAE\u65B9\u6848",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "method": {
+                      "description": "HTTP \u65B9\u6CD5",
+                      "type": "string"
+                    },
+                    "url": {
+                      "description": "\u8BF7\u6C42\u5730\u5740",
+                      "type": "string"
+                    },
+                    "originHost": {
+                      "description": "\u6E90\u4E3B\u673A\u540D",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "finalUrl": {
+                      "description": "\u6700\u7EC8\u54CD\u5E94\u5730\u5740",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "remoteIp": {
+                      "description": "\u8FDC\u7AEF\u670D\u52A1\u7AEF IP",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "protocolVersion": {
+                      "description": "HTTP \u534F\u8BAE\u7248\u672C",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "requestHeaders": {
+                      "description": "\u8BF7\u6C42\u5934\u6620\u5C04",
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
+                    "requestContentType": {
+                      "description": "\u8BF7\u6C42\u5185\u5BB9\u7C7B\u578B",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "requestBytes": {
+                      "description": "\u8BF7\u6C42\u5B57\u8282\u6570",
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "format": "int64"
+                    },
+                    "requestBody": {
+                      "description": "\u8BF7\u6C42\u4F53\u6587\u672C",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "requestBodyTruncated": {
+                      "description": "\u8BF7\u6C42\u4F53\u662F\u5426\u88AB\u622A\u65AD",
+                      "type": "boolean"
+                    },
+                    "statusCode": {
+                      "description": "HTTP \u72B6\u6001\u7801",
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "format": "int32"
+                    },
+                    "responseHeaders": {
+                      "description": "\u54CD\u5E94\u5934\u6620\u5C04",
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
+                    "responseContentType": {
+                      "description": "\u54CD\u5E94\u5185\u5BB9\u7C7B\u578B",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "responseBytes": {
+                      "description": "\u54CD\u5E94\u5B57\u8282\u6570",
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "format": "int64"
+                    },
+                    "responseBody": {
+                      "description": "\u54CD\u5E94\u4F53\u6587\u672C",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "responseBodyTruncated": {
+                      "description": "\u54CD\u5E94\u4F53\u662F\u5426\u88AB\u622A\u65AD",
+                      "type": "boolean"
+                    },
+                    "startedAtUtc": {
+                      "description": "\u5F00\u59CB\u65F6\u95F4\uFF08UTC\uFF09",
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    },
+                    "completedAtUtc": {
+                      "description": "\u5B8C\u6210\u65F6\u95F4\uFF08UTC\uFF09",
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    },
+                    "admissionWaitMs": {
+                      "description": "\u51C6\u5165\u7B49\u5F85\u8017\u65F6\u6BEB\u79D2",
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "format": "int64"
+                    },
+                    "connectHeadersMs": {
+                      "description": "\u5EFA\u8FDE\u53CA\u6536\u5934\u8017\u65F6\u6BEB\u79D2",
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "format": "int64"
+                    },
+                    "bodyReadMs": {
+                      "description": "\u8BFB\u4F53\u8017\u65F6\u6BEB\u79D2",
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "format": "int64"
+                    },
+                    "durationMs": {
+                      "description": "\u603B\u8017\u65F6\u6BEB\u79D2",
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "format": "int64"
+                    },
+                    "errorCategory": {
+                      "description": "\u9519\u8BEF\u7C7B\u522B",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "errorMessage": {
+                      "description": "\u8FDC\u7AEF\u9519\u8BEF\u6D88\u606F\u6216\u7F51\u5173\u8BCA\u65AD",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "runtimeCode",
+                    "coverage",
+                    "sampledAtUtc",
+                    "exchangeId",
+                    "method",
+                    "url",
+                    "requestHeaders",
+                    "requestBodyTruncated",
+                    "responseHeaders",
+                    "responseBodyTruncated"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "\u9519\u8BEF",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/mg-traces:by-run": {
+      "get": {
+        "operationId": "mg-traces.by-run",
+        "tags": [
+          "mg-traces"
+        ],
+        "summary": "\u6293\u5305\u8FFD\u8E2A - \u6309\u8FD0\u884C\u67E5\u8BE2",
+        "description": "\u9700\u8981\u6743\u9650 maguire.mg-traces.read\uFF08\u67E5\u770B\u6293\u5305\u8FFD\u8E2A\uFF09\u3002",
+        "x-xihan-stability": "Preview",
+        "x-xihan-permission": "maguire.mg-traces.read",
+        "parameters": [
+          {
+            "name": "runId",
+            "in": "query",
+            "description": "\u76EE\u6807\u8FD0\u884C\u6807\u8BC6",
+            "required": true,
+            "schema": {
+              "description": "\u76EE\u6807\u8FD0\u884C\u6807\u8BC6",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          {
+            "name": "runtimeCode",
+            "in": "query",
+            "description": "\u53EF\u9009\u8FD0\u884C\u65F6\u7F16\u7801",
+            "required": false,
+            "schema": {
+              "description": "\u53EF\u9009\u8FD0\u884C\u65F6\u7F16\u7801",
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 64
+            }
+          },
+          {
+            "name": "statusClass",
+            "in": "query",
+            "description": "\u53EF\u9009\u72B6\u6001\u7801\u5206\u7C7B\uFF08\u5982 2xx\u30014xx\u30015xx\u3001error\uFF09",
+            "required": false,
+            "schema": {
+              "description": "\u53EF\u9009\u72B6\u6001\u7801\u5206\u7C7B\uFF08\u5982 2xx\u30014xx\u30015xx\u3001error\uFF09",
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 16
+            }
+          },
+          {
+            "name": "method",
+            "in": "query",
+            "description": "\u53EF\u9009 HTTP \u65B9\u6CD5\u8FC7\u6EE4",
+            "required": false,
+            "schema": {
+              "description": "\u53EF\u9009 HTTP \u65B9\u6CD5\u8FC7\u6EE4",
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 16
+            }
+          },
+          {
+            "name": "workerId",
+            "in": "query",
+            "description": "\u53EF\u9009\u6267\u884C\u8282\u70B9\u6807\u8BC6",
+            "required": false,
+            "schema": {
+              "description": "\u53EF\u9009\u6267\u884C\u8282\u70B9\u6807\u8BC6",
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 128
+            }
+          },
+          {
+            "name": "taskId",
+            "in": "query",
+            "description": "\u53EF\u9009\u4EFB\u52A1\u6807\u8BC6\u8FC7\u6EE4",
+            "required": false,
+            "schema": {
+              "description": "\u53EF\u9009\u4EFB\u52A1\u6807\u8BC6\u8FC7\u6EE4",
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 128
+            }
+          },
+          {
+            "name": "keyword",
+            "in": "query",
+            "description": "\u53EF\u9009\u5173\u952E\u5B57\u8FC7\u6EE4",
+            "required": false,
+            "schema": {
+              "description": "\u53EF\u9009\u5173\u952E\u5B57\u8FC7\u6EE4",
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "\u5355\u9875\u6761\u6570\uFF081\u2013500\uFF09",
+            "required": false,
+            "schema": {
+              "description": "\u5355\u9875\u6761\u6570\uFF081\u2013500\uFF09",
+              "type": "integer",
+              "format": "int32",
+              "minimum": 1,
+              "maximum": 500
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "\u8DF3\u8FC7\u6761\u6570",
+            "required": false,
+            "schema": {
+              "description": "\u8DF3\u8FC7\u6761\u6570",
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0,
+              "maximum": 2147483647
+            }
+          },
+          {
+            "name": "targetTenantId",
+            "in": "query",
+            "description": "\u53EF\u9009\u76EE\u6807\u79DF\u6237",
+            "required": false,
+            "schema": {
+              "description": "\u53EF\u9009\u76EE\u6807\u79DF\u6237",
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 64
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "HTTP \u6293\u5305\u5217\u8868\u5F3A\u7C7B\u578B\u54CD\u5E94",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "MgHttpExchangeListResponse",
+                  "description": "HTTP \u6293\u5305\u5217\u8868\u5F3A\u7C7B\u578B\u54CD\u5E94",
+                  "type": "object",
+                  "properties": {
+                    "runtimeCode": {
+                      "description": "\u8FD0\u884C\u65F6\u7F16\u7801",
+                      "type": "string"
+                    },
+                    "runId": {
+                      "description": "\u6240\u5C5E\u8FD0\u884C\u6807\u8BC6",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "coverage": {
+                      "description": "\u6570\u636E\u8986\u76D6\u5EA6",
+                      "type": "string"
+                    },
+                    "sampledAtUtc": {
+                      "description": "\u91C7\u6837\u65F6\u95F4\uFF08UTC\uFF09",
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "totalCount": {
+                      "description": "\u7B26\u5408\u6761\u4EF6\u7684\u603B\u6761\u6570",
+                      "type": "integer",
+                      "format": "int64"
+                    },
+                    "items": {
+                      "description": "\u6293\u5305\u6458\u8981\u5217\u8868",
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/MgHttpExchangeSummaryDto"
+                      }
+                    },
+                    "errorMessage": {
+                      "description": "\u5931\u8D25\u8BCA\u65AD\u4FE1\u606F",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "runtimeCode",
+                    "coverage",
+                    "sampledAtUtc",
+                    "totalCount",
+                    "items"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "\u9519\u8BEF",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/mg-traces:by-task": {
+      "get": {
+        "operationId": "mg-traces.by-task",
+        "tags": [
+          "mg-traces"
+        ],
+        "summary": "\u6293\u5305\u8FFD\u8E2A - \u6309\u4EFB\u52A1\u67E5\u8BE2",
+        "description": "\u9700\u8981\u6743\u9650 maguire.mg-traces.read\uFF08\u67E5\u770B\u6293\u5305\u8FFD\u8E2A\uFF09\u3002",
+        "x-xihan-stability": "Preview",
+        "x-xihan-permission": "maguire.mg-traces.read",
+        "parameters": [
+          {
+            "name": "taskId",
+            "in": "query",
+            "description": "\u76EE\u6807\u4EFB\u52A1\u6807\u8BC6",
+            "required": true,
+            "schema": {
+              "description": "\u76EE\u6807\u4EFB\u52A1\u6807\u8BC6",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          {
+            "name": "runtimeCode",
+            "in": "query",
+            "description": "\u53EF\u9009\u8FD0\u884C\u65F6\u7F16\u7801",
+            "required": false,
+            "schema": {
+              "description": "\u53EF\u9009\u8FD0\u884C\u65F6\u7F16\u7801",
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 64
+            }
+          },
+          {
+            "name": "targetTenantId",
+            "in": "query",
+            "description": "\u53EF\u9009\u76EE\u6807\u79DF\u6237",
+            "required": false,
+            "schema": {
+              "description": "\u53EF\u9009\u76EE\u6807\u79DF\u6237",
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 64
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "HTTP \u6293\u5305\u5217\u8868\u5F3A\u7C7B\u578B\u54CD\u5E94",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "MgHttpExchangeListResponse",
+                  "description": "HTTP \u6293\u5305\u5217\u8868\u5F3A\u7C7B\u578B\u54CD\u5E94",
+                  "type": "object",
+                  "properties": {
+                    "runtimeCode": {
+                      "description": "\u8FD0\u884C\u65F6\u7F16\u7801",
+                      "type": "string"
+                    },
+                    "runId": {
+                      "description": "\u6240\u5C5E\u8FD0\u884C\u6807\u8BC6",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "coverage": {
+                      "description": "\u6570\u636E\u8986\u76D6\u5EA6",
+                      "type": "string"
+                    },
+                    "sampledAtUtc": {
+                      "description": "\u91C7\u6837\u65F6\u95F4\uFF08UTC\uFF09",
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "totalCount": {
+                      "description": "\u7B26\u5408\u6761\u4EF6\u7684\u603B\u6761\u6570",
+                      "type": "integer",
+                      "format": "int64"
+                    },
+                    "items": {
+                      "description": "\u6293\u5305\u6458\u8981\u5217\u8868",
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/MgHttpExchangeSummaryDto"
+                      }
+                    },
+                    "errorMessage": {
+                      "description": "\u5931\u8D25\u8BCA\u65AD\u4FE1\u606F",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "runtimeCode",
+                    "coverage",
+                    "sampledAtUtc",
+                    "totalCount",
+                    "items"
                   ]
                 }
               }
@@ -100957,6 +102443,48 @@
               "null"
             ],
             "format": "date-time"
+          },
+          "clientCode": {
+            "description": "\u5BA2\u6237\u7F16\u7801",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "clientName": {
+            "description": "\u5BA2\u6237\u540D\u79F0",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "appCode": {
+            "description": "\u5E94\u7528\u7F16\u7801",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "appName": {
+            "description": "\u5E94\u7528\u540D\u79F0",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "displayName": {
+            "description": "\u670D\u52A1\u663E\u793A\u540D\u79F0",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "responseBodyPreview": {
+            "description": "\u54CD\u5E94\u4F53\u9884\u89C8\uFF08\u524D 8 KiB\uFF09",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -101340,6 +102868,402 @@
           "createdAt"
         ]
       },
+      "MgDatasetDatabaseInfoDto": {
+        "description": "\u6570\u636E\u96C6\u7269\u7406\u6570\u636E\u5E93\u6982\u89C8\u4E0E\u5B58\u50A8\u7EDF\u8BA1",
+        "type": "object",
+        "properties": {
+          "engine": {
+            "description": "\u6570\u636E\u5E93\u5F15\u64CE\u540D\u79F0",
+            "type": "string"
+          },
+          "databaseName": {
+            "description": "\u6570\u636E\u5E93\u540D\u79F0",
+            "type": "string"
+          },
+          "schemaName": {
+            "description": "\u6570\u636E\u96C6 Schema \u540D\u79F0",
+            "type": "string"
+          },
+          "serverVersion": {
+            "description": "\u53EF\u9009\u670D\u52A1\u7AEF\u7248\u672C\u4FE1\u606F",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "databaseSizeBytes": {
+            "description": "\u6570\u636E\u5E93\u603B\u5360\u7528\u5B57\u8282\u6570",
+            "type": "integer",
+            "format": "int64"
+          },
+          "datasetsTotalSizeBytes": {
+            "description": "\u6570\u636E\u96C6\u8868\u5408\u8BA1\u5360\u7528\u5B57\u8282\u6570",
+            "type": "integer",
+            "format": "int64"
+          },
+          "tableCount": {
+            "description": "\u6570\u636E\u96C6\u7269\u7406\u8868\u6570\u91CF",
+            "type": "integer",
+            "format": "int32"
+          },
+          "totalRowCount": {
+            "description": "\u6570\u636E\u96C6\u8868\u7D2F\u8BA1\u603B\u884C\u6570",
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "required": [
+          "engine",
+          "databaseName",
+          "schemaName",
+          "databaseSizeBytes",
+          "datasetsTotalSizeBytes",
+          "tableCount",
+          "totalRowCount"
+        ]
+      },
+      "MgDatasetRecordItem": {
+        "description": "\u6570\u636E\u96C6\u5355\u6761\u5F3A\u7C7B\u578B\u8BB0\u5F55",
+        "type": "object",
+        "properties": {
+          "resultId": {
+            "description": "\u7ED3\u679C\u8BB0\u5F55\u6807\u8BC6",
+            "type": "string"
+          },
+          "runId": {
+            "description": "\u6240\u5C5E\u8FD0\u884C\u6807\u8BC6",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "taskId": {
+            "description": "\u6240\u5C5E\u4EFB\u52A1\u6807\u8BC6",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "attemptEpoch": {
+            "description": "\u5C1D\u8BD5\u4EE3\u6B21",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "exchangeId": {
+            "description": "\u5173\u8054\u6293\u5305\u6807\u8BC6",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "businessKey": {
+            "description": "\u4E1A\u52A1\u952E",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "collectedAtUtc": {
+            "description": "\u91C7\u96C6\u65F6\u95F4\uFF08UTC\uFF09",
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "fields": {
+            "description": "\u6241\u5E73\u5316\u5B57\u6BB5\u5B57\u5178",
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "rawPayloadJson": {
+            "description": "\u539F\u59CB\u8F7D\u8377 JSON \u6587\u672C",
+            "type": "string"
+          }
+        },
+        "required": [
+          "resultId",
+          "fields",
+          "rawPayloadJson"
+        ]
+      },
+      "MgDatasetSummaryDto": {
+        "description": "\u91C7\u96C6\u6570\u636E\u96C6\u6458\u8981\u4FE1\u606F",
+        "type": "object",
+        "properties": {
+          "schemaId": {
+            "description": "\u6570\u636E\u96C6 Schema \u6807\u8BC6",
+            "type": "string"
+          },
+          "tableName": {
+            "description": "\u7269\u7406\u8868\u540D",
+            "type": "string"
+          },
+          "spiderId": {
+            "description": "\u6240\u5C5E\u722C\u866B\u6807\u8BC6",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "displayName": {
+            "description": "\u663E\u793A\u540D\u79F0",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "columns": {
+            "description": "\u5B57\u6BB5\u5217\u540D\u5217\u8868",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "rowCount": {
+            "description": "\u7D2F\u8BA1\u8BB0\u5F55\u6570",
+            "type": "integer",
+            "format": "int64"
+          },
+          "latestRunId": {
+            "description": "\u6700\u8FD1\u8FD0\u884C\u6807\u8BC6",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "latestCollectedAtUtc": {
+            "description": "\u6700\u8FD1\u91C7\u96C6\u65F6\u95F4\uFF08UTC\uFF09",
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "packageId": {
+            "description": "\u6240\u5C5E\u5236\u54C1\u5305\u6807\u8BC6",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "totalSizeBytes": {
+            "description": "\u8868\u4E0E\u7D22\u5F15\u603B\u5360\u7528\u5B57\u8282\u6570",
+            "type": "integer",
+            "format": "int64"
+          },
+          "tableSizeBytes": {
+            "description": "\u6570\u636E\u8868\u672C\u4F53\u5360\u7528\u5B57\u8282\u6570",
+            "type": "integer",
+            "format": "int64"
+          },
+          "indexSizeBytes": {
+            "description": "\u7D22\u5F15\u5360\u7528\u5B57\u8282\u6570",
+            "type": "integer",
+            "format": "int64"
+          },
+          "columnCount": {
+            "description": "\u7269\u7406\u8868\u5217\u6570\u91CF",
+            "type": "integer",
+            "format": "int32"
+          }
+        },
+        "required": [
+          "schemaId",
+          "tableName",
+          "columns",
+          "rowCount"
+        ]
+      },
+      "MgHttpExchangeSummaryDto": {
+        "description": "HTTP \u8BF7\u6C42\u54CD\u5E94\u6293\u5305\u6458\u8981\u6761\u76EE",
+        "type": "object",
+        "properties": {
+          "exchangeId": {
+            "description": "\u4EA4\u4E92\u552F\u4E00\u6807\u8BC6",
+            "type": "string"
+          },
+          "runId": {
+            "description": "\u6240\u5C5E\u8FD0\u884C\u6807\u8BC6",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "taskId": {
+            "description": "\u6240\u5C5E\u4EFB\u52A1\u6807\u8BC6",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "attemptEpoch": {
+            "description": "\u5C1D\u8BD5\u4EE3\u6B21",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "hopIndex": {
+            "description": "\u91CD\u5B9A\u5411\u8DF3\u5E8F\u53F7",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "workerId": {
+            "description": "\u6267\u884C\u8282\u70B9\u6807\u8BC6",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "scheme": {
+            "description": "\u534F\u8BAE\u65B9\u6848",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "method": {
+            "description": "HTTP \u65B9\u6CD5",
+            "type": "string"
+          },
+          "url": {
+            "description": "\u8BF7\u6C42\u5730\u5740",
+            "type": "string"
+          },
+          "originHost": {
+            "description": "\u6E90\u4E3B\u673A\u540D",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "finalUrl": {
+            "description": "\u91CD\u5B9A\u5411\u540E\u7684\u6700\u7EC8\u5730\u5740",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "statusCode": {
+            "description": "HTTP \u54CD\u5E94\u72B6\u6001\u7801",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "requestContentType": {
+            "description": "\u8BF7\u6C42\u5185\u5BB9\u7C7B\u578B",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "requestBytes": {
+            "description": "\u8BF7\u6C42\u5B57\u8282\u6570",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "responseContentType": {
+            "description": "\u54CD\u5E94\u5185\u5BB9\u7C7B\u578B",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "responseBytes": {
+            "description": "\u54CD\u5E94\u5B57\u8282\u6570",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "startedAtUtc": {
+            "description": "\u5F00\u59CB\u65F6\u95F4\uFF08UTC\uFF09",
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "completedAtUtc": {
+            "description": "\u5B8C\u6210\u65F6\u95F4\uFF08UTC\uFF09",
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "admissionWaitMs": {
+            "description": "\u51C6\u5165\u7B49\u5F85\u6BEB\u79D2",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "connectHeadersMs": {
+            "description": "\u8FDE\u63A5\u4E0E\u54CD\u5E94\u5934\u8017\u65F6\u6BEB\u79D2",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "bodyReadMs": {
+            "description": "\u54CD\u5E94\u4F53\u8BFB\u53D6\u8017\u65F6\u6BEB\u79D2",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "durationMs": {
+            "description": "\u603B\u8017\u65F6\u6BEB\u79D2",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "errorCategory": {
+            "description": "\u9519\u8BEF\u7C7B\u522B",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "errorMessage": {
+            "description": "\u9519\u8BEF\u8BCA\u65AD\u4FE1\u606F",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "exchangeId",
+          "method",
+          "url"
+        ]
+      },
       "MgMetricPointResponse": {
         "description": "\u4EEA\u8868\u76D8\u8D8B\u52BF\u70B9\u4F4D",
         "type": "object",
@@ -101498,6 +103422,48 @@
           "isBalanced": {
             "description": "\u662F\u5426\u8D26\u5B9E\u76F8\u7B26",
             "type": "boolean"
+          },
+          "clientCode": {
+            "description": "\u5BA2\u6237\u7F16\u7801",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "clientName": {
+            "description": "\u5BA2\u6237\u540D\u79F0",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "appCode": {
+            "description": "\u5E94\u7528\u7F16\u7801",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "appName": {
+            "description": "\u5E94\u7528\u540D\u79F0",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "endpointCode": {
+            "description": "\u670D\u52A1\u7AEF\u70B9\u7F16\u7801",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "serviceDisplayName": {
+            "description": "\u670D\u52A1\u663E\u793A\u540D\u79F0",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -112152,6 +114118,11 @@
         "displayName": "\u67E5\u770B\u722C\u866B\u76EE\u5F55",
         "description": "\u5141\u8BB8\u67E5\u770B Maguire \u722C\u866B\u76EE\u5F55\u3002"
       },
+      "maguire.mg-traces.read": {
+        "code": "maguire.mg-traces.read",
+        "displayName": "\u67E5\u770B\u6293\u5305\u8FFD\u8E2A",
+        "description": "\u5141\u8BB8\u67E5\u770B Maguire HTTP \u8BF7\u6C42\u4E0E\u54CD\u5E94\u6293\u5305\u8BB0\u5F55\u3002"
+      },
       "maintenance.caches.delete": {
         "code": "maintenance.caches.delete",
         "displayName": "\u5220\u9664\u7F13\u5B58",
@@ -113110,7 +115081,8 @@
         "mg-runs",
         "mg-runtimes",
         "mg-services",
-        "mg-spiders"
+        "mg-spiders",
+        "mg-traces"
       ]
     },
     {

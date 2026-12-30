@@ -659,3 +659,107 @@ export function estimateEtaMs(remainingTasks: number, netCompletionPerMin: numbe
     return null
   return Math.round((remainingTasks / netCompletionPerMin) * 60_000)
 }
+
+/** 将 HTTP 响应状态码映射为语义语气 */
+export function statusCodeTone(statusCode: number | null | undefined): Tone {
+  if (statusCode === null || statusCode === undefined || statusCode <= 0)
+    return 'danger'
+  if (statusCode >= 200 && statusCode < 300)
+    return 'success'
+  if (statusCode >= 300 && statusCode < 400)
+    return 'info'
+  if (statusCode >= 400 && statusCode < 500)
+    return 'warning'
+  return 'danger'
+}
+
+/** 构造可供 DBA 或开发者复制的 PostgreSQL 查询示例 SQL */
+export function buildSqlPreview(tableName: string | null | undefined, columns: readonly string[] = []): string {
+  const safeTable = tableName && tableName.trim() !== ''
+    ? tableName.trim()
+    : 'datasets.tbl_unknown'
+  const selectedCols = columns.length > 0
+    ? columns.slice(0, 12).map(col => `"${col.replaceAll('"', '""')}"`).join(', ')
+    : '*'
+  return `SELECT ${selectedCols}\nFROM ${safeTable}\nORDER BY collected_at_utc DESC\nLIMIT 100;`
+}
+
+/** 触发浏览器下载导出的 CSV / JSONL 文本文件 */
+export function triggerTextDownload(fileName: string, content: string, contentType = 'text/plain;charset=utf-8'): void {
+  const blob = new Blob([content], { type: contentType })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = fileName
+  document.body.appendChild(link)
+  link.click()
+  document.body.removeChild(link)
+  URL.revokeObjectURL(url)
+}
+
+/** 将浏览器选择的文件读取为纯 Base64 字符串（去除 DataURL 前缀） */
+export function fileToBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => {
+      const result = typeof reader.result === 'string'
+        ? reader.result
+        : ''
+      const commaIndex = result.indexOf(',')
+      resolve(commaIndex >= 0
+        ? result.slice(commaIndex + 1)
+        : result)
+    }
+    reader.onerror = () => reject(reader.error ?? new Error('Failed to read file'))
+    reader.readAsDataURL(file)
+  })
+}
+
+/** 判断文本是否为合法 JSON 对象或数组，用于决定展示 JSON 树还是纯文本 */
+export function isJsonPayload(text: string | null | undefined): boolean {
+  if (!text)
+    return false
+  const trimmed = text.trim()
+  if (!trimmed.startsWith('{') && !trimmed.startsWith('['))
+    return false
+  try {
+    JSON.parse(trimmed)
+    return true
+  }
+  catch {
+    return false
+  }
+}
+
+/** 从完整 URL 提取紧凑路径显示，悬停保留完整地址 */
+export function shortenUrl(rawUrl: string | null | undefined): string {
+  if (!rawUrl)
+    return '-'
+  try {
+    const parsed = new URL(rawUrl)
+    const path = `${parsed.pathname}${parsed.search}`
+    return path.length > 0
+      ? `${parsed.host}${path}`
+      : parsed.host
+  }
+  catch {
+    return rawUrl
+  }
+}
+
+/** 构造可复制的开放网关 cURL 调用示例 */
+export function buildOpenGatewayCurl(endpointCode: string, mode: string, samplePayloadJson = '{}', apiKeyPlaceholder = '<YOUR_API_KEY>'): string {
+  const safeCode = endpointCode.trim() || 'your.endpoint'
+  const method = mode === 'StoredQuery'
+    ? 'GET'
+    : 'POST'
+  if (method === 'GET') {
+    return `curl -X GET "/api/open/v1/${safeCode}" \\\n  -H "X-Maguire-Api-Key: ${apiKeyPlaceholder}"`
+  }
+  const compact = samplePayloadJson.trim() || '{}'
+  const base = `curl -X POST "/api/open/v1/${safeCode}" \\\n  -H "Content-Type: application/json" \\\n  -H "X-Maguire-Api-Key: ${apiKeyPlaceholder}" \\\n  -H "Idempotency-Key: $(uuidgen)" \\\n  -d '${compact.replace(/'/g, '\'\\\'\'')}'`
+  if (mode === 'AsyncJob') {
+    return `${base}\n\n# 轮询异步作业结果\ncurl -X GET "/api/open/v1/jobs/<REQUEST_ID>" \\\n  -H "X-Maguire-Api-Key: ${apiKeyPlaceholder}"`
+  }
+  return base
+}

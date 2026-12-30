@@ -209,7 +209,8 @@ const kpiCards = computed(() => {
       label: t('maguire.overview.kpi_recent_failures'),
       value: formatCount(ov?.recentFailures),
       icon: 'lucide:alert-triangle',
-      path: '/maguire/failures',
+      path: '/maguire/runs',
+      query: { tab: 'failures' } as Record<string, string>,
     },
     {
       key: 'browserSessions',
@@ -479,7 +480,7 @@ onMounted(() => {
           :key="card.key"
           type="button"
           class="mg-kpi-card"
-          @click="drillTo(card.path)"
+          @click="drillTo(card.path, card.query)"
         >
           <span class="mg-kpi-card__head">
             <span class="mg-kpi-card__label">{{ card.label }}</span>
@@ -661,7 +662,6 @@ onMounted(() => {
             :columns="incidentColumns"
             :data="activeIncidents"
             row-key="id"
-            size="sm"
             :loading="loading"
           />
         </MaguirePageCard>
@@ -681,7 +681,6 @@ onMounted(() => {
             :columns="recentRunColumns"
             :data="recentRuns"
             row-key="runId"
-            size="sm"
             :loading="loading"
           />
         </MaguirePageCard>

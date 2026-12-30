@@ -4,9 +4,9 @@
 -->
 
 <script setup lang="ts">
-import type { HeatmapValue } from '@xihan-ui/headless'
-import type { JsonRecord, NormalizedRunItem } from '../../composables/maguire-helpers'
-import type { XDataTableColumn } from '~/components'
+import type { CartesianSeries, HeatmapValue } from '@xihan-ui/headless'
+import type { JsonRecord, NormalizedAttemptItem, NormalizedFailureItem, NormalizedRunItem } from '../../composables/maguire-helpers'
+import type { ListFieldSchema, PageSchema, SchemaActionPayload, SchemaPageInstance, SchemaQueryParams, SchemaResource, XDataTableColumn } from '~/components'
 import type { ResponseOf } from '~/contracts'
 import { Icon } from '@iconify/vue'
 import {
@@ -15,14 +15,24 @@ import {
   XhAlertIndicator,
   XhAlertRoot,
   XhButton,
+  XhButtonIndicator,
   XhButtonLabel,
   XhButtonPrefix,
+  XhCartesianChartRoot,
   XhDescriptionsItem,
   XhDescriptionsLabel,
   XhDescriptionsRoot,
   XhDescriptionsValue,
+  XhDialogBody,
+  XhDialogContent,
+  XhDialogFooter,
+  XhDialogHeader,
+  XhDialogRoot,
+  XhDialogTitle,
+  XhDrawerBody,
   XhDrawerCloseTrigger,
   XhDrawerContent,
+  XhDrawerHeader,
   XhDrawerRoot,
   XhDrawerTitle,
   XhFieldControl,
@@ -43,12 +53,13 @@ import {
 } from '@xihan-ui/vue'
 import { computed, h, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useRoute } from 'vue-router'
-import { renderTag, XDataTable, XEditModal, XFieldLabel, XInput, XJsonBlock, XJsonInput, XNumberInput, XPageShell, XSegmented, XSelect } from '~/components'
+import { useRoute, useRouter } from 'vue-router'
+import { renderTag, SchemaPage, XDataTable, XEditModal, XFieldLabel, XInput, XJsonBlock, XJsonInput, XNumberInput, XSegmented, XSelect } from '~/components'
 import { confirmDanger, dialog, runWithToast, toast, toastLoadFailed, useFieldErrors } from '~/composables'
-import { mgRuns, mgSpiders } from '~/contracts'
+import { mgFailures, mgRuns, mgSpiders, toSchemaPageResult } from '~/contracts'
 import { useAuthStore } from '~/stores'
-import { copyToClipboard, formatDate, jsonTextProblem } from '~/utils'
+import { copyToClipboard, formatDate, formatFileSize, jsonTextProblem } from '~/utils'
+import HttpTraceInspector from '../../components/HttpTraceInspector.vue'
 import MaguireContextBar from '../../components/MaguireContextBar.vue'
 import MaguirePageCard from '../../components/MaguirePageCard.vue'
 import {
@@ -56,6 +67,8 @@ import {
   extractRecordList,
   formatOptionalDurationMs,
   isActionableId,
+  normalizeAttemptItem,
+  normalizeFailureItem,
   normalizeRunItem,
   normalizeRunProgress,
   pickNumber,
@@ -65,9 +78,12 @@ import {
   toPrettyJson,
 } from '../../composables/maguire-helpers'
 import { useMaguireContext } from '../../composables/useMaguireContext'
+import { buildAttemptWaterfall } from '../../composables/waterfall'
 
 type RunDetailResp = ResponseOf<'mg-runs.get'>
 type WaitAgeResp = ResponseOf<'mg-runs.wait-age'>
+type PreviewResp = ResponseOf<'mg-failures.preview-replay'>
+type ExecuteResp = ResponseOf<'mg-failures.execute-replay'>
 
 interface SpiderOptionEntry {
   spiderId: string
@@ -79,36 +95,58 @@ interface OperationOption {
   description: string
 }
 
+/**
+ * 运行与失败双页签 SchemaPage：Tab 1 采集运行工作台；Tab 2 失败任务、受控重放与真实累加偏移瀑布图
+ */
+defineOptions({ name: 'MaguireRunsView' })
+
 const { t, locale } = useI18n()
 const route = useRoute()
+const router = useRouter()
 const ctx = useMaguireContext()
 const auth = useAuthStore()
 
-const listGuard = createRequestGuard()
 const detailGuard = createRequestGuard()
 const spiderGuard = createRequestGuard()
 const opGuard = createRequestGuard()
+const previewGuard = createRequestGuard()
+const attemptGuard = createRequestGuard()
 
-const canManage = computed(() => auth.can('maguire.mg-runs.manage'))
-const canMutate = computed(() => canManage.value && ctx.hasExplicitRuntime)
+const canManageRuns = computed(() => auth.can('maguire.mg-runs.manage'))
+const canMutateRuns = computed(() => canManageRuns.value && ctx.hasExplicitRuntime)
+const canReadFailures = computed(() => auth.can('maguire.mg-failures.read'))
+const canManageFailures = computed(() => auth.can('maguire.mg-failures.manage'))
 
-const loading = ref(false)
-const coverage = ref<string | null>(null)
-const spiderFilter = ref('')
-const stateFilter = ref<string>('all')
-const runs = ref<NormalizedRunItem[]>([])
+const runsPageRef = ref<SchemaPageInstance | null>(null)
+const failuresPageRef = ref<SchemaPageInstance | null>(null)
 
+const activeTopTab = ref<'runs' | 'failures'>('runs')
+const runsLoading = ref(false)
+const failuresLoading = ref(false)
+const runsCoverage = ref<string | null>(null)
+const failuresCoverage = ref<string | null>(null)
+
+const asRun = (row: object) => row as NormalizedRunItem
+const asFailure = (row: object) => row as NormalizedFailureItem
+
+// ── 运行详情工作台状态 ─────────────────────────────────────────
 const detailOpen = ref(false)
 const detailLoading = ref(false)
-const detailTab = ref<'overview' | 'tasks' | 'workers'>('overview')
+const detailTab = ref<'overview' | 'tasks' | 'traces' | 'workers'>('overview')
 const activeRunId = ref<string | null>(null)
 const detail = ref<RunDetailResp | null>(null)
 const waitAge = ref<WaitAgeResp | null>(null)
+const traceTaskFilter = ref<string | null>(null)
+const tasksPage = ref(1)
+const tasksPageSize = ref(10)
+
+const showAdvancedControls = ref(false)
 const expectedRevision = ref<number | null>(null)
 const pauseMode = ref<'Drain' | 'HardPause'>('Drain')
 const idempotencyKey = ref('')
 const drainPendingInfo = ref<{ rev: number | null, mode: string } | null>(null)
 
+// ── 新建运行与追加任务状态 ─────────────────────────────────────
 const createOpen = ref(false)
 const createSubmitting = ref(false)
 const createFormId = 'mg-create-run-form'
@@ -153,17 +191,52 @@ const appendErrors = useFieldErrors({
   }),
 })
 
+// ── 失败排查与受控重放状态 ─────────────────────────────────────
+const lastFailureFilters = ref<{
+  mode: 'current' | 'history'
+  runId: string | null
+  spiderId: string | null
+  businessKey: string | null
+}>({
+  mode: 'current',
+  runId: null,
+  spiderId: null,
+  businessKey: null,
+})
+
+const replayModalOpen = ref(false)
+const previewLoading = ref(false)
+const previewResult = ref<PreviewResp | null>(null)
+const previewTaskIds = ref<string[]>([])
+const replayReason = ref('')
+const executeLoading = ref(false)
+const executeResult = ref<ExecuteResp | null>(null)
+
+const attemptDrawerOpen = ref(false)
+const attemptTab = ref<'waterfall' | 'trace'>('waterfall')
+const attemptLoading = ref(false)
+const activeFailure = ref<NormalizedFailureItem | null>(null)
+const attempts = ref<NormalizedAttemptItem[]>([])
+const selectedAttemptIndex = ref(0)
+
 const stateOptions = computed(() => [
-  {
-    label: t('maguire.common.all'),
-    value: 'all',
-  },
   { label: 'Running', value: 'Running' },
   { label: 'Paused', value: 'Paused' },
   { label: 'Succeeded', value: 'Succeeded' },
   { label: 'CompletedWithErrors', value: 'CompletedWithErrors' },
   { label: 'Failed', value: 'Failed' },
   { label: 'Cancelled', value: 'Cancelled' },
+])
+
+const failureModeOptions = computed(() => [
+  {
+    label: t('maguire.failures.mode_current_dead'),
+    value: 'current',
+  },
+  {
+    label: t('maguire.failures.mode_history'),
+    value: 'history',
+  },
 ])
 
 const pauseModeOptions = computed(() => [
@@ -205,7 +278,6 @@ const opSelectOptions = computed(() => operationOptions.value.map(op => ({
   value: op.operationId,
 })))
 
-/** 生成一次性幂等键，避免并发重复下发控制命令 */
 function nextIdempotencyKey(action: string, runId: string): string {
   const custom = idempotencyKey.value.trim()
   if (custom)
@@ -216,7 +288,14 @@ function nextIdempotencyKey(action: string, runId: string): string {
   return `${action}-${runId}-${rand}`.slice(0, 128)
 }
 
-/** 复制 Run ID 到剪贴板 */
+function reloadRuns(): void {
+  void runsPageRef.value?.reload()
+}
+
+function reloadFailures(): void {
+  void failuresPageRef.value?.reload()
+}
+
 async function copyRunId(runId: string): Promise<void> {
   if (!isActionableId(runId))
     return
@@ -227,47 +306,478 @@ async function copyRunId(runId: string): Promise<void> {
     toast.warning(t('maguire.common.copy_failed'))
 }
 
-/** 拉取运行列表（适配宿主嵌套 { run, taskCounts } 结构） */
-async function fetchRuns(): Promise<void> {
-  const seq = listGuard.next()
-  loading.value = true
-  try {
-    const resp = await mgRuns.list({
-      ...ctx.queryContext(),
-      spiderId: spiderFilter.value.trim() || null,
-      state: stateFilter.value === 'all'
-        ? null
-        : stateFilter.value,
-      limit: 50,
-    })
-    if (!listGuard.isLatest(seq))
-      return
-    coverage.value = resp.coverage
-    runs.value = extractRecordList(resp.data, ['items', 'runs', 'data'])
-      .map(normalizeRunItem)
-      .filter((item): item is NormalizedRunItem => item !== null)
-  }
-  catch (error) {
-    if (!listGuard.isLatest(seq))
-      return
-    toastLoadFailed(error)
-  }
-  finally {
-    if (listGuard.isLatest(seq))
-      loading.value = false
+/** 从 Run 列表跳转到采集数据集页面 */
+function viewRunData(runId: string): void {
+  if (!isActionableId(runId))
+    return
+  const query: Record<string, string> = { runId }
+  if (ctx.runtimeCode)
+    query.runtimeCode = ctx.runtimeCode
+  if (ctx.normalizedTenantId)
+    query.targetTenantId = ctx.normalizedTenantId
+  void router.push({ path: '/maguire/results', query })
+}
+
+function openTaskTraces(taskId: string): void {
+  traceTaskFilter.value = taskId
+  detailTab.value = 'traces'
+}
+
+// ── SchemaPage 资源适配器：Runs & Failures ────────────────────
+const runsResource: SchemaResource<NormalizedRunItem> = {
+  page: async (params: SchemaQueryParams) => {
+    runsLoading.value = true
+    try {
+      const spiderId = typeof params.filters.spiderId === 'string'
+        ? params.filters.spiderId.trim() || null
+        : null
+      const state = typeof params.filters.state === 'string' && params.filters.state.trim()
+        ? params.filters.state.trim()
+        : null
+      const resp = await mgRuns.list({
+        ...ctx.queryContext(),
+        spiderId,
+        state,
+        limit: 100,
+      })
+      runsCoverage.value = resp.coverage
+      const mapped = extractRecordList(resp.data, ['items', 'runs', 'data'])
+        .map(normalizeRunItem)
+        .filter((item): item is NormalizedRunItem => item !== null)
+      const start = (params.page - 1) * params.pageSize
+      return toSchemaPageResult({
+        items: mapped.slice(start, start + params.pageSize),
+        total: mapped.length,
+        page: { index: params.page, size: params.pageSize },
+      }, params)
+    }
+    finally {
+      runsLoading.value = false
+    }
+  },
+}
+
+const failuresResource: SchemaResource<NormalizedFailureItem> = {
+  page: async (params: SchemaQueryParams) => {
+    failuresLoading.value = true
+    try {
+      const mode = params.filters.viewMode === 'history'
+        ? 'history'
+        : 'current'
+      const spiderId = typeof params.filters.spiderId === 'string'
+        ? params.filters.spiderId.trim() || null
+        : null
+      const runId = typeof params.filters.runId === 'string'
+        ? params.filters.runId.trim() || null
+        : null
+      const businessKey = typeof params.filters.businessKey === 'string'
+        ? params.filters.businessKey.trim() || null
+        : null
+      lastFailureFilters.value = { mode, runId, spiderId, businessKey }
+      const resp = await mgFailures.list({
+        ...ctx.queryContext(),
+        mode,
+        runId,
+        spiderId,
+        businessKey,
+        limit: 100,
+      })
+      failuresCoverage.value = resp.coverage
+      const mapped = extractRecordList(resp.data, ['items', 'failures', 'tasks', 'data'])
+        .map((item, idx) => normalizeFailureItem(item, idx))
+      const start = (params.page - 1) * params.pageSize
+      return toSchemaPageResult({
+        items: mapped.slice(start, start + params.pageSize),
+        total: mapped.length,
+        page: { index: params.page, size: params.pageSize },
+      }, params)
+    }
+    finally {
+      failuresLoading.value = false
+    }
+  },
+}
+
+const runFields = computed<ListFieldSchema[]>(() => [
+  {
+    key: 'runId',
+    title: t('maguire.runs.run_id'),
+    dataType: 'string',
+    minWidth: 210,
+    ellipsis: true,
+    order: 1,
+    render: row => h('div', { class: 'mg-cell-inline' }, [
+      h('button', {
+        type: 'button',
+        class: 'mg-link-btn',
+        onClick: () => openDetail(asRun(row).runId),
+      }, asRun(row).runId),
+      h(XhButton, {
+        'size': 'sm',
+        'variant': 'ghost',
+        'aria-label': t('maguire.runs.copy_run_id'),
+        'onClick': () => copyRunId(asRun(row).runId),
+      }, () => h(Icon, { icon: 'lucide:copy', width: 13, height: 13 })),
+    ]),
+  },
+  {
+    key: 'spiderId',
+    title: t('maguire.spiders.spider_id'),
+    dataType: 'string',
+    searchable: true,
+    searchPlaceholder: t('maguire.runs.spider_filter_placeholder'),
+    minWidth: 160,
+    ellipsis: true,
+    order: 2,
+  },
+  {
+    key: 'state',
+    title: t('maguire.common.status'),
+    dataType: 'enum',
+    searchable: true,
+    options: stateOptions.value,
+    width: 148,
+    order: 3,
+    render: row => renderTag(asRun(row).state, statusTone(asRun(row).state)),
+  },
+  {
+    key: 'totalMaterializedTaskCount',
+    title: t('maguire.runs.progress'),
+    dataType: 'number',
+    minWidth: 220,
+    order: 4,
+    render: (raw) => {
+      const row = asRun(raw)
+      const pct = row.totalMaterializedTaskCount > 0
+        ? Math.min(100, Math.round((row.succeededCount / row.totalMaterializedTaskCount) * 100))
+        : 0
+      return h('div', { class: 'mg-progress-cell' }, [
+        h('div', { class: 'mg-progress-text' }, [
+          h('span', null, t('maguire.runs.progress_summary', {
+            ok: row.succeededCount,
+            total: row.totalMaterializedTaskCount,
+          })),
+          ...(row.activeTaskCount > 0
+            ? [
+                renderTag(t('maguire.runs.progress_active_tag', { count: row.activeTaskCount }), 'info'),
+              ]
+            : []),
+          ...(row.deadCount > 0
+            ? [
+                renderTag(t('maguire.runs.progress_dead_tag', { count: row.deadCount }), 'danger'),
+              ]
+            : []),
+        ]),
+        h('div', { class: 'mg-progress-track' }, [
+          h('div', {
+            class: row.deadCount > 0
+              ? 'mg-progress-fill mg-progress-fill--warn'
+              : 'mg-progress-fill',
+            style: { inlineSize: `${pct}%` },
+          }),
+        ]),
+      ])
+    },
+  },
+  {
+    key: 'startedAtUtc',
+    title: t('maguire.runs.started_at'),
+    dataType: 'datetime',
+    minWidth: 164,
+    order: 5,
+    render: row => formatDate(asRun(row).startedAtUtc || asRun(row).createdAtUtc),
+  },
+  {
+    key: 'spiderVersion',
+    title: t('maguire.packages.version'),
+    dataType: 'string',
+    visible: false,
+    width: 112,
+    order: 6,
+  },
+  {
+    key: 'sourceKind',
+    title: t('maguire.runs.source_kind'),
+    dataType: 'string',
+    visible: false,
+    width: 120,
+    order: 7,
+  },
+  {
+    key: 'commandRevision',
+    title: t('maguire.runs.revision'),
+    dataType: 'number',
+    visible: false,
+    width: 96,
+    order: 8,
+  },
+])
+
+const runsSchema = computed<PageSchema>(() => ({
+  pageCode: 'maguire.runs.list',
+  pageName: t('maguire.runs.list_title'),
+  rowKey: 'runId',
+  fields: runFields.value,
+  resource: runsResource as unknown as PageSchema['resource'],
+  actions: [
+    {
+      key: 'create',
+      title: t('maguire.runs.create_btn'),
+      scope: 'page',
+      tone: 'brand',
+      icon: 'lucide:plus',
+      disabled: () => !ctx.hasExplicitRuntime,
+      permission: 'maguire.mg-runs.manage',
+    },
+    {
+      key: 'inspect',
+      title: t('maguire.runs.detail_title'),
+      scope: 'row',
+      icon: 'lucide:layout-dashboard',
+    },
+    {
+      key: 'traces',
+      title: t('maguire.runs.tab_traces'),
+      scope: 'row',
+      icon: 'lucide:radar',
+    },
+    {
+      key: 'viewData',
+      title: t('maguire.runs.view_data'),
+      scope: 'row',
+      icon: 'lucide:database',
+    },
+    {
+      key: 'rerun',
+      title: t('maguire.runs.action_rerun_scrubbed'),
+      scope: 'row',
+      icon: 'lucide:rotate-ccw',
+      confirm: true,
+      confirmText: row => t('maguire.runs.confirm_rerun_desc', { runId: asRun(row).runId }),
+      disabled: () => !ctx.hasExplicitRuntime,
+      permission: 'maguire.mg-runs.manage',
+    },
+  ],
+}))
+
+const failureFields = computed<ListFieldSchema[]>(() => [
+  {
+    key: 'viewMode',
+    title: t('maguire.common.status'),
+    dataType: 'enum',
+    visible: false,
+    searchable: true,
+    options: failureModeOptions.value,
+    order: 0,
+  },
+  {
+    key: 'taskId',
+    title: t('maguire.failures.task_id'),
+    dataType: 'string',
+    minWidth: 160,
+    ellipsis: true,
+    order: 1,
+    render: row => h('span', { class: 'mg-mono' }, asFailure(row).taskId),
+  },
+  {
+    key: 'runId',
+    title: t('maguire.runs.run_id'),
+    dataType: 'string',
+    searchable: true,
+    searchPlaceholder: t('maguire.failures.run_id_placeholder'),
+    minWidth: 148,
+    ellipsis: true,
+    order: 2,
+    render: row => isActionableId(asFailure(row).runId)
+      ? h('button', {
+          type: 'button',
+          class: 'mg-link-btn',
+          onClick: () => jumpToRunWorkbench(asFailure(row).runId),
+        }, asFailure(row).runId)
+      : '-',
+  },
+  {
+    key: 'spiderId',
+    title: t('maguire.spiders.spider_id'),
+    dataType: 'string',
+    searchable: true,
+    searchPlaceholder: t('maguire.failures.spider_id_placeholder'),
+    minWidth: 132,
+    ellipsis: true,
+    order: 3,
+  },
+  {
+    key: 'businessKey',
+    title: t('maguire.failures.business_key'),
+    dataType: 'string',
+    searchable: true,
+    searchPlaceholder: t('maguire.failures.business_key_placeholder'),
+    minWidth: 128,
+    ellipsis: true,
+    order: 4,
+  },
+  {
+    key: 'currentTaskState',
+    title: t('maguire.common.status'),
+    dataType: 'enum',
+    width: 112,
+    order: 5,
+    render: row => renderTag(asFailure(row).currentTaskState, statusTone(asFailure(row).currentTaskState)),
+  },
+  {
+    key: 'errorCategory',
+    title: t('maguire.failures.error_category'),
+    dataType: 'enum',
+    width: 132,
+    order: 6,
+    render: row => renderTag(asFailure(row).errorCategory, 'danger'),
+  },
+  {
+    key: 'attemptEpoch',
+    title: t('maguire.failures.attempt_epoch'),
+    dataType: 'number',
+    visible: false,
+    width: 96,
+    order: 7,
+  },
+  {
+    key: 'errorMessage',
+    title: t('maguire.failures.error_message'),
+    dataType: 'string',
+    minWidth: 190,
+    ellipsis: true,
+    order: 8,
+  },
+  {
+    key: 'occurredAtUtc',
+    title: t('maguire.failures.failed_at'),
+    dataType: 'datetime',
+    minWidth: 158,
+    order: 9,
+    render: row => formatDate(asFailure(row).occurredAtUtc),
+  },
+])
+
+const failuresSchema = computed<PageSchema>(() => ({
+  pageCode: 'maguire.runs.failures',
+  pageName: t('maguire.failures.list_title'),
+  rowKey: 'rowKey',
+  fields: failureFields.value,
+  resource: failuresResource as unknown as PageSchema['resource'],
+  actions: [
+    {
+      key: 'batchReplay',
+      title: t('maguire.failures.replay_barrier_title'),
+      scope: 'page',
+      tone: 'warning',
+      icon: 'lucide:rotate-ccw',
+      disabled: () => !ctx.hasExplicitRuntime,
+      permission: 'maguire.mg-failures.manage',
+    },
+    {
+      key: 'replay',
+      title: t('maguire.failures.replay_barrier_title'),
+      scope: 'batch',
+      tone: 'warning',
+      icon: 'lucide:rotate-ccw',
+      disabled: () => !ctx.hasExplicitRuntime,
+      permission: 'maguire.mg-failures.manage',
+    },
+    {
+      key: 'inspectWaterfall',
+      title: t('maguire.failures.inspect_waterfall'),
+      scope: 'row',
+      icon: 'lucide:bar-chart-horizontal',
+    },
+    {
+      key: 'inspectTrace',
+      title: t('maguire.runs.tab_traces'),
+      scope: 'row',
+      icon: 'lucide:radar',
+    },
+    {
+      key: 'jumpRun',
+      title: t('maguire.runs.detail_title'),
+      scope: 'row',
+      icon: 'lucide:arrow-up-right',
+      visible: row => isActionableId(asFailure(row).runId),
+    },
+  ],
+}))
+
+function jumpToRunWorkbench(runId: string): void {
+  if (!isActionableId(runId))
+    return
+  activeTopTab.value = 'runs'
+  void openDetail(runId, 'overview')
+}
+
+function onRunsAction(payload: SchemaActionPayload): void {
+  const row = payload.row
+    ? asRun(payload.row)
+    : undefined
+  switch (payload.key) {
+    case 'create':
+      openCreate()
+      break
+    case 'inspect':
+      if (row)
+        void openDetail(row.runId, 'overview')
+      break
+    case 'traces':
+      if (row)
+        void openDetail(row.runId, 'traces')
+      break
+    case 'viewData':
+      if (row)
+        viewRunData(row.runId)
+      break
+    case 'rerun':
+      if (row)
+        void rerunDirectly(row.runId)
+      break
   }
 }
 
-/** 打开运行详情工作台并拉取进度与等待时长直方图 */
-async function openDetail(runId: string): Promise<void> {
+function onFailuresAction(payload: SchemaActionPayload): void {
+  const row = payload.row
+    ? asFailure(payload.row)
+    : undefined
+  switch (payload.key) {
+    case 'batchReplay':
+      void openReplayModal([])
+      break
+    case 'replay':
+      void openReplayModal((payload.rows ?? []).map(item => asFailure(item).taskId))
+      break
+    case 'inspectWaterfall':
+      if (row)
+        void openAttempts(row, 'waterfall')
+      break
+    case 'inspectTrace':
+      if (row)
+        void openAttempts(row, 'trace')
+      break
+    case 'jumpRun':
+      if (row)
+        jumpToRunWorkbench(row.runId)
+      break
+  }
+}
+
+// ── 运行详情与控制 ─────────────────────────────────────────────
+async function openDetail(runId: string, initialTab: 'overview' | 'tasks' | 'traces' | 'workers' = 'overview'): Promise<void> {
   if (!isActionableId(runId))
     return
   const seq = detailGuard.next()
   activeRunId.value = runId
-  detailTab.value = 'overview'
+  traceTaskFilter.value = null
+  detailTab.value = initialTab
+  tasksPage.value = 1
   detailOpen.value = true
   detailLoading.value = true
   drainPendingInfo.value = null
+  showAdvancedControls.value = false
   try {
     const [runResp, ageResp] = await Promise.all([
       mgRuns.get({
@@ -297,7 +807,27 @@ async function openDetail(runId: string): Promise<void> {
   }
 }
 
-/** 当前选中运行的元数据与真实进度模型 */
+async function rerunDirectly(runId: string): Promise<void> {
+  if (!canMutateRuns.value) {
+    toast.warning(t('maguire.context.explicit_runtime_required'))
+    return
+  }
+  try {
+    await mgRuns.rerun({
+      ...ctx.queryContext(),
+      runId,
+      mode: null,
+      expectedRevision: null,
+      idempotencyKey: nextIdempotencyKey('rerun', runId),
+    })
+    toast.success(t('maguire.runs.control_success', { action: 'rerun' }))
+    reloadRuns()
+  }
+  catch (error) {
+    toastLoadFailed(error)
+  }
+}
+
 const runMeta = computed(() => {
   const normalized = normalizeRunItem(detail.value?.run)
   const progress = normalizeRunProgress(detail.value?.progress)
@@ -315,7 +845,6 @@ const runMeta = computed(() => {
   }
 })
 
-/** Frontier 真实阶段漏斗图数据 */
 const funnelData = computed(() => {
   const p = runMeta.value.progress
   return [
@@ -358,7 +887,6 @@ const funnelData = computed(() => {
   ].filter(item => item.count > 0)
 })
 
-/** 可视化 #2：任务等待时长热力图（严格读取宿主 label / readyCount / retryWaitCount） */
 const waitAgeModel = computed(() => {
   const raw = waitAge.value?.histogram
   const oldestWaitingMs = pickNumber(raw, ['oldestWaitingMs'], null)
@@ -395,6 +923,13 @@ const taskRows = computed<Array<JsonRecord & { _rowKey: string }>>(() =>
   })),
 )
 
+const pagedTaskRows = computed(() => {
+  if (taskRows.value.length <= 10)
+    return taskRows.value
+  const start = (tasksPage.value - 1) * tasksPageSize.value
+  return taskRows.value.slice(start, start + tasksPageSize.value)
+})
+
 const workerRows = computed<Array<JsonRecord & { _rowKey: string }>>(() =>
   extractRecordList(detail.value?.workers, ['workers', 'items', 'data']).map((row, idx) => ({
     ...row,
@@ -402,7 +937,6 @@ const workerRows = computed<Array<JsonRecord & { _rowKey: string }>>(() =>
   })),
 )
 
-/** 加载 Spider 目录供创建 Run 弹窗选择 */
 async function loadSpiderOptions(): Promise<void> {
   if (!ctx.hasExplicitRuntime) {
     spiderCatalog.value = []
@@ -447,7 +981,6 @@ async function loadSpiderOptions(): Promise<void> {
   }
 }
 
-/** 按所选 Spider 拉取真实 Operation 列表（绝不填充虚假 'crawl'） */
 async function loadOperationOptions(spiderId: string, version?: string | null, preferredOp?: string): Promise<void> {
   const trimmed = spiderId.trim()
   if (!trimmed || !ctx.hasExplicitRuntime) {
@@ -488,7 +1021,6 @@ async function loadOperationOptions(spiderId: string, version?: string | null, p
   }
 }
 
-/** 弹窗内切换 Spider 时联动刷新 Operation 下拉 */
 function onCreateSpiderChange(val: string | number | Array<string | number> | null): void {
   createForm.spiderId = typeof val === 'string'
     ? val
@@ -497,13 +1029,12 @@ function onCreateSpiderChange(val: string | number | Array<string | number> | nu
   void loadOperationOptions(createForm.spiderId, createForm.spiderVersion || null)
 }
 
-/** 打开新建 Run 弹窗 */
 function openCreate(presetSpiderId?: string, presetOperationId?: string): void {
-  if (!canMutate.value) {
+  if (!canMutateRuns.value) {
     toast.warning(t('maguire.context.explicit_runtime_required'))
     return
   }
-  createForm.spiderId = presetSpiderId ?? spiderFilter.value
+  createForm.spiderId = presetSpiderId ?? ''
   createForm.spiderVersion = ''
   createForm.targetName = presetOperationId ?? ''
   createForm.sourceId = ''
@@ -518,7 +1049,6 @@ function openCreate(presetSpiderId?: string, presetOperationId?: string): void {
     void loadOperationOptions(createForm.spiderId, null, presetOperationId)
 }
 
-/** 构造精确对齐宿主 `CreateRunHttpRequest` 的创建载荷 */
 function buildCreatePayload(): string {
   const targetName = createForm.targetName.trim()
   const sourceId = createForm.sourceId.trim()
@@ -547,9 +1077,8 @@ function buildCreatePayload(): string {
   return JSON.stringify(body)
 }
 
-/** 提交创建新 Run */
 async function onCreateSubmit(): Promise<void> {
-  if (!canMutate.value) {
+  if (!canMutateRuns.value) {
     toast.warning(t('maguire.context.explicit_runtime_required'))
     return
   }
@@ -572,7 +1101,7 @@ async function onCreateSubmit(): Promise<void> {
       payloadJson,
     }), () => {
       createOpen.value = false
-      void fetchRuns()
+      reloadRuns()
     })
   }
   finally {
@@ -580,9 +1109,8 @@ async function onCreateSubmit(): Promise<void> {
   }
 }
 
-/** 提交追加任务到当前运行 */
 async function onAppendSubmit(): Promise<void> {
-  if (!canMutate.value || !activeRunId.value || !appendErrors.check())
+  if (!canMutateRuns.value || !activeRunId.value || !appendErrors.check())
     return
   appendSubmitting.value = true
   try {
@@ -601,9 +1129,8 @@ async function onAppendSubmit(): Promise<void> {
   }
 }
 
-/** 携带顶层 mode / expectedRevision / idempotencyKey 执行运行控制并诚实展示 Pending 排空态 */
 async function controlRun(action: 'pause' | 'resume' | 'cancel' | 'rerun'): Promise<void> {
-  if (!canMutate.value || !activeRunId.value) {
+  if (!canMutateRuns.value || !activeRunId.value) {
     toast.warning(t('maguire.context.explicit_runtime_required'))
     return
   }
@@ -654,103 +1181,199 @@ async function controlRun(action: 'pause' | 'resume' | 'cancel' | 'rerun'): Prom
       toast.success(t('maguire.runs.control_success', { action }))
     }
 
-    await Promise.all([
-      fetchRuns(),
-      openDetail(runId),
-    ])
+    reloadRuns()
+    await openDetail(runId)
   }
   catch (error) {
     toastLoadFailed(error)
   }
 }
 
-const runColumns = computed<XDataTableColumn<NormalizedRunItem>[]>(() => [
+// ── 失败受控重放（Dry-Run 预览 → 审计原因 → 执行） ─────────────
+const lockedBatchTaskIds = ref<string[]>([])
+
+async function openReplayModal(explicitTaskIds: string[]): Promise<void> {
+  if (!ctx.hasExplicitRuntime) {
+    toast.warning(t('maguire.context.explicit_runtime_required'))
+    return
+  }
+  lockedBatchTaskIds.value = [
+    ...new Set(explicitTaskIds.filter(isActionableId)),
+  ]
+  previewResult.value = null
+  previewTaskIds.value = []
+  replayReason.value = ''
+  executeResult.value = null
+  replayModalOpen.value = true
+  await runDryRunPreview()
+}
+
+async function runDryRunPreview(): Promise<void> {
+  const seq = previewGuard.next()
+  previewLoading.value = true
+  try {
+    const resp = await mgFailures.previewReplay({
+      ...ctx.queryContext(),
+      ...lastFailureFilters.value,
+      maxTasks: Math.max(lockedBatchTaskIds.value.length, 50),
+    })
+    if (!previewGuard.isLatest(seq))
+      return
+    previewResult.value = resp
+    previewTaskIds.value = lockedBatchTaskIds.value.length > 0
+      ? [...lockedBatchTaskIds.value]
+      : [
+          ...new Set(resp.sampleTaskIds),
+        ]
+  }
+  catch (error) {
+    if (!previewGuard.isLatest(seq))
+      return
+    toastLoadFailed(error)
+  }
+  finally {
+    if (previewGuard.isLatest(seq))
+      previewLoading.value = false
+  }
+}
+
+const canExecuteReplay = computed(() =>
+  canManageFailures.value
+  && ctx.hasExplicitRuntime
+  && previewResult.value !== null
+  && previewTaskIds.value.length > 0
+  && replayReason.value.trim().length > 0,
+)
+
+async function executeControlledReplay(): Promise<void> {
+  if (!canExecuteReplay.value)
+    return
+  executeLoading.value = true
+  try {
+    const resp = await mgFailures.executeReplay({
+      ...ctx.queryContext(),
+      taskIds: [...previewTaskIds.value],
+      reason: replayReason.value.trim(),
+    })
+    executeResult.value = resp
+    toast.success(t('maguire.failures.replay_done', { ok: resp.succeededCount, fail: resp.failedCount }))
+    failuresPageRef.value?.clearSelection()
+    replayModalOpen.value = false
+    reloadFailures()
+  }
+  catch (error) {
+    toastLoadFailed(error)
+  }
+  finally {
+    executeLoading.value = false
+  }
+}
+
+// ── 单任务尝试瀑布图（真实累加偏移 [startMs, endMs]） ───────────
+async function openAttempts(row: NormalizedFailureItem, tab: 'waterfall' | 'trace' = 'waterfall'): Promise<void> {
+  const seq = attemptGuard.next()
+  activeFailure.value = row
+  attemptTab.value = tab
+  selectedAttemptIndex.value = 0
+  attemptDrawerOpen.value = true
+  attemptLoading.value = true
+  attempts.value = []
+  try {
+    const resp = await mgFailures.attempts({
+      ...ctx.queryContext(),
+      taskId: row.taskId,
+    })
+    if (!attemptGuard.isLatest(seq))
+      return
+    attempts.value = extractRecordList(resp.data, ['attempts', 'items', 'data'])
+      .map((item, idx) => normalizeAttemptItem(item, idx))
+  }
+  catch (error) {
+    if (!attemptGuard.isLatest(seq))
+      return
+    toastLoadFailed(error)
+    attempts.value = []
+  }
+  finally {
+    if (attemptGuard.isLatest(seq))
+      attemptLoading.value = false
+  }
+}
+
+const activeAttempt = computed(() => attempts.value[selectedAttemptIndex.value] ?? attempts.value[0] ?? null)
+const waterfallInfo = computed(() => buildAttemptWaterfall(activeAttempt.value))
+
+/** DevTools 式浮动区间柱系列：y 为 [startMs, endMs]，每阶段从上一阶段结束处向右错落展开 */
+const waterfallSeries = computed<CartesianSeries[]>(() => [
   {
-    key: 'runId',
-    title: t('maguire.runs.run_id'),
-    minWidth: 190,
-    ellipsis: true,
-    render: row => h('div', { class: 'mg-cell-inline' }, [
-      h('button', {
-        type: 'button',
-        class: 'mg-link-btn',
-        onClick: () => openDetail(row.runId),
-      }, row.runId),
-      h(XhButton, {
-        'size': 'sm',
-        'variant': 'ghost',
-        'aria-label': t('maguire.runs.copy_run_id'),
-        'onClick': () => copyRunId(row.runId),
-      }, () => h(Icon, { icon: 'lucide:copy', width: 13, height: 13 })),
-    ]),
-  },
-  {
-    key: 'spiderId',
-    title: t('maguire.spiders.spider_id'),
-    minWidth: 140,
-    ellipsis: true,
-  },
-  {
-    key: 'state',
-    title: t('maguire.common.status'),
-    width: 136,
-    render: row => renderTag(row.state, statusTone(row.state)),
-  },
-  {
-    key: 'commandRevision',
-    title: t('maguire.runs.revision'),
-    width: 84,
-    align: 'right',
-  },
-  {
-    key: 'progress',
-    title: t('maguire.runs.progress'),
-    width: 180,
-    render: row => `${row.succeededCount}/${row.totalMaterializedTaskCount} · A:${row.activeTaskCount} · D:${row.deadCount}`,
-  },
-  {
-    key: 'startedAtUtc',
-    title: t('maguire.runs.started_at'),
-    width: 156,
-    render: row => formatDate(row.startedAtUtc || row.createdAtUtc),
-  },
-  {
-    key: 'actions',
-    title: t('maguire.common.actions'),
-    width: 108,
-    fixed: 'right',
-    render: row => h(XhButton, {
-      size: 'sm',
-      variant: 'subtle',
-      onClick: () => openDetail(row.runId),
-    }, () => t('maguire.common.inspect')),
+    id: 'rangeMs',
+    mark: 'bar',
+    x: 'phase',
+    y: ['startMs', 'endMs'] as const,
+    name: t('maguire.failures.phase_duration_ms'),
+    tone: 'info',
+    labels: 'end',
   },
 ])
+
+function sumCollectedMs(row: NormalizedAttemptItem): number | null {
+  return buildAttemptWaterfall(row).totalMs
+}
+
+const uncollectedLabel = computed(() => t('maguire.common.uncollected'))
 
 const taskColumns = computed<XDataTableColumn<JsonRecord>[]>(() => [
   {
     key: 'taskId',
     title: t('maguire.failures.task_id'),
-    minWidth: 140,
-    render: row => pickString(row, ['taskId', 'id'], '-'),
+    minWidth: 160,
+    ellipsis: true,
+    render: (row) => {
+      const id = pickString(row, ['taskId', 'id'], '-')
+      return isActionableId(id)
+        ? h('button', {
+            type: 'button',
+            class: 'mg-link-btn',
+            onClick: () => openTaskTraces(id),
+          }, id)
+        : id
+    },
   },
   {
     key: 'state',
     title: t('maguire.common.status'),
-    width: 110,
+    width: 120,
     render: row => renderTag(pickString(row, ['state', 'status'], '-'), statusTone(pickString(row, ['state', 'status']))),
   },
   {
     key: 'workerId',
     title: t('maguire.cluster.worker_id'),
-    minWidth: 120,
-    render: row => pickString(row, ['workerId', 'assignedWorker'], '-'),
+    minWidth: 140,
+    ellipsis: true,
+    render: row => h('span', { class: 'mg-mono' }, pickString(row, ['workerId', 'assignedWorker'], '-')),
   },
   {
     key: 'attemptEpoch',
     title: t('maguire.failures.attempt_epoch'),
-    width: 110,
+    width: 100,
+    align: 'right',
     render: row => String(pickNumber(row, ['attemptEpoch', 'attempt', 'attempts'], 0) ?? 0),
+  },
+  {
+    key: 'actions',
+    title: t('maguire.common.actions'),
+    width: 120,
+    fixed: 'right',
+    render: (row) => {
+      const id = pickString(row, ['taskId', 'id'], '')
+      return isActionableId(id)
+        ? h(XhButton, {
+            size: 'sm',
+            variant: 'subtle',
+            onClick: () => openTaskTraces(id),
+          }, () => t('maguire.runs.view_task_traces'))
+        : '-'
+    },
   },
 ])
 
@@ -758,41 +1381,108 @@ const workerColumns = computed<XDataTableColumn<JsonRecord>[]>(() => [
   {
     key: 'workerId',
     title: t('maguire.cluster.worker_id'),
-    minWidth: 150,
-    render: row => pickString(row, ['workerId', 'id', 'name'], '-'),
+    minWidth: 160,
+    ellipsis: true,
+    render: row => h('span', { class: 'mg-mono' }, pickString(row, ['workerId', 'id', 'name'], '-')),
   },
   {
     key: 'state',
     title: t('maguire.common.status'),
-    width: 110,
+    width: 120,
     render: row => renderTag(pickString(row, ['state', 'status'], 'Online'), statusTone(pickString(row, ['state', 'status'], 'Online'))),
   },
   {
     key: 'executing',
     title: t('maguire.runs.active_tasks'),
     width: 110,
+    align: 'right',
     render: row => String(pickNumber(row, ['executing', 'activeTasks', 'inFlight'], 0) ?? 0),
   },
 ])
 
+const attemptColumns = computed<XDataTableColumn<NormalizedAttemptItem>[]>(() => [
+  {
+    key: 'attemptEpoch',
+    title: t('maguire.failures.attempt_epoch'),
+    width: 96,
+    align: 'right',
+  },
+  {
+    key: 'outcome',
+    title: t('maguire.common.status'),
+    width: 104,
+    render: row => renderTag(row.outcome, statusTone(row.outcome)),
+  },
+  {
+    key: 'workerId',
+    title: t('maguire.cluster.worker_id'),
+    minWidth: 120,
+    ellipsis: true,
+  },
+  {
+    key: 'httpMs',
+    title: 'HTTP',
+    width: 92,
+    render: row => formatOptionalDurationMs(row.httpMs, uncollectedLabel.value),
+  },
+  {
+    key: 'httpStatusCode',
+    title: t('maguire.failures.http_status'),
+    width: 88,
+    render: row => row.httpStatusCode !== null
+      ? String(row.httpStatusCode)
+      : uncollectedLabel.value,
+  },
+  {
+    key: 'responseBytes',
+    title: t('maguire.failures.response_bytes'),
+    width: 100,
+    render: row => row.responseBytes !== null
+      ? formatFileSize(row.responseBytes)
+      : uncollectedLabel.value,
+  },
+  {
+    key: 'totalMs',
+    title: t('maguire.failures.total_ms'),
+    width: 100,
+    render: row => formatOptionalDurationMs(sumCollectedMs(row), uncollectedLabel.value),
+  },
+  {
+    key: 'select',
+    title: t('maguire.common.actions'),
+    width: 92,
+    render: (_row, index) => h(XhButton, {
+      size: 'sm',
+      variant: 'ghost',
+      onClick: () => { selectedAttemptIndex.value = index },
+    }, () => t('maguire.failures.view_phase')),
+  },
+])
+
 watch(() => ctx.runtimeCode, () => {
-  // 切换运行域时清空详情与弹窗，避免跨运行域误写
   detailGuard.invalidate()
+  attemptGuard.invalidate()
   detailOpen.value = false
+  attemptDrawerOpen.value = false
+  replayModalOpen.value = false
   activeRunId.value = null
+  activeFailure.value = null
+  attempts.value = []
   detail.value = null
   waitAge.value = null
   drainPendingInfo.value = null
   createOpen.value = false
   appendOpen.value = false
-  void fetchRuns()
+  reloadRuns()
+  reloadFailures()
 })
 
 watch([
   () => ctx.normalizedTenantId,
   () => ctx.refreshTick,
 ], () => {
-  void fetchRuns()
+  reloadRuns()
+  reloadFailures()
 })
 
 onMounted(() => {
@@ -807,7 +1497,9 @@ onMounted(() => {
   if (qTenant)
     ctx.setTargetTenantId(qTenant)
 
-  void fetchRuns()
+  if (route.query.tab === 'failures' && canReadFailures.value)
+    activeTopTab.value = 'failures'
+
   const qRunId = typeof route.query.runId === 'string'
     ? route.query.runId
     : null
@@ -817,111 +1509,84 @@ onMounted(() => {
   const qOperationId = typeof route.query.operationId === 'string'
     ? route.query.operationId
     : undefined
-  if (isActionableId(qRunId))
+  if (isActionableId(qRunId)) {
+    activeTopTab.value = 'runs'
     void openDetail(qRunId)
-  else if (route.query.action === 'create' && canManage.value && ctx.hasExplicitRuntime)
+  }
+  else if (route.query.action === 'create' && canManageRuns.value && ctx.hasExplicitRuntime) {
     openCreate(qSpiderId, qOperationId)
+  }
 })
 </script>
 
 <template>
-  <XPageShell>
-    <template #header>
-      <MaguireContextBar
-        :title="t('maguire.runs.title')"
-        :coverage="coverage"
-        :show-range="false"
-        :loading="loading"
-      >
-        <template #actions>
-          <XhButton
-            v-if="canManage"
-            size="sm"
-            variant="solid"
-            :disabled="!ctx.hasExplicitRuntime"
-            @click="openCreate()"
-          >
-            <XhButtonPrefix>
-              <Icon icon="lucide:plus" width="14" height="14" />
-            </XhButtonPrefix>
-            <XhButtonLabel>{{ t('maguire.runs.create_btn') }}</XhButtonLabel>
-          </XhButton>
-        </template>
-      </MaguireContextBar>
-    </template>
+  <div class="mg-schema-shell">
+    <MaguireContextBar
+      class="shrink-0"
+      :title="t('maguire.runs.title')"
+      :coverage="activeTopTab === 'failures' ? failuresCoverage : runsCoverage"
+      :show-range="false"
+      :loading="activeTopTab === 'failures' ? failuresLoading : runsLoading"
+    />
 
-    <div class="mg-page">
-      <XhAlertRoot v-if="canManage && !ctx.hasExplicitRuntime" tone="warning" variant="subtle">
-        <XhAlertIndicator>
-          <Icon icon="lucide:triangle-alert" width="16" height="16" />
-        </XhAlertIndicator>
-        <XhAlertContent>
-          <XhAlertDescription>{{ t('maguire.context.explicit_runtime_required') }}</XhAlertDescription>
-        </XhAlertContent>
-      </XhAlertRoot>
+    <div class="mg-schema-body">
+      <XhTabsRoot v-model:value="activeTopTab" variant="line" class="mg-schema-tabs">
+        <XhTabsList class="shrink-0">
+          <XhTabsTrigger value="runs">
+            {{ t('maguire.runs.tab_runs_list') }}
+          </XhTabsTrigger>
+          <XhTabsTrigger v-if="canReadFailures" value="failures">
+            {{ t('maguire.runs.tab_failures_replay') }}
+          </XhTabsTrigger>
+          <XhTabsIndicator />
+        </XhTabsList>
 
-      <MaguirePageCard
-        icon="lucide:play-circle"
-        :title="t('maguire.runs.list_title')"
-        :subtitle="t('maguire.runs.list_desc')"
-        :loading="loading"
-      >
-        <template #extra>
-          <div class="mg-toolbar">
-            <XInput
-              v-model:value="spiderFilter"
-              clearable
-              class="mg-filter-input"
-              :placeholder="t('maguire.runs.spider_filter_placeholder')"
-              @enter="fetchRuns"
-            />
-            <XSelect
-              v-model:value="stateFilter"
-              :options="stateOptions"
-              class="mg-state-select"
-              :aria-label="t('maguire.common.status')"
-            />
-            <XhButton size="sm" variant="outline" @click="fetchRuns">
-              <XhButtonLabel>{{ t('maguire.common.filter') }}</XhButtonLabel>
-            </XhButton>
-          </div>
-        </template>
+        <XhTabsContent value="runs" class="mg-schema-tab-panel">
+          <SchemaPage ref="runsPageRef" :schema="runsSchema" @action="onRunsAction" />
+        </XhTabsContent>
 
-        <XDataTable
-          :columns="runColumns"
-          :data="runs"
-          row-key="runId"
-          :loading="loading"
-        />
-      </MaguirePageCard>
+        <XhTabsContent v-if="canReadFailures" value="failures" class="mg-schema-tab-panel">
+          <SchemaPage ref="failuresPageRef" :schema="failuresSchema" @action="onFailuresAction" />
+        </XhTabsContent>
+      </XhTabsRoot>
     </div>
 
-    <!-- 运行详情工作台抽屉 -->
+    <!-- 运行详情与抓包宽幅工作台抽屉 -->
     <XhDrawerRoot v-model:open="detailOpen" placement="right">
-      <XhDrawerContent class="w-4xl">
-        <XhDrawerTitle>
-          <div class="mg-drawer-title-row">
-            <span>{{ t('maguire.runs.detail_title') }} · {{ runMeta.runId }}</span>
-            <XhButton
-              v-if="isActionableId(runMeta.runId)"
-              size="sm"
-              variant="ghost"
-              @click="copyRunId(runMeta.runId)"
-            >
-              <XhButtonPrefix>
-                <Icon icon="lucide:copy" width="13" height="13" />
-              </XhButtonPrefix>
-              <XhButtonLabel>{{ t('maguire.common.copy') }}</XhButtonLabel>
-            </XhButton>
-          </div>
-        </XhDrawerTitle>
+      <XhDrawerContent class="mg-drawer-wide">
+        <XhDrawerHeader>
+          <XhDrawerTitle>
+            <div class="mg-drawer-title-row">
+              <span class="mg-drawer-title-text">{{ t('maguire.runs.detail_title') }} · {{ runMeta.runId }}</span>
+              <XhButton
+                v-if="isActionableId(runMeta.runId)"
+                size="sm"
+                variant="ghost"
+                @click="copyRunId(runMeta.runId)"
+              >
+                <XhButtonPrefix>
+                  <Icon icon="lucide:copy" width="13" height="13" />
+                </XhButtonPrefix>
+                <XhButtonLabel>{{ t('maguire.common.copy') }}</XhButtonLabel>
+              </XhButton>
+              <XhButton
+                v-if="isActionableId(runMeta.runId)"
+                size="sm"
+                variant="outline"
+                @click="viewRunData(runMeta.runId)"
+              >
+                <XhButtonLabel>{{ t('maguire.runs.view_data') }}</XhButtonLabel>
+              </XhButton>
+            </div>
+          </XhDrawerTitle>
+        </XhDrawerHeader>
         <XhDrawerCloseTrigger />
-        <div class="xh-loading-stage" :class="{ 'is-loading': detailLoading }">
-          <div class="xh-loading-stage__veil">
-            <XhSpinner />
-          </div>
+        <XhDrawerBody class="mg-drawer-body">
+          <div class="mg-drawer-stack xh-loading-stage" :class="{ 'is-loading': detailLoading }">
+            <div class="xh-loading-stage__veil">
+              <XhSpinner />
+            </div>
 
-          <div class="mg-drawer-stack">
             <XhAlertRoot v-if="drainPendingInfo" tone="warning" variant="subtle">
               <XhAlertIndicator>
                 <Icon icon="lucide:hourglass" width="16" height="16" />
@@ -947,8 +1612,12 @@ onMounted(() => {
                 </XhDescriptionsValue>
               </XhDescriptionsItem>
               <XhDescriptionsItem>
-                <XhDescriptionsLabel>{{ t('maguire.runs.revision') }}</XhDescriptionsLabel>
-                <XhDescriptionsValue>{{ runMeta.commandRevision }}</XhDescriptionsValue>
+                <XhDescriptionsLabel>{{ t('maguire.runs.input_sealed') }}</XhDescriptionsLabel>
+                <XhDescriptionsValue>
+                  <XhTagRoot variant="subtle" size="sm" :tone="runMeta.isInputSealed ? 'success' : 'warning'">
+                    <XhTagLabel>{{ runMeta.isInputSealed ? t('maguire.runs.input_sealed') : t('maguire.runs.input_open') }}</XhTagLabel>
+                  </XhTagRoot>
+                </XhDescriptionsValue>
               </XhDescriptionsItem>
               <XhDescriptionsItem>
                 <XhDescriptionsLabel>{{ t('maguire.runs.source_kind') }}</XhDescriptionsLabel>
@@ -959,34 +1628,13 @@ onMounted(() => {
                 <XhDescriptionsValue>{{ runMeta.spiderVersion || '-' }}</XhDescriptionsValue>
               </XhDescriptionsItem>
               <XhDescriptionsItem>
-                <XhDescriptionsLabel>{{ t('maguire.runs.input_sealed') }}</XhDescriptionsLabel>
-                <XhDescriptionsValue>
-                  <XhTagRoot variant="subtle" size="sm" :tone="runMeta.isInputSealed ? 'success' : 'warning'">
-                    <XhTagLabel>{{ runMeta.isInputSealed ? t('maguire.runs.input_sealed') : t('maguire.runs.input_open') }}</XhTagLabel>
-                  </XhTagRoot>
-                </XhDescriptionsValue>
+                <XhDescriptionsLabel>{{ t('maguire.runs.revision') }}</XhDescriptionsLabel>
+                <XhDescriptionsValue>{{ runMeta.commandRevision }}</XhDescriptionsValue>
               </XhDescriptionsItem>
             </XhDescriptionsRoot>
 
-            <!-- 乐观并发控制栏 -->
-            <div v-if="canManage" class="mg-control-bar">
-              <div class="mg-control-inputs">
-                <XNumberInput
-                  v-model:value="expectedRevision"
-                  :min="0"
-                  :precision="0"
-                  class="mg-rev-input"
-                  :placeholder="t('maguire.runs.expected_revision')"
-                />
-                <XSegmented v-model:value="pauseMode" :options="pauseModeOptions" />
-                <XInput
-                  v-model:value="idempotencyKey"
-                  clearable
-                  class="mg-reason-input"
-                  :placeholder="t('maguire.runs.idempotency_key')"
-                />
-              </div>
-              <div class="mg-control-buttons">
+            <div v-if="canManageRuns" class="mg-control-bar">
+              <div class="mg-toolbar">
                 <XhButton size="sm" variant="outline" tone="warning" :disabled="!ctx.hasExplicitRuntime" @click="controlRun('pause')">
                   <XhButtonLabel>{{ t('maguire.runs.action_pause') }}</XhButtonLabel>
                 </XhButton>
@@ -1002,16 +1650,38 @@ onMounted(() => {
                 <XhButton size="sm" variant="subtle" :disabled="!ctx.hasExplicitRuntime" @click="controlRun('rerun')">
                   <XhButtonLabel>{{ t('maguire.runs.action_rerun_scrubbed') }}</XhButtonLabel>
                 </XhButton>
+                <XhButton size="sm" variant="ghost" @click="showAdvancedControls = !showAdvancedControls">
+                  <XhButtonLabel>{{ t('maguire.runs.advanced_options') }}</XhButtonLabel>
+                </XhButton>
+              </div>
+              <div v-if="showAdvancedControls" class="mg-toolbar">
+                <XNumberInput
+                  v-model:value="expectedRevision"
+                  :min="0"
+                  :precision="0"
+                  class="mg-rev-input"
+                  :placeholder="t('maguire.runs.expected_revision')"
+                />
+                <XSegmented v-model:value="pauseMode" :options="pauseModeOptions" />
+                <XInput
+                  v-model:value="idempotencyKey"
+                  clearable
+                  class="mg-reason-input"
+                  :placeholder="t('maguire.runs.idempotency_key')"
+                />
               </div>
             </div>
 
             <XhTabsRoot v-model:value="detailTab" variant="line">
               <XhTabsList>
                 <XhTabsTrigger value="overview">
-                  {{ t('maguire.runs.tab_funnel_waitage') }}
+                  {{ t('maguire.runs.tab_overview') }}
                 </XhTabsTrigger>
                 <XhTabsTrigger value="tasks">
                   {{ t('maguire.runs.tab_tasks') }} ({{ taskRows.length }})
+                </XhTabsTrigger>
+                <XhTabsTrigger value="traces">
+                  {{ t('maguire.runs.tab_traces') }}
                 </XhTabsTrigger>
                 <XhTabsTrigger value="workers">
                   {{ t('maguire.runs.tab_workers') }} ({{ workerRows.length }})
@@ -1059,15 +1729,34 @@ onMounted(() => {
                   </div>
                 </MaguirePageCard>
 
-                <XJsonBlock v-if="detail?.run" :raw="toPrettyJson(detail.run)" :default-expanded-depth="1" max-height="14rem" />
+                <XJsonBlock v-if="detail?.run" :raw="toPrettyJson(detail.run)" :default-expanded-depth="1" max-height="16rem" />
               </XhTabsContent>
 
               <XhTabsContent value="tasks" class="mg-tab-body">
                 <XDataTable
                   :columns="taskColumns"
-                  :data="taskRows"
+                  :data="pagedTaskRows"
                   row-key="_rowKey"
-                  size="sm"
+                  :pagination="taskRows.length > 10
+                    ? {
+                      page: tasksPage,
+                      pageSize: tasksPageSize,
+                      itemCount: taskRows.length,
+                      pageSizes: [10, 20, 50],
+                      compact: true,
+                      onUpdatePage: (next: number) => { tasksPage = next },
+                      onUpdatePageSize: (next: number) => { tasksPageSize = next; tasksPage = 1 },
+                    }
+                    : undefined"
+                />
+              </XhTabsContent>
+
+              <XhTabsContent value="traces" class="mg-tab-body">
+                <HttpTraceInspector
+                  v-if="isActionableId(activeRunId)"
+                  :run-id="activeRunId"
+                  :task-id="traceTaskFilter"
+                  @clear-task-filter="traceTaskFilter = null"
                 />
               </XhTabsContent>
 
@@ -1076,12 +1765,11 @@ onMounted(() => {
                   :columns="workerColumns"
                   :data="workerRows"
                   row-key="_rowKey"
-                  size="sm"
                 />
               </XhTabsContent>
             </XhTabsRoot>
           </div>
-        </div>
+        </XhDrawerBody>
       </XhDrawerContent>
     </XhDrawerRoot>
 
@@ -1201,61 +1889,198 @@ onMounted(() => {
         </XhFieldRoot>
       </XhFormRoot>
     </XEditModal>
-  </XPageShell>
+
+    <!-- 批量重放弹窗（Step 1 Dry-Run → Step 2 Execute） -->
+    <XhDialogRoot v-model:open="replayModalOpen">
+      <XhDialogContent class="mg-replay-dialog">
+        <XhDialogHeader>
+          <XhDialogTitle>{{ t('maguire.failures.replay_barrier_title') }}</XhDialogTitle>
+        </XhDialogHeader>
+        <XhDialogBody class="mg-drawer-stack">
+          <div v-if="previewLoading" class="mg-empty-hint">
+            <XhSpinner />
+          </div>
+          <template v-else-if="previewResult">
+            <XhAlertRoot tone="info" variant="subtle">
+              <XhAlertIndicator>
+                <Icon icon="lucide:info" width="16" height="16" />
+              </XhAlertIndicator>
+              <XhAlertContent>
+                <XhAlertDescription>
+                  <div class="mg-toolbar">
+                    <XhTagRoot variant="subtle" size="sm" tone="info">
+                      <XhTagLabel>{{ t('maguire.failures.estimated_count') }}: {{ previewResult.estimatedCount }}</XhTagLabel>
+                    </XhTagRoot>
+                    <XhTagRoot variant="subtle" size="sm" tone="warning">
+                      <XhTagLabel>{{ t('maguire.failures.preview_snapshot_locked', { count: previewTaskIds.length }) }}</XhTagLabel>
+                    </XhTagRoot>
+                    <XhTagRoot variant="outline" size="sm" tone="neutral">
+                      <XhTagLabel>{{ t('maguire.context.coverage') }}: {{ previewResult.coverage }}</XhTagLabel>
+                    </XhTagRoot>
+                  </div>
+                </XhAlertDescription>
+              </XhAlertContent>
+            </XhAlertRoot>
+
+            <XhFieldRoot required>
+              <XFieldLabel>{{ t('maguire.failures.audit_reason_label') }}</XFieldLabel>
+              <XhFieldControl>
+                <XInput
+                  v-model:value="replayReason"
+                  clearable
+                  :placeholder="t('maguire.failures.audit_reason_placeholder')"
+                />
+              </XhFieldControl>
+            </XhFieldRoot>
+          </template>
+          <XhAlertRoot v-if="executeResult" :tone="executeResult.failedCount > 0 ? 'warning' : 'success'" variant="subtle">
+            <XhAlertIndicator>
+              <Icon icon="lucide:check-circle" width="16" height="16" />
+            </XhAlertIndicator>
+            <XhAlertContent>
+              <XhAlertDescription>
+                {{ t('maguire.failures.replay_done', { ok: executeResult.succeededCount, fail: executeResult.failedCount }) }}
+              </XhAlertDescription>
+            </XhAlertContent>
+          </XhAlertRoot>
+        </XhDialogBody>
+        <XhDialogFooter>
+          <XhButton size="sm" variant="outline" @click="runDryRunPreview">
+            <XhButtonLabel>{{ t('maguire.failures.preview_replay_btn') }}</XhButtonLabel>
+          </XhButton>
+          <XhButton size="sm" variant="ghost" @click="replayModalOpen = false">
+            <XhButtonLabel>{{ t('maguire.results.close') }}</XhButtonLabel>
+          </XhButton>
+          <XhButton
+            size="sm"
+            variant="solid"
+            tone="warning"
+            :loading="executeLoading"
+            :disabled="!canExecuteReplay"
+            @click="executeControlledReplay"
+          >
+            <XhButtonIndicator />
+            <XhButtonLabel>{{ t('maguire.failures.execute_replay_btn') }} ({{ previewTaskIds.length }})</XhButtonLabel>
+          </XhButton>
+        </XhDialogFooter>
+      </XhDialogContent>
+    </XhDialogRoot>
+
+    <!-- 单任务尝试真实累加偏移瀑布图与 HTTP 抓包抽屉 -->
+    <XhDrawerRoot v-model:open="attemptDrawerOpen" placement="right">
+      <XhDrawerContent class="mg-drawer-wide">
+        <XhDrawerHeader>
+          <XhDrawerTitle>{{ t('maguire.failures.waterfall_drawer_title') }} · {{ activeFailure?.taskId }}</XhDrawerTitle>
+        </XhDrawerHeader>
+        <XhDrawerCloseTrigger />
+        <XhDrawerBody class="mg-drawer-body">
+          <div class="mg-drawer-stack xh-loading-stage" :class="{ 'is-loading': attemptLoading }">
+            <div class="xh-loading-stage__veil">
+              <XhSpinner />
+            </div>
+
+            <XhTabsRoot v-model:value="attemptTab" variant="line">
+              <XhTabsList>
+                <XhTabsTrigger value="waterfall">
+                  {{ t('maguire.failures.inspect_waterfall') }}
+                </XhTabsTrigger>
+                <XhTabsTrigger value="trace">
+                  {{ t('maguire.runs.tab_traces') }}
+                </XhTabsTrigger>
+                <XhTabsIndicator />
+              </XhTabsList>
+
+              <XhTabsContent value="waterfall" class="mg-tab-body">
+                <MaguirePageCard
+                  icon="lucide:bar-chart-horizontal"
+                  :title="t('maguire.failures.viz_waterfall_title')"
+                  :subtitle="t('maguire.failures.viz_waterfall_desc')"
+                  :empty="!waterfallInfo.rows.length"
+                >
+                  <template #extra>
+                    <XhTagRoot v-if="waterfallInfo.totalMs !== null" variant="subtle" size="sm" tone="info">
+                      <XhTagLabel>{{ t('maguire.failures.total_ms') }}: {{ formatOptionalDurationMs(waterfallInfo.totalMs, uncollectedLabel) }}</XhTagLabel>
+                    </XhTagRoot>
+                  </template>
+                  <XhAlertRoot v-if="waterfallInfo.hasUncollected" tone="info" variant="subtle">
+                    <XhAlertIndicator>
+                      <Icon icon="lucide:info" width="16" height="16" />
+                    </XhAlertIndicator>
+                    <XhAlertContent>
+                      <XhAlertDescription>{{ t('maguire.failures.phase_uncollected_hint') }}</XhAlertDescription>
+                    </XhAlertContent>
+                  </XhAlertRoot>
+                  <div class="mg-chart-box">
+                    <XhCartesianChartRoot
+                      :data="waterfallInfo.rows"
+                      :series="waterfallSeries"
+                      orientation="horizontal"
+                      :y-axis="{ min: 0, title: 'ms' }"
+                      :locale="locale"
+                      :aria-label="t('maguire.failures.viz_waterfall_title')"
+                    />
+                  </div>
+                  <div v-if="waterfallInfo.rows.length" class="mg-waterfall-summary">
+                    <div
+                      v-for="phase in waterfallInfo.rows"
+                      :key="phase.phase"
+                      class="mg-waterfall-row"
+                    >
+                      <span class="mg-waterfall-phase mg-mono">{{ phase.phase }}</span>
+                      <span class="mg-waterfall-offset mg-mono">
+                        {{ t('maguire.failures.waterfall_offset_summary', { start: phase.startMs, end: phase.endMs, duration: phase.durationMs }) }}
+                      </span>
+                    </div>
+                  </div>
+                </MaguirePageCard>
+
+                <XDataTable
+                  :columns="attemptColumns"
+                  :data="attempts"
+                  row-key="rowKey"
+                />
+
+                <XJsonBlock v-if="activeAttempt" :raw="toPrettyJson(activeAttempt.raw)" :default-expanded-depth="2" max-height="18rem" />
+              </XhTabsContent>
+
+              <XhTabsContent value="trace" class="mg-tab-body">
+                <HttpTraceInspector
+                  v-if="isActionableId(activeFailure?.taskId)"
+                  task-only
+                  :task-id="activeFailure!.taskId"
+                />
+              </XhTabsContent>
+            </XhTabsRoot>
+          </div>
+        </XhDrawerBody>
+      </XhDrawerContent>
+    </XhDrawerRoot>
+  </div>
 </template>
 
 <style scoped>
-.mg-page {
-  display: flex;
-  flex-direction: column;
-  gap: var(--xh-space-4);
-  padding: var(--xh-space-4);
-}
-
-.mg-toolbar {
+.mg-drawer-title-row {
   display: flex;
   flex-wrap: wrap;
   gap: var(--xh-space-2);
   align-items: center;
+  min-inline-size: 0;
+  padding-inline-end: var(--xh-space-8);
 }
 
-.mg-filter-input {
-  inline-size: 13rem;
-}
-
-.mg-state-select {
-  inline-size: 12rem;
-}
-
-.mg-drawer-title-row {
-  display: flex;
-  gap: var(--xh-space-2);
-  align-items: center;
-}
-
-.mg-drawer-stack,
-.mg-tab-body {
-  display: flex;
-  flex-direction: column;
-  gap: var(--xh-space-3);
-  padding-block-start: var(--xh-space-2);
+.mg-drawer-title-text {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
 }
 
 .mg-control-bar {
   display: flex;
   flex-direction: column;
   gap: var(--xh-space-2);
-  padding: var(--xh-space-3);
+  min-inline-size: 0;
+  padding: var(--xh-space-2) var(--xh-space-3);
   background-color: var(--xh-bg-subtle);
   border-radius: var(--xh-shape-inset);
-}
-
-.mg-control-inputs,
-.mg-control-buttons {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--xh-space-2);
-  align-items: center;
 }
 
 .mg-rev-input {
@@ -1267,26 +2092,74 @@ onMounted(() => {
   min-inline-size: 12rem;
 }
 
+.mg-replay-dialog {
+  max-inline-size: 40rem;
+}
+
+.mg-chart-box {
+  min-block-size: 18rem;
+}
+
 .mg-heatmap-scroll {
   overflow-x: auto;
 }
 
-:deep(.mg-cell-inline) {
-  display: inline-flex;
+.mg-waterfall-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
+  gap: var(--xh-space-2);
+}
+
+.mg-waterfall-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--xh-space-2);
+  padding: var(--xh-space-1_5) var(--xh-space-2);
+  font-size: var(--xh-text-caption-size);
+  background-color: var(--xh-bg-subtle);
+  border: 1px solid var(--xh-border-subtle);
+  border-radius: var(--xh-shape-inset);
+}
+
+.mg-waterfall-phase {
+  font-weight: var(--xh-font-weight-medium);
+  color: var(--xh-fg-default);
+}
+
+.mg-waterfall-offset {
+  color: var(--xh-fg-muted);
+}
+
+:deep(.mg-progress-cell) {
+  display: flex;
+  flex-direction: column;
+  gap: var(--xh-space-1);
+  min-inline-size: 0;
+}
+
+:deep(.mg-progress-text) {
+  display: flex;
+  flex-wrap: wrap;
   gap: var(--xh-space-1);
   align-items: center;
+  font-size: var(--xh-text-caption-size);
+  color: var(--xh-fg-default);
 }
 
-:deep(.mg-link-btn) {
-  padding: 0;
-  font-family: var(--xh-font-family-mono);
-  color: var(--xh-fg-brand);
-  cursor: pointer;
-  background-color: transparent;
-  border: 0;
+:deep(.mg-progress-track) {
+  block-size: var(--xh-space-1);
+  background-color: var(--xh-bg-subtle);
+  border-radius: var(--xh-shape-inset);
+  overflow: hidden;
 }
 
-:deep(.mg-link-btn:hover) {
-  text-decoration: underline;
+:deep(.mg-progress-fill) {
+  block-size: 100%;
+  background-color: var(--xh-fg-success);
+}
+
+:deep(.mg-progress-fill--warn) {
+  background-color: var(--xh-fg-warning);
 }
 </style>

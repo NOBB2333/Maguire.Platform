@@ -20,16 +20,23 @@ import {
   XhFieldErrorText,
   XhFieldRoot,
   XhFormRoot,
+  XhTabsContent,
+  XhTabsIndicator,
+  XhTabsList,
+  XhTabsRoot,
+  XhTabsTrigger,
   XhTagLabel,
   XhTagRoot,
 } from '@xihan-ui/vue'
 import { computed, h, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { renderTag, XDataTable, XEditModal, XFieldLabel, XInput, XJsonInput, XPageShell } from '~/components'
+import { useRoute } from 'vue-router'
+import { renderTag, XDataTable, XEditModal, XFieldLabel, XInput, XJsonInput } from '~/components'
 import { runWithToast, toast, toastLoadFailed, useFieldErrors } from '~/composables'
 import { mgResources } from '~/contracts'
 import { useAuthStore } from '~/stores'
 import { formatFileSize, jsonTextProblem } from '~/utils'
+import DomainPolicyPanel from '../../components/DomainPolicyPanel.vue'
 import MaguireContextBar from '../../components/MaguireContextBar.vue'
 import MaguirePageCard from '../../components/MaguirePageCard.vue'
 import {
@@ -46,12 +53,16 @@ type SnapshotResp = ResponseOf<'mg-resources.snapshot'>
 type BlockingResp = ResponseOf<'mg-resources.blocking'>
 
 const { t, locale } = useI18n()
+const route = useRoute()
 const ctx = useMaguireContext()
 const auth = useAuthStore()
 const reqGuard = createRequestGuard()
 
 const canManage = computed(() => auth.can('maguire.mg-resources.manage'))
+const canReadPolicies = computed(() => auth.can('maguire.mg-datasources.read'))
 
+const activeTopTab = ref<'quotas' | 'policies'>('quotas')
+const policiesLoading = ref(false)
 const loading = ref(false)
 const runIdFilter = ref('')
 const snapshot = ref<SnapshotResp | null>(null)
@@ -254,131 +265,151 @@ watch([
 })
 
 onMounted(() => {
+  if (route.query.tab === 'policies' && canReadPolicies.value)
+    activeTopTab.value = 'policies'
   void fetchResources()
 })
 </script>
 
 <template>
-  <XPageShell>
-    <template #header>
-      <MaguireContextBar
-        :title="t('maguire.resources.title')"
-        :coverage="snapshot?.coverage ?? blocking?.coverage ?? null"
-        :show-range="false"
-        :loading="loading"
-      >
-        <template #actions>
-          <XInput
-            v-model:value="runIdFilter"
-            clearable
-            class="mg-run-input"
-            :placeholder="t('maguire.failures.run_id_placeholder')"
-            @enter="fetchResources"
-          />
-        </template>
-      </MaguireContextBar>
-    </template>
-
-    <div class="mg-page">
-      <XhAlertRoot v-if="canManage && !ctx.hasExplicitRuntime" tone="warning" variant="subtle">
-        <XhAlertIndicator>
-          <Icon icon="lucide:triangle-alert" width="16" height="16" />
-        </XhAlertIndicator>
-        <XhAlertContent>
-          <XhAlertDescription>{{ t('maguire.context.explicit_runtime_required') }}</XhAlertDescription>
-        </XhAlertContent>
-      </XhAlertRoot>
-
-      <!-- 真实五阶段资源负载卡片 -->
-      <section class="mg-stage-grid" :aria-label="t('maguire.resources.stages_title')">
-        <div class="mg-stage-card">
-          <span class="mg-stage-card__label">{{ t('maguire.resources.stage_http') }}</span>
-          <strong class="mg-stage-card__value">{{ formatCount(normalizedSnapshot.totalHttpInUse) }}</strong>
-          <span class="mg-stage-card__meta">{{ t('maguire.resources.waiting_tasks') }}: {{ formatCount(normalizedSnapshot.totalHttpWaiters) }}</span>
-        </div>
-
-        <div class="mg-stage-card">
-          <span class="mg-stage-card__label">{{ t('maguire.resources.stage_playwright') }}</span>
-          <strong class="mg-stage-card__value">{{ formatCount(normalizedSnapshot.activeBrowserSessionCount ?? blocking?.browserActiveSessions) }}</strong>
-          <span class="mg-stage-card__meta">
-            {{ t('maguire.resources.browser_processes') }}: {{ formatCount(normalizedSnapshot.totalBrowserProcessCount) }} · {{ t('maguire.resources.browser_sessions') }}: {{ formatCount(normalizedSnapshot.activeBrowserSessionCount ?? blocking?.browserActiveSessions) }}
-          </span>
-        </div>
-
-        <div class="mg-stage-card">
-          <span class="mg-stage-card__label">{{ t('maguire.resources.stage_downloads') }}</span>
-          <strong class="mg-stage-card__value">{{ formatCount(normalizedSnapshot.totalDownloadsInUse) }}</strong>
-        </div>
-
-        <div class="mg-stage-card">
-          <span class="mg-stage-card__label">{{ t('maguire.resources.stage_byte_buffer') }}</span>
-          <strong class="mg-stage-card__value">{{ normalizedSnapshot.currentWorkerBufferedBytes !== null ? formatFileSize(normalizedSnapshot.currentWorkerBufferedBytes) : '-' }}</strong>
-          <span class="mg-stage-card__meta">{{ t('maguire.resources.limit') }}: {{ normalizedSnapshot.maxBufferedBytesPerWorker !== null ? formatFileSize(normalizedSnapshot.maxBufferedBytesPerWorker) : '-' }}</span>
-        </div>
-
-        <div class="mg-stage-card">
-          <span class="mg-stage-card__label">{{ t('maguire.resources.stage_waiters') }}</span>
-          <strong class="mg-stage-card__value">{{ formatCount(blocking?.waiterCount) }}</strong>
-          <span class="mg-stage-card__meta">{{ t('maguire.resources.queue_wait') }}: {{ formatOptionalDurationMs(blocking?.queueWaitMs, uncollectedLabel) }}</span>
-        </div>
-      </section>
-
-      <!-- Viz #8: Multi-Dimensional Resource Blocking Analysis -->
-      <MaguirePageCard
-        icon="lucide:bar-chart-3"
-        :title="t('maguire.resources.viz_blocking_title')"
-        :subtitle="t('maguire.resources.viz_blocking_desc')"
-        :loading="loading"
-        :empty="!blockingRows.length"
-      >
-        <div class="mg-blocking-tags">
-          <XhTagRoot
-            v-for="item in blockingRows.slice(0, 6)"
-            :key="item.target"
-            variant="subtle"
-            size="sm"
-            tone="warning"
-          >
-            <XhTagLabel>{{ item.target }} · {{ item.primaryWaitCondition }} ({{ item.currentWaiting }})</XhTagLabel>
-          </XhTagRoot>
-        </div>
-        <div class="mg-chart-box">
-          <XhCartesianChartRoot
-            :data="blockingRows"
-            :series="blockingSeries"
-            orientation="horizontal"
-            :locale="locale"
-            :aria-label="t('maguire.resources.viz_blocking_title')"
-          />
-        </div>
-      </MaguirePageCard>
-
-      <!-- 真实作用域配额表（无伪造 9 行占位） -->
-      <MaguirePageCard
-        icon="lucide:gauge"
-        :title="t('maguire.resources.quotas_title')"
-        :loading="loading"
-        :empty="!scopeRows.length"
-        :empty-text="t('maguire.resources.empty_policies')"
-      >
-        <XhAlertRoot tone="warning" variant="subtle">
-          <XhAlertIndicator>
-            <Icon icon="lucide:triangle-alert" width="16" height="16" />
-          </XhAlertIndicator>
-          <XhAlertContent>
-            <XhAlertDescription>
-              {{ t('maguire.resources.non_additive_warning') }}
-            </XhAlertDescription>
-          </XhAlertContent>
-        </XhAlertRoot>
-
-        <XDataTable
-          :columns="scopeColumns"
-          :data="scopeRows"
-          row-key="rowKey"
-          :loading="loading"
+  <div class="mg-schema-shell">
+    <MaguireContextBar
+      class="shrink-0"
+      :title="t('maguire.resources.title')"
+      :coverage="snapshot?.coverage ?? blocking?.coverage ?? null"
+      :show-range="false"
+      :loading="activeTopTab === 'policies' ? policiesLoading : loading"
+    >
+      <template #actions>
+        <XInput
+          v-if="activeTopTab === 'quotas'"
+          v-model:value="runIdFilter"
+          clearable
+          class="mg-run-input"
+          :placeholder="t('maguire.failures.run_id_placeholder')"
+          @enter="fetchResources"
         />
-      </MaguirePageCard>
+      </template>
+    </MaguireContextBar>
+
+    <div class="mg-schema-body">
+      <XhTabsRoot v-model:value="activeTopTab" variant="line" class="mg-schema-tabs">
+        <XhTabsList class="shrink-0">
+          <XhTabsTrigger value="quotas">
+            {{ t('maguire.resources.tab_quotas') }}
+          </XhTabsTrigger>
+          <XhTabsTrigger v-if="canReadPolicies" value="policies">
+            {{ t('maguire.resources.tab_domain_policies') }}
+          </XhTabsTrigger>
+          <XhTabsIndicator />
+        </XhTabsList>
+
+        <XhTabsContent value="quotas" class="mg-schema-tab-panel mg-scroll-panel">
+          <XhAlertRoot v-if="canManage && !ctx.hasExplicitRuntime" tone="warning" variant="subtle">
+            <XhAlertIndicator>
+              <Icon icon="lucide:triangle-alert" width="16" height="16" />
+            </XhAlertIndicator>
+            <XhAlertContent>
+              <XhAlertDescription>{{ t('maguire.context.explicit_runtime_required') }}</XhAlertDescription>
+            </XhAlertContent>
+          </XhAlertRoot>
+
+          <!-- 真实五阶段资源负载卡片 -->
+          <section class="mg-stage-grid" :aria-label="t('maguire.resources.stages_title')">
+            <div class="mg-stage-card">
+              <span class="mg-stage-card__label">{{ t('maguire.resources.stage_http') }}</span>
+              <strong class="mg-stage-card__value">{{ formatCount(normalizedSnapshot.totalHttpInUse) }}</strong>
+              <span class="mg-stage-card__meta">{{ t('maguire.resources.waiting_tasks') }}: {{ formatCount(normalizedSnapshot.totalHttpWaiters) }}</span>
+            </div>
+
+            <div class="mg-stage-card">
+              <span class="mg-stage-card__label">{{ t('maguire.resources.stage_playwright') }}</span>
+              <strong class="mg-stage-card__value">{{ formatCount(normalizedSnapshot.activeBrowserSessionCount ?? blocking?.browserActiveSessions) }}</strong>
+              <span class="mg-stage-card__meta">
+                {{ t('maguire.resources.browser_processes') }}: {{ formatCount(normalizedSnapshot.totalBrowserProcessCount) }} · {{ t('maguire.resources.browser_sessions') }}: {{ formatCount(normalizedSnapshot.activeBrowserSessionCount ?? blocking?.browserActiveSessions) }}
+              </span>
+            </div>
+
+            <div class="mg-stage-card">
+              <span class="mg-stage-card__label">{{ t('maguire.resources.stage_downloads') }}</span>
+              <strong class="mg-stage-card__value">{{ formatCount(normalizedSnapshot.totalDownloadsInUse) }}</strong>
+            </div>
+
+            <div class="mg-stage-card">
+              <span class="mg-stage-card__label">{{ t('maguire.resources.stage_byte_buffer') }}</span>
+              <strong class="mg-stage-card__value">{{ normalizedSnapshot.currentWorkerBufferedBytes !== null ? formatFileSize(normalizedSnapshot.currentWorkerBufferedBytes) : '-' }}</strong>
+              <span class="mg-stage-card__meta">{{ t('maguire.resources.limit') }}: {{ normalizedSnapshot.maxBufferedBytesPerWorker !== null ? formatFileSize(normalizedSnapshot.maxBufferedBytesPerWorker) : '-' }}</span>
+            </div>
+
+            <div class="mg-stage-card">
+              <span class="mg-stage-card__label">{{ t('maguire.resources.stage_waiters') }}</span>
+              <strong class="mg-stage-card__value">{{ formatCount(blocking?.waiterCount) }}</strong>
+              <span class="mg-stage-card__meta">{{ t('maguire.resources.queue_wait') }}: {{ formatOptionalDurationMs(blocking?.queueWaitMs, uncollectedLabel) }}</span>
+            </div>
+          </section>
+
+          <!-- Viz #8: Multi-Dimensional Resource Blocking Analysis -->
+          <MaguirePageCard
+            icon="lucide:bar-chart-3"
+            :title="t('maguire.resources.viz_blocking_title')"
+            :subtitle="t('maguire.resources.viz_blocking_desc')"
+            :loading="loading"
+            :empty="!blockingRows.length"
+          >
+            <div class="mg-blocking-tags">
+              <XhTagRoot
+                v-for="item in blockingRows.slice(0, 6)"
+                :key="item.target"
+                variant="subtle"
+                size="sm"
+                tone="warning"
+              >
+                <XhTagLabel>{{ item.target }} · {{ item.primaryWaitCondition }} ({{ item.currentWaiting }})</XhTagLabel>
+              </XhTagRoot>
+            </div>
+            <div class="mg-chart-box">
+              <XhCartesianChartRoot
+                :data="blockingRows"
+                :series="blockingSeries"
+                orientation="horizontal"
+                :locale="locale"
+                :aria-label="t('maguire.resources.viz_blocking_title')"
+              />
+            </div>
+          </MaguirePageCard>
+
+          <!-- 真实作用域配额表（无伪造 9 行占位） -->
+          <MaguirePageCard
+            icon="lucide:gauge"
+            :title="t('maguire.resources.quotas_title')"
+            :loading="loading"
+            :empty="!scopeRows.length"
+            :empty-text="t('maguire.resources.empty_policies')"
+          >
+            <XhAlertRoot tone="warning" variant="subtle">
+              <XhAlertIndicator>
+                <Icon icon="lucide:triangle-alert" width="16" height="16" />
+              </XhAlertIndicator>
+              <XhAlertContent>
+                <XhAlertDescription>
+                  {{ t('maguire.resources.non_additive_warning') }}
+                </XhAlertDescription>
+              </XhAlertContent>
+            </XhAlertRoot>
+
+            <XDataTable
+              :columns="scopeColumns"
+              :data="scopeRows"
+              row-key="rowKey"
+              :loading="loading"
+            />
+          </MaguirePageCard>
+        </XhTabsContent>
+
+        <XhTabsContent v-if="canReadPolicies" value="policies" class="mg-schema-tab-panel">
+          <DomainPolicyPanel @update:loading="val => policiesLoading = val" />
+        </XhTabsContent>
+      </XhTabsRoot>
     </div>
 
     <XEditModal
@@ -426,10 +457,13 @@ onMounted(() => {
         </XhFieldRoot>
       </XhFormRoot>
     </XEditModal>
-  </XPageShell>
+  </div>
 </template>
 
 <style scoped>
+.mg-scroll-panel:not([hidden]) {
+  overflow-y: auto;
+}
 .mg-page {
   display: flex;
   flex-direction: column;

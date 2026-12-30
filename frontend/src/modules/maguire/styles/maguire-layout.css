@@ -1,0 +1,230 @@
+/*
+ * Copyright (c) 2021-Present XiHanFun and contributors.
+ * Licensed under the MIT License. See LICENSE in the project root for license information.
+ */
+
+/* 解除组件库表格缺省 max-block-size: 24rem (384px) 上限，让主页面与抽屉表格完整展开 */
+.mg-page [data-scope='table'][data-part='root'],
+.mg-card [data-scope='table'][data-part='root'],
+.mg-drawer-stack [data-scope='table'][data-part='root'],
+.mg-drawer-body [data-scope='table'][data-part='root'],
+.mg-page .xh-scope-table[data-part='root'],
+.mg-card .xh-scope-table[data-part='root'],
+.mg-drawer-stack .xh-scope-table[data-part='root'],
+.mg-drawer-body .xh-scope-table[data-part='root'] {
+  max-block-size: none;
+}
+
+/* 宽幅详情抽屉（Run 工作台 / Spider 工作台 / 商户工作台 / 溯源抓包） */
+.mg-drawer-wide {
+  inline-size: min(92vw, 68rem);
+  max-inline-size: min(92vw, 68rem);
+  overflow: hidden;
+}
+
+/* 抽屉滚动正文容器：独立纵向滚动并防止撑破外层抽屉 */
+.mg-drawer-body {
+  flex: 1 1 0;
+  min-block-size: 0;
+  min-inline-size: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.mg-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--xh-space-3);
+  padding: var(--xh-space-3) var(--xh-space-4);
+  min-inline-size: 0;
+}
+
+.mg-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--xh-space-2);
+  align-items: center;
+}
+
+.mg-row-actions {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: var(--xh-space-1);
+  align-items: center;
+  white-space: nowrap;
+}
+
+.mg-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--xh-space-2);
+  align-items: center;
+  min-inline-size: 0;
+}
+
+.mg-cell-inline {
+  display: inline-flex;
+  gap: var(--xh-space-1);
+  align-items: center;
+  min-inline-size: 0;
+}
+
+.mg-mono {
+  font-family: var(--xh-font-family-mono);
+}
+
+.mg-link-btn {
+  padding: 0;
+  font-family: var(--xh-font-family-mono);
+  color: var(--xh-fg-brand);
+  cursor: pointer;
+  background-color: transparent;
+  border: 0;
+  text-align: start;
+}
+
+.mg-link-btn:hover {
+  text-decoration: underline;
+}
+
+.mg-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  gap: var(--xh-space-2);
+}
+
+.mg-tile {
+  display: flex;
+  flex-direction: column;
+  gap: var(--xh-space-1);
+  padding: var(--xh-space-2) var(--xh-space-3);
+  background-color: var(--xh-bg-surface);
+  border: 1px solid var(--xh-border-subtle);
+  border-radius: var(--xh-shape-surface);
+  min-inline-size: 0;
+}
+
+.mg-tile__label {
+  font-size: var(--xh-text-caption-size);
+  color: var(--xh-fg-muted);
+}
+
+.mg-tile__value {
+  font-size: var(--xh-font-size-lg);
+  font-weight: var(--xh-font-weight-semibold);
+  color: var(--xh-fg-default);
+}
+
+.mg-tile__meta {
+  font-size: var(--xh-text-caption-size);
+  color: var(--xh-fg-muted);
+}
+
+.mg-code-pre {
+  margin: 0;
+  padding: var(--xh-space-3);
+  overflow: auto;
+  font-family: var(--xh-font-family-mono);
+  font-size: var(--xh-text-caption-size);
+  line-height: 1.5;
+  color: var(--xh-fg-default);
+  background-color: var(--xh-bg-subtle);
+  border: 1px solid var(--xh-border-subtle);
+  border-radius: var(--xh-shape-inset);
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-block-size: 28rem;
+}
+
+.mg-tab-body:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  gap: var(--xh-space-3);
+  padding-block-start: var(--xh-space-3);
+  min-inline-size: 0;
+}
+
+.mg-tab-body[hidden] {
+  display: none;
+}
+
+/* SchemaPage 宿主容器：内容超出视口时纵向自然滚动，顶部上下文栏吸顶 */
+.mg-schema-shell {
+  display: flex;
+  flex-direction: column;
+  block-size: 100%;
+  min-block-size: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.mg-schema-shell > .mg-context-bar {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: var(--xh-layer-sticky);
+}
+
+.mg-schema-body {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+  gap: var(--xh-space-2);
+  min-block-size: 46rem;
+  min-inline-size: 0;
+  padding: var(--xh-space-2) var(--xh-space-3) var(--xh-space-3);
+}
+
+/* 仅包含单个 SchemaPage 时去掉外层内距，避免与 SchemaPage 自带 p-3 叠加 */
+.mg-schema-body:has(> :only-child > .xh-schema-card) {
+  padding: 0;
+}
+
+/* 给 SchemaPage 根节点提供明确弹性高度与最小高度下限，确保紧凑视口仍可稳定展示 10+ 行 */
+.mg-schema-body > :has(> .xh-schema-card) {
+  flex: 1 1 0;
+  block-size: auto;
+  min-block-size: 46rem;
+}
+
+.mg-schema-tabs {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+  min-block-size: 46rem;
+  min-inline-size: 0;
+}
+
+.mg-schema-tab-panel:not([hidden]) {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+  gap: var(--xh-space-2);
+  min-block-size: 44rem;
+  min-inline-size: 0;
+  padding-block-start: 0;
+}
+
+.mg-schema-tab-panel:not([hidden]) > :has(> .xh-schema-card) {
+  flex: 1 1 0;
+  block-size: auto;
+  min-block-size: 44rem;
+}
+
+.mg-schema-tab-panel[hidden] {
+  display: none;
+}
+
+.mg-drawer-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--xh-space-3);
+  padding-block-start: var(--xh-space-2);
+  min-inline-size: 0;
+}
+
+.mg-empty-hint {
+  padding: var(--xh-space-4);
+  font-size: var(--xh-text-secondary-size);
+  color: var(--xh-fg-muted);
+  text-align: center;
+}

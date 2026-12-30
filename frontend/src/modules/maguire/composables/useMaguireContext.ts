@@ -111,9 +111,16 @@ export const useMaguireContextStore = defineStore('maguire-context', () => {
         return runtimes.value
       runtimes.value = response.items
       loadedOnce.value = true
+      // 首次访问且尚未保存偏好、集群仅有唯一启用运行域时，自动选中避免写操作被只读聚合拦截
+      const hasPersistedChoice = Object.hasOwn(initial, 'runtimeCode')
+      const enabledRuntimes = response.items.filter(item => item.isEnabled)
+      if (!hasPersistedChoice && runtimeCode.value === null && enabledRuntimes.length === 1) {
+        runtimeCode.value = enabledRuntimes[0]!.runtimeCode
+        persist()
+      }
       // 已选运行时不存在于清单时自动落到首个启用项或全部
-      if (runtimeCode.value && !response.items.some(item => item.runtimeCode === runtimeCode.value)) {
-        const firstEnabled = response.items.find(item => item.isEnabled) ?? response.items[0] ?? null
+      else if (runtimeCode.value && !response.items.some(item => item.runtimeCode === runtimeCode.value)) {
+        const firstEnabled = enabledRuntimes[0] ?? response.items[0] ?? null
         runtimeCode.value = firstEnabled?.runtimeCode ?? null
         persist()
       }

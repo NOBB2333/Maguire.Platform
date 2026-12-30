@@ -5,8 +5,9 @@
 
 <script setup lang="ts">
 import type { CartesianSeries } from '@xihan-ui/headless'
-import type { XDataTableColumn } from '~/components'
+import type { ListFieldSchema, PageSchema, SchemaActionPayload, SchemaPageInstance, SchemaQueryParams, SchemaResource, XDataTableColumn } from '~/components'
 import type { ResponseOf } from '~/contracts'
+import type { SelectOption } from '~/types'
 import { Icon } from '@iconify/vue'
 import {
   XhAlertContent,
@@ -15,13 +16,16 @@ import {
   XhAlertRoot,
   XhButton,
   XhButtonLabel,
+  XhButtonPrefix,
   XhCartesianChartRoot,
   XhDescriptionsItem,
   XhDescriptionsLabel,
   XhDescriptionsRoot,
   XhDescriptionsValue,
+  XhDrawerBody,
   XhDrawerCloseTrigger,
   XhDrawerContent,
+  XhDrawerHeader,
   XhDrawerRoot,
   XhDrawerTitle,
   XhSeparator,
@@ -44,10 +48,10 @@ import {
 import { computed, h, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
-import { renderTag, XDataTable, XInput, XPageShell, XSelect } from '~/components'
+import { renderTag, SchemaPage, XDataTable, XJsonBlock } from '~/components'
 import { toastLoadFailed } from '~/composables'
-import { mgCalls } from '~/contracts'
-import { blankToNull, formatDate } from '~/utils'
+import { mgCalls, toPageRequest, toSchemaPageResult } from '~/contracts'
+import { formatDate } from '~/utils'
 import MaguireContextBar from '../../components/MaguireContextBar.vue'
 import MaguirePageCard from '../../components/MaguirePageCard.vue'
 import {
@@ -56,9 +60,13 @@ import {
   formatDurationMs,
   formatPercent,
   isActionableId,
+  isJsonPayload,
   statusTone,
+  toPrettyJson,
 } from '../../composables/maguire-helpers'
 import { useMaguireContext } from '../../composables/useMaguireContext'
+
+defineOptions({ name: 'MaguireCallsView' })
 
 type SummaryResp = ResponseOf<'mg-calls.summary'>
 type CallRow = ResponseOf<'mg-calls.list'>['items'][number]
@@ -70,97 +78,549 @@ type LedgerRow = TimelineResp['ledgerEntries'][number]
 const { t, locale } = useI18n()
 const router = useRouter()
 const ctx = useMaguireContext()
-const reqGuard = createRequestGuard()
+const summaryGuard = createRequestGuard()
 const timelineGuard = createRequestGuard()
 
-const loading = ref(false)
+const callsPageRef = ref<SchemaPageInstance | null>(null)
+const jobsPageRef = ref<SchemaPageInstance | null>(null)
+const recPageRef = ref<SchemaPageInstance | null>(null)
+
+const loadingSummary = ref(false)
+const loadingCalls = ref(false)
+const loadingJobs = ref(false)
+const loadingRec = ref(false)
+const loading = computed(() => loadingSummary.value || loadingCalls.value || loadingJobs.value || loadingRec.value)
+
+const showCharts = ref(false)
 const activeTab = ref<'calls' | 'jobs' | 'reconciliation'>('calls')
-const endpointFilter = ref('')
-const statusFilter = ref('all')
 
 const summary = ref<SummaryResp | null>(null)
-const callRows = ref<CallRow[]>([])
 const callTotal = ref(0)
-const callPage = ref(1)
-const callPageSize = ref(20)
-
-const jobRows = ref<CallRow[]>([])
 const jobTotal = ref(0)
-const jobPage = ref(1)
-const jobPageSize = ref(20)
-
 const reconciliation = ref<ReconciliationResp | null>(null)
 
 const timelineOpen = ref(false)
 const timelineLoading = ref(false)
 const timeline = ref<TimelineResp | null>(null)
 
-const statusOptions = computed(() => [
-  {
-    label: t('maguire.common.all'),
-    value: 'all',
-  },
+/** 行类型在 SchemaPage 边界放宽成 object，这里按对应行类型取用 */
+const asCall = (row: object) => row as CallRow
+const asRec = (row: object) => row as ReconciliationRow
+
+const statusOptions: SelectOption[] = [
   { label: 'succeeded', value: 'succeeded' },
   { label: 'failed', value: 'failed' },
   { label: 'rejected', value: 'rejected' },
+]
+
+const balanceOptions = computed<SelectOption[]>(() => [
+  {
+    label: t('maguire.calls.balanced'),
+    value: 'true',
+  },
+  {
+    label: t('maguire.calls.unbalanced'),
+    value: 'false',
+  },
 ])
 
-/** 拉取调用概览、日志、异步作业与月度账单对账 */
-async function fetchAll(): Promise<void> {
-  const seq = reqGuard.next()
-  loading.value = true
+/** 拉取顶部 KPI 汇总与趋势桶数据 */
+async function fetchSummary(): Promise<void> {
+  const seq = summaryGuard.next()
+  loadingSummary.value = true
   try {
-    const filters: Array<{ field: string, operator: 'eq', value: string }> = []
-    if (endpointFilter.value.trim()) {
-      filters.push({
-        field: 'endpointCode',
-        operator: 'eq',
-        value: endpointFilter.value.trim(),
-      })
-    }
-    if (statusFilter.value !== 'all')
-      filters.push({ field: 'businessStatus', operator: 'eq', value: statusFilter.value })
-
-    const [sumResp, listResp, jobsResp, recResp] = await Promise.all([
-      mgCalls.summary({
-        endpointCode: blankToNull(endpointFilter.value),
-        hours: ctx.hoursNumber,
-      }),
-      mgCalls.list({
-        page: { index: callPage.value, size: callPageSize.value },
-        filters,
-        sorts: [],
-        keyword: null,
-      }),
-      mgCalls.jobs({
-        page: { index: jobPage.value, size: jobPageSize.value },
-        filters: [],
-        sorts: [],
-        keyword: null,
-      }),
-      mgCalls.reconciliation({}),
-    ])
-    if (!reqGuard.isLatest(seq))
+    const resp = await mgCalls.summary({
+      endpointCode: null,
+      hours: ctx.hoursNumber,
+    })
+    if (!summaryGuard.isLatest(seq))
       return
-    summary.value = sumResp
-    callRows.value = listResp.items
-    callTotal.value = listResp.total
-    jobRows.value = jobsResp.items
-    jobTotal.value = jobsResp.total
-    reconciliation.value = recResp
+    summary.value = resp
   }
   catch (error) {
-    if (!reqGuard.isLatest(seq))
+    if (!summaryGuard.isLatest(seq))
       return
     toastLoadFailed(error)
   }
   finally {
-    if (reqGuard.isLatest(seq))
-      loading.value = false
+    if (summaryGuard.isLatest(seq))
+      loadingSummary.value = false
   }
 }
 
-/** 打开 Viz #7：6 阶段 API 履约时间线抽屉 */
+/** 刷新汇总与三张工作区列表 */
+function reloadAll(): void {
+  void fetchSummary()
+  void callsPageRef.value?.reload()
+  void jobsPageRef.value?.reload()
+  void recPageRef.value?.reload()
+}
+
+/** 调用日志 SchemaPage 资源适配器 */
+const callsResource: SchemaResource<CallRow> = {
+  page: async (params: SchemaQueryParams) => {
+    loadingCalls.value = true
+    try {
+      const req = toPageRequest(params, {
+        filters: {
+          endpointCode: 'eq',
+          businessStatus: 'eq',
+        },
+      })
+      req.sorts = []
+      const resp = await mgCalls.list(req)
+      callTotal.value = resp.total
+      return toSchemaPageResult(resp, params)
+    }
+    finally {
+      loadingCalls.value = false
+    }
+  },
+}
+
+/** 异步作业 SchemaPage 资源适配器 */
+const jobsResource: SchemaResource<CallRow> = {
+  page: async (params: SchemaQueryParams) => {
+    loadingJobs.value = true
+    try {
+      const req = toPageRequest(params, {
+        filters: {
+          endpointCode: 'eq',
+          jobState: 'eq',
+        },
+      })
+      req.sorts = []
+      const resp = await mgCalls.jobs(req)
+      jobTotal.value = resp.total
+      return toSchemaPageResult(resp, params)
+    }
+    finally {
+      loadingJobs.value = false
+    }
+  },
+}
+
+/** 月度配额与账本对账 SchemaPage 资源适配器（服务端一次返回聚合明细，前端筛选与切片） */
+const reconciliationResource: SchemaResource<ReconciliationRow> = {
+  page: async (params: SchemaQueryParams) => {
+    loadingRec.value = true
+    try {
+      const resp = await mgCalls.reconciliation({})
+      reconciliation.value = resp
+      const keyword = typeof params.filters.keyword === 'string'
+        ? params.filters.keyword.trim().toLowerCase()
+        : ''
+      const balancedFilter = params.filters.isBalanced
+      const filtered = resp.items.filter((row) => {
+        if (balancedFilter !== undefined && balancedFilter !== null && balancedFilter !== '') {
+          const wantBalanced = String(balancedFilter) === 'true'
+          if (row.isBalanced !== wantBalanced)
+            return false
+        }
+        if (keyword) {
+          const haystack = [
+            row.clientName,
+            row.clientCode,
+            row.appName,
+            row.appCode,
+            row.serviceDisplayName,
+            row.endpointCode,
+            row.grantId,
+          ].filter(Boolean).join(' ').toLowerCase()
+          if (!haystack.includes(keyword))
+            return false
+        }
+        return true
+      })
+      const start = (params.page - 1) * params.pageSize
+      return toSchemaPageResult({
+        items: filtered.slice(start, start + params.pageSize),
+        total: filtered.length,
+        page: { index: params.page, size: params.pageSize },
+      }, params)
+    }
+    finally {
+      loadingRec.value = false
+    }
+  },
+}
+
+const callFields = computed<ListFieldSchema[]>(() => [
+  {
+    key: 'keyword',
+    title: t('maguire.calls.request_id'),
+    dataType: 'string',
+    visible: false,
+    searchable: true,
+    searchPlaceholder: t('maguire.calls.request_id'),
+    order: 0,
+  },
+  {
+    key: 'requestId',
+    title: t('maguire.calls.request_id'),
+    dataType: 'string',
+    visible: false,
+    exportable: true,
+    order: 1,
+  },
+  {
+    key: 'clientName',
+    title: t('maguire.calls.client_app'),
+    dataType: 'string',
+    minWidth: 180,
+    ellipsis: true,
+    exportable: true,
+    order: 2,
+    render: (row) => {
+      const r = asCall(row)
+      return r.clientName || r.appName
+        ? `${r.clientName || r.clientCode || '-'} / ${r.appName || r.appCode || '-'}`
+        : (r.keyPrefix
+            ? `${r.keyPrefix}***`
+            : '-')
+    },
+  },
+  {
+    key: 'endpointCode',
+    title: t('maguire.calls.service_endpoint'),
+    dataType: 'string',
+    searchable: true,
+    searchPlaceholder: t('maguire.services.endpoint_code'),
+    minWidth: 190,
+    ellipsis: true,
+    exportable: true,
+    order: 3,
+    render: (row) => {
+      const r = asCall(row)
+      return r.displayName
+        ? `${r.displayName} (${r.endpointCode})`
+        : r.endpointCode
+    },
+  },
+  {
+    key: 'httpStatus',
+    title: 'HTTP',
+    dataType: 'number',
+    width: 76,
+    exportable: true,
+    order: 4,
+    render: row => renderTag(
+      String(asCall(row).httpStatus),
+      asCall(row).httpStatus < 400
+        ? 'success'
+        : (asCall(row).httpStatus < 500
+            ? 'warning'
+            : 'danger'),
+    ),
+  },
+  {
+    key: 'businessStatus',
+    title: t('maguire.common.status'),
+    dataType: 'enum',
+    searchable: true,
+    options: statusOptions,
+    searchPlaceholder: t('maguire.common.status'),
+    width: 108,
+    exportable: true,
+    order: 5,
+    render: row => renderTag(asCall(row).businessStatus, statusTone(asCall(row).businessStatus)),
+  },
+  {
+    key: 'durationMs',
+    title: t('maguire.calls.duration'),
+    dataType: 'number',
+    width: 96,
+    exportable: true,
+    order: 6,
+    render: row => formatDurationMs(asCall(row).durationMs),
+  },
+  {
+    key: 'primaryRunId',
+    title: t('maguire.runs.run_id'),
+    dataType: 'string',
+    minWidth: 136,
+    ellipsis: true,
+    exportable: true,
+    order: 7,
+    render: (row) => {
+      const runId = asCall(row).primaryRunId
+      return runId
+        ? h('button', {
+            type: 'button',
+            class: 'mg-link-btn',
+            onClick: () => jumpToRun(runId),
+          }, runId)
+        : '-'
+    },
+  },
+  {
+    key: 'occurredAtUtc',
+    title: t('maguire.calls.occurred_at'),
+    dataType: 'datetime',
+    minWidth: 160,
+    exportable: true,
+    order: 8,
+  },
+])
+
+const jobFields = computed<ListFieldSchema[]>(() => [
+  {
+    key: 'keyword',
+    title: t('maguire.calls.request_id'),
+    dataType: 'string',
+    visible: false,
+    searchable: true,
+    searchPlaceholder: t('maguire.calls.request_id'),
+    order: 0,
+  },
+  {
+    key: 'clientName',
+    title: t('maguire.calls.client_app'),
+    dataType: 'string',
+    minWidth: 170,
+    ellipsis: true,
+    exportable: true,
+    order: 1,
+    render: (row) => {
+      const r = asCall(row)
+      return r.clientName || r.appName
+        ? `${r.clientName || r.clientCode || '-'} / ${r.appName || r.appCode || '-'}`
+        : '-'
+    },
+  },
+  {
+    key: 'endpointCode',
+    title: t('maguire.calls.service_endpoint'),
+    dataType: 'string',
+    searchable: true,
+    searchPlaceholder: t('maguire.services.endpoint_code'),
+    minWidth: 180,
+    ellipsis: true,
+    exportable: true,
+    order: 2,
+    render: (row) => {
+      const r = asCall(row)
+      return r.displayName
+        ? `${r.displayName} (${r.endpointCode})`
+        : r.endpointCode
+    },
+  },
+  {
+    key: 'jobState',
+    title: t('maguire.calls.job_state'),
+    dataType: 'string',
+    searchable: true,
+    searchPlaceholder: t('maguire.calls.job_state'),
+    width: 120,
+    exportable: true,
+    order: 3,
+    render: (row) => {
+      const r = asCall(row)
+      const state = r.jobState ?? r.businessStatus
+      return renderTag(state, statusTone(state))
+    },
+  },
+  {
+    key: 'primaryRunId',
+    title: t('maguire.runs.run_id'),
+    dataType: 'string',
+    minWidth: 140,
+    ellipsis: true,
+    exportable: true,
+    order: 4,
+    render: (row) => {
+      const runId = asCall(row).primaryRunId
+      return runId
+        ? h('button', {
+            type: 'button',
+            class: 'mg-link-btn',
+            onClick: () => jumpToRun(runId),
+          }, runId)
+        : '-'
+    },
+  },
+  {
+    key: 'durationMs',
+    title: t('maguire.calls.duration'),
+    dataType: 'number',
+    width: 100,
+    exportable: true,
+    order: 5,
+    render: row => formatDurationMs(asCall(row).durationMs),
+  },
+  {
+    key: 'occurredAtUtc',
+    title: t('maguire.calls.occurred_at'),
+    dataType: 'datetime',
+    minWidth: 160,
+    exportable: true,
+    order: 6,
+  },
+  {
+    key: 'completedAtUtc',
+    title: t('maguire.calls.completed_at'),
+    dataType: 'datetime',
+    minWidth: 160,
+    exportable: true,
+    order: 7,
+  },
+])
+
+const reconciliationFields = computed<ListFieldSchema[]>(() => [
+  {
+    key: 'keyword',
+    title: t('maguire.calls.client_app'),
+    dataType: 'string',
+    visible: false,
+    searchable: true,
+    searchPlaceholder: t('maguire.calls.client_app'),
+    order: 0,
+  },
+  {
+    key: 'clientName',
+    title: t('maguire.calls.client_app'),
+    dataType: 'string',
+    minWidth: 190,
+    ellipsis: true,
+    exportable: true,
+    order: 1,
+    render: (row) => {
+      const r = asRec(row)
+      return r.clientName || r.appName
+        ? `${r.clientName || r.clientCode || '-'} / ${r.appName || r.appCode || '-'}`
+        : r.appId
+    },
+  },
+  {
+    key: 'serviceDisplayName',
+    title: t('maguire.calls.service_endpoint'),
+    dataType: 'string',
+    minWidth: 190,
+    ellipsis: true,
+    exportable: true,
+    order: 2,
+    render: (row) => {
+      const r = asRec(row)
+      return r.serviceDisplayName || r.endpointCode
+        ? `${r.serviceDisplayName || '-'} (${r.endpointCode || '-'})`
+        : r.serviceBindingId
+    },
+  },
+  {
+    key: 'usageTotal',
+    title: t('maguire.calls.usage_total'),
+    dataType: 'number',
+    width: 104,
+    exportable: true,
+    order: 3,
+  },
+  {
+    key: 'ledgerNetTotal',
+    title: t('maguire.calls.ledger_net'),
+    dataType: 'number',
+    width: 104,
+    exportable: true,
+    order: 4,
+  },
+  {
+    key: 'totalCharged',
+    title: t('maguire.calls.charged'),
+    dataType: 'number',
+    width: 96,
+    exportable: true,
+    order: 5,
+  },
+  {
+    key: 'totalRefunded',
+    title: t('maguire.calls.refunded'),
+    dataType: 'number',
+    width: 96,
+    exportable: true,
+    order: 6,
+  },
+  {
+    key: 'discrepancy',
+    title: t('maguire.calls.discrepancy'),
+    dataType: 'number',
+    width: 96,
+    exportable: true,
+    order: 7,
+  },
+  {
+    key: 'isBalanced',
+    title: t('maguire.common.status'),
+    dataType: 'enum',
+    searchable: true,
+    options: balanceOptions.value,
+    searchPlaceholder: t('maguire.common.status'),
+    width: 110,
+    exportable: true,
+    order: 8,
+    render: row => renderTag(
+      asRec(row).isBalanced
+        ? t('maguire.calls.balanced')
+        : t('maguire.calls.unbalanced'),
+      asRec(row).isBalanced
+        ? 'success'
+        : 'danger',
+    ),
+  },
+])
+
+const callsSchema = computed<PageSchema>(() => ({
+  pageCode: 'maguire.calls.logs',
+  pageName: t('maguire.calls.tab_logs'),
+  exportPermission: 'maguire.mg-calls.read',
+  rowKey: 'id',
+  fields: callFields.value,
+  resource: callsResource as unknown as PageSchema['resource'],
+  actions: [
+    {
+      key: 'timeline',
+      title: t('maguire.calls.timeline_btn'),
+      scope: 'row',
+      icon: 'lucide:git-commit-horizontal',
+    },
+  ],
+}))
+
+const jobsSchema = computed<PageSchema>(() => ({
+  pageCode: 'maguire.calls.jobs',
+  pageName: t('maguire.calls.tab_jobs'),
+  exportPermission: 'maguire.mg-calls.read',
+  rowKey: 'id',
+  fields: jobFields.value,
+  resource: jobsResource as unknown as PageSchema['resource'],
+  actions: [
+    {
+      key: 'timeline',
+      title: t('maguire.calls.timeline_btn'),
+      scope: 'row',
+      icon: 'lucide:git-commit-horizontal',
+    },
+  ],
+}))
+
+const reconciliationSchema = computed<PageSchema>(() => ({
+  pageCode: 'maguire.calls.reconciliation',
+  pageName: t('maguire.calls.tab_reconciliation'),
+  exportPermission: 'maguire.mg-calls.read',
+  rowKey: 'grantId',
+  fields: reconciliationFields.value,
+  resource: reconciliationResource as unknown as PageSchema['resource'],
+  pageSize: 15,
+}))
+
+/** 打开 6 阶段履约时间轴抽屉 */
+function onCallAction(payload: SchemaActionPayload): void {
+  const row = payload.row
+    ? asCall(payload.row)
+    : undefined
+  if (payload.key === 'timeline' && row)
+    void openTimeline(row.requestId)
+}
+
+/** 加载单次请求的 6 阶段履约时间轴与配额账本流水 */
 async function openTimeline(requestId: string): Promise<void> {
   const seq = timelineGuard.next()
   timelineOpen.value = true
@@ -183,7 +643,7 @@ async function openTimeline(requestId: string): Promise<void> {
   }
 }
 
-/** 跨平面跳转到运行工作台，显式携带 runtimeCode、targetTenantId 与 runId */
+/** 跳转到关联采集运行工作台 */
 function jumpToRun(runId: string): void {
   if (!isActionableId(runId))
     return
@@ -195,7 +655,6 @@ function jumpToRun(runId: string): void {
   void router.push({ path: '/maguire/runs', query })
 }
 
-/** 状态码与平均延迟趋势图数据：严格使用服务端 `summary.buckets[]` 聚合结果 */
 const statusTrendRows = computed(() =>
   (summary.value?.buckets ?? []).map(bucket => ({
     bucket: formatDate(bucket.bucketUtc, ctx.hoursNumber > 72
@@ -249,7 +708,6 @@ const latencySeries = computed<CartesianSeries[]>(() => [
   },
 ])
 
-/** 标准化 6 阶段履约时间线：Accepted -> Auth & Quota -> Spider Execution -> Result Generated -> Webhook Delivered -> Billing Settled */
 const sixStageTimeline = computed(() => {
   const canonical = [
     {
@@ -312,177 +770,6 @@ const stageChartSeries = computed<CartesianSeries[]>(() => [
   },
 ])
 
-const callColumns = computed<XDataTableColumn<CallRow>[]>(() => [
-  {
-    key: 'requestId',
-    title: t('maguire.calls.request_id'),
-    minWidth: 150,
-    ellipsis: true,
-    render: row => h('span', { class: 'mg-mono' }, row.requestId),
-  },
-  {
-    key: 'endpointCode',
-    title: t('maguire.services.endpoint_code'),
-    minWidth: 140,
-    ellipsis: true,
-  },
-  {
-    key: 'httpStatus',
-    title: 'HTTP',
-    width: 76,
-    align: 'right',
-    render: row => renderTag(String(row.httpStatus), row.httpStatus < 400
-      ? 'success'
-      : (row.httpStatus < 500
-          ? 'warning'
-          : 'danger')),
-  },
-  {
-    key: 'businessStatus',
-    title: t('maguire.common.status'),
-    width: 108,
-    render: row => renderTag(row.businessStatus, statusTone(row.businessStatus)),
-  },
-  {
-    key: 'durationMs',
-    title: t('maguire.calls.duration'),
-    width: 96,
-    align: 'right',
-    render: row => formatDurationMs(row.durationMs),
-  },
-  {
-    key: 'primaryRunId',
-    title: t('maguire.runs.run_id'),
-    minWidth: 136,
-    ellipsis: true,
-    render: row => row.primaryRunId
-      ? h('button', {
-          type: 'button',
-          class: 'mg-link-btn',
-          onClick: () => jumpToRun(row.primaryRunId!),
-        }, row.primaryRunId)
-      : '-',
-  },
-  {
-    key: 'occurredAtUtc',
-    title: t('maguire.calls.occurred_at'),
-    width: 156,
-    render: row => formatDate(row.occurredAtUtc),
-  },
-  {
-    key: 'actions',
-    title: t('maguire.common.actions'),
-    width: 130,
-    fixed: 'right',
-    render: row => h(XhButton, {
-      size: 'sm',
-      variant: 'subtle',
-      onClick: () => openTimeline(row.requestId),
-    }, () => t('maguire.calls.timeline_btn')),
-  },
-])
-
-const jobColumns = computed<XDataTableColumn<CallRow>[]>(() => [
-  {
-    key: 'requestId',
-    title: t('maguire.calls.request_id'),
-    minWidth: 150,
-    ellipsis: true,
-    render: row => h('span', { class: 'mg-mono' }, row.requestId),
-  },
-  {
-    key: 'endpointCode',
-    title: t('maguire.services.endpoint_code'),
-    minWidth: 140,
-    ellipsis: true,
-  },
-  {
-    key: 'jobState',
-    title: t('maguire.calls.job_state'),
-    width: 120,
-    render: row => renderTag(row.jobState ?? row.businessStatus, statusTone(row.jobState ?? row.businessStatus)),
-  },
-  {
-    key: 'primaryRunId',
-    title: t('maguire.runs.run_id'),
-    minWidth: 140,
-    render: row => row.primaryRunId
-      ? h('button', {
-          type: 'button',
-          class: 'mg-link-btn',
-          onClick: () => jumpToRun(row.primaryRunId!),
-        }, row.primaryRunId)
-      : '-',
-  },
-  {
-    key: 'durationMs',
-    title: t('maguire.calls.duration'),
-    width: 100,
-    align: 'right',
-    render: row => formatDurationMs(row.durationMs),
-  },
-  {
-    key: 'occurredAtUtc',
-    title: t('maguire.calls.occurred_at'),
-    width: 156,
-    render: row => formatDate(row.occurredAtUtc),
-  },
-  {
-    key: 'completedAtUtc',
-    title: t('maguire.calls.completed_at'),
-    width: 156,
-    render: row => formatDate(row.completedAtUtc),
-  },
-])
-
-const reconciliationColumns = computed<XDataTableColumn<ReconciliationRow>[]>(() => [
-  {
-    key: 'grantId',
-    title: t('maguire.calls.grant_id'),
-    minWidth: 160,
-    ellipsis: true,
-    render: row => h('span', { class: 'mg-mono' }, row.grantId),
-  },
-  {
-    key: 'usageTotal',
-    title: t('maguire.calls.usage_total'),
-    width: 108,
-    align: 'right',
-  },
-  {
-    key: 'ledgerNetTotal',
-    title: t('maguire.calls.ledger_net'),
-    width: 108,
-    align: 'right',
-  },
-  {
-    key: 'totalCharged',
-    title: t('maguire.calls.charged'),
-    width: 100,
-    align: 'right',
-  },
-  {
-    key: 'totalRefunded',
-    title: t('maguire.calls.refunded'),
-    width: 100,
-    align: 'right',
-  },
-  {
-    key: 'discrepancy',
-    title: t('maguire.calls.discrepancy'),
-    width: 100,
-    align: 'right',
-  },
-  {
-    key: 'isBalanced',
-    title: t('maguire.common.status'),
-    width: 110,
-    render: row => renderTag(row.isBalanced
-      ? t('maguire.calls.balanced')
-      : t('maguire.calls.unbalanced'), row.isBalanced ? 'success' : 'danger'),
-  },
-])
-
 const ledgerColumns = computed<XDataTableColumn<LedgerRow>[]>(() => [
   {
     key: 'delta',
@@ -494,6 +781,7 @@ const ledgerColumns = computed<XDataTableColumn<LedgerRow>[]>(() => [
     key: 'reason',
     title: t('maguire.common.detail'),
     minWidth: 160,
+    ellipsis: true,
   },
   {
     key: 'occurredAtUtc',
@@ -507,27 +795,39 @@ watch([
   () => ctx.rangeHours,
   () => ctx.refreshTick,
 ], () => {
-  void fetchAll()
+  reloadAll()
+})
+
+watch(() => ctx.runtimeCode, () => {
+  reloadAll()
 })
 
 onMounted(() => {
-  void fetchAll()
+  void fetchSummary()
 })
 </script>
 
 <template>
-  <XPageShell>
-    <template #header>
-      <MaguireContextBar
-        :title="t('maguire.calls.title')"
-        :show-tenant="false"
-        :loading="loading"
-      />
-    </template>
+  <div class="mg-schema-shell">
+    <MaguireContextBar
+      class="shrink-0"
+      :title="t('maguire.calls.title')"
+      :show-tenant="false"
+      :loading="loading"
+    >
+      <template #actions>
+        <XhButton size="sm" variant="ghost" @click="showCharts = !showCharts">
+          <XhButtonPrefix>
+            <Icon :icon="showCharts ? 'lucide:chevron-up' : 'lucide:bar-chart-2'" width="14" height="14" />
+          </XhButtonPrefix>
+          <XhButtonLabel>{{ showCharts ? t('maguire.calls.hide_charts') : t('maguire.calls.show_charts') }}</XhButtonLabel>
+        </XhButton>
+      </template>
+    </MaguireContextBar>
 
-    <div class="mg-page">
-      <!-- 指标概览条 -->
-      <section class="mg-kpi-grid" :aria-label="t('maguire.calls.summary_title')">
+    <div class="mg-schema-body">
+      <!-- 紧凑 KPI 汇总条 -->
+      <section class="mg-kpi-grid shrink-0" :aria-label="t('maguire.calls.summary_title')">
         <div class="mg-tile">
           <span class="mg-tile__label">{{ t('maguire.calls.total_calls') }}</span>
           <strong class="mg-tile__value">{{ formatCount(summary?.totalCalls) }}</strong>
@@ -550,12 +850,12 @@ onMounted(() => {
         </div>
       </section>
 
-      <!-- 状态码趋势与 P95 延迟双图 -->
-      <div class="mg-grid-2">
+      <!-- 可折叠趋势图表，默认收起让数据表格首屏立即可见 -->
+      <div v-if="showCharts" class="mg-charts-grid shrink-0">
         <MaguirePageCard
           icon="lucide:bar-chart-2"
           :title="t('maguire.calls.status_trend_title')"
-          :loading="loading"
+          :loading="loadingSummary"
           :empty="!statusTrendRows.length"
         >
           <div class="mg-chart-box">
@@ -571,7 +871,7 @@ onMounted(() => {
         <MaguirePageCard
           icon="lucide:activity"
           :title="t('maguire.calls.latency_trend_title')"
-          :loading="loading"
+          :loading="loadingSummary"
           :empty="!statusTrendRows.length"
         >
           <div class="mg-chart-box">
@@ -585,274 +885,173 @@ onMounted(() => {
         </MaguirePageCard>
       </div>
 
-      <!-- 三标签工作区：调用日志 / 异步作业 / 月度对账 -->
-      <MaguirePageCard
-        icon="lucide:receipt"
-        :title="t('maguire.calls.workspace_title')"
-        :loading="loading"
-      >
-        <XhTabsRoot v-model:value="activeTab" variant="line">
-          <XhTabsList>
-            <XhTabsTrigger value="calls">
-              {{ t('maguire.calls.tab_logs') }} ({{ callTotal }})
-            </XhTabsTrigger>
-            <XhTabsTrigger value="jobs">
-              {{ t('maguire.calls.tab_jobs') }} ({{ jobTotal }})
-            </XhTabsTrigger>
-            <XhTabsTrigger value="reconciliation">
-              {{ t('maguire.calls.tab_reconciliation') }} ({{ reconciliation?.totalGrants ?? 0 }})
-            </XhTabsTrigger>
-            <XhTabsIndicator />
-          </XhTabsList>
+      <!-- 全高三标签 SchemaPage 工作区 -->
+      <XhTabsRoot v-model:value="activeTab" variant="line" class="mg-schema-tabs">
+        <XhTabsList>
+          <XhTabsTrigger value="calls">
+            {{ t('maguire.calls.tab_logs') }} ({{ callTotal }})
+          </XhTabsTrigger>
+          <XhTabsTrigger value="jobs">
+            {{ t('maguire.calls.tab_jobs') }} ({{ jobTotal }})
+          </XhTabsTrigger>
+          <XhTabsTrigger value="reconciliation">
+            {{ t('maguire.calls.tab_reconciliation') }} ({{ reconciliation?.totalGrants ?? 0 }})
+          </XhTabsTrigger>
+          <XhTabsIndicator />
+        </XhTabsList>
 
-          <XhTabsContent value="calls" class="mg-tab-body">
-            <div class="mg-toolbar">
-              <XInput
-                v-model:value="endpointFilter"
-                clearable
-                class="mg-filter-input"
-                :placeholder="t('maguire.services.endpoint_code')"
-                @enter="fetchAll"
-              />
-              <XSelect
-                v-model:value="statusFilter"
-                :options="statusOptions"
-                class="mg-state-select"
-                :aria-label="t('maguire.common.status')"
-              />
-              <XhButton size="sm" variant="outline" @click="fetchAll">
-                <XhButtonLabel>{{ t('maguire.common.filter') }}</XhButtonLabel>
-              </XhButton>
-            </div>
-            <XDataTable
-              :columns="callColumns"
-              :data="callRows"
-              row-key="id"
-              :loading="loading"
-              :pagination="{
-                page: callPage,
-                pageSize: callPageSize,
-                itemCount: callTotal,
-                onUpdatePage: (next) => { callPage = next; void fetchAll() },
-                onUpdatePageSize: (next) => { callPageSize = next; callPage = 1; void fetchAll() },
-              }"
-            />
-          </XhTabsContent>
+        <XhTabsContent value="calls" class="mg-schema-tab-panel">
+          <SchemaPage ref="callsPageRef" :schema="callsSchema" @action="onCallAction" />
+        </XhTabsContent>
 
-          <XhTabsContent value="jobs" class="mg-tab-body">
-            <XDataTable
-              :columns="jobColumns"
-              :data="jobRows"
-              row-key="id"
-              :loading="loading"
-              :pagination="{
-                page: jobPage,
-                pageSize: jobPageSize,
-                itemCount: jobTotal,
-                onUpdatePage: (next) => { jobPage = next; void fetchAll() },
-              }"
-            />
-          </XhTabsContent>
+        <XhTabsContent value="jobs" class="mg-schema-tab-panel">
+          <SchemaPage ref="jobsPageRef" :schema="jobsSchema" @action="onCallAction" />
+        </XhTabsContent>
 
-          <XhTabsContent value="reconciliation" class="mg-tab-body">
-            <XhAlertRoot v-if="reconciliation?.truncated" tone="warning" variant="subtle" class="mb-3">
-              <XhAlertIndicator>
-                <Icon icon="lucide:triangle-alert" width="16" height="16" />
-              </XhAlertIndicator>
-              <XhAlertContent>
-                <XhAlertDescription>{{ t('maguire.calls.reconciliation_truncated') }}</XhAlertDescription>
-              </XhAlertContent>
-            </XhAlertRoot>
-            <div v-if="reconciliation" class="mg-toolbar">
-              <XhTagRoot variant="subtle" size="sm" tone="info">
-                <XhTagLabel>{{ t('maguire.calls.total_grants') }}: {{ reconciliation.totalGrants }}</XhTagLabel>
-              </XhTagRoot>
-              <XhTagRoot variant="subtle" size="sm" :tone="reconciliation.unbalancedGrants > 0 ? 'danger' : 'success'">
-                <XhTagLabel>{{ t('maguire.calls.unbalanced_grants') }}: {{ reconciliation.unbalancedGrants }}</XhTagLabel>
-              </XhTagRoot>
-              <XhTagRoot variant="outline" size="sm" tone="neutral">
-                <XhTagLabel>{{ formatDate(reconciliation.reconciledAtUtc) }}</XhTagLabel>
-              </XhTagRoot>
-            </div>
-            <XDataTable
-              :columns="reconciliationColumns"
-              :data="reconciliation?.items ?? []"
-              row-key="grantId"
-              :loading="loading"
-            />
-          </XhTabsContent>
-        </XhTabsRoot>
-      </MaguirePageCard>
+        <XhTabsContent value="reconciliation" class="mg-schema-tab-panel">
+          <XhAlertRoot v-if="reconciliation?.truncated" tone="warning" variant="subtle" class="shrink-0">
+            <XhAlertIndicator>
+              <Icon icon="lucide:triangle-alert" width="16" height="16" />
+            </XhAlertIndicator>
+            <XhAlertContent>
+              <XhAlertDescription>{{ t('maguire.calls.reconciliation_truncated') }}</XhAlertDescription>
+            </XhAlertContent>
+          </XhAlertRoot>
+
+          <SchemaPage ref="recPageRef" :schema="reconciliationSchema">
+            <template #toolbar-leading>
+              <div v-if="reconciliation" class="mg-toolbar">
+                <XhTagRoot variant="subtle" size="sm" tone="info">
+                  <XhTagLabel>{{ t('maguire.calls.total_grants') }}: {{ reconciliation.totalGrants }}</XhTagLabel>
+                </XhTagRoot>
+                <XhTagRoot variant="subtle" size="sm" :tone="reconciliation.unbalancedGrants > 0 ? 'danger' : 'success'">
+                  <XhTagLabel>{{ t('maguire.calls.unbalanced_grants') }}: {{ reconciliation.unbalancedGrants }}</XhTagLabel>
+                </XhTagRoot>
+                <XhTagRoot variant="outline" size="sm" tone="neutral">
+                  <XhTagLabel>{{ formatDate(reconciliation.reconciledAtUtc) }}</XhTagLabel>
+                </XhTagRoot>
+              </div>
+            </template>
+          </SchemaPage>
+        </XhTabsContent>
+      </XhTabsRoot>
     </div>
 
-    <!-- Viz #7: 6-Stage API Fulfillment Timeline 抽屉 -->
+    <!-- 6 阶段履约时间轴与响应体预览宽幅抽屉 -->
     <XhDrawerRoot v-model:open="timelineOpen" placement="right">
-      <XhDrawerContent class="w-4xl">
-        <XhDrawerTitle>{{ t('maguire.calls.viz_timeline_title') }} · {{ timeline?.call.requestId }}</XhDrawerTitle>
+      <XhDrawerContent class="mg-drawer-wide">
+        <XhDrawerHeader>
+          <XhDrawerTitle>{{ t('maguire.calls.viz_timeline_title') }} · {{ timeline?.call.requestId }}</XhDrawerTitle>
+        </XhDrawerHeader>
         <XhDrawerCloseTrigger />
-        <div class="xh-loading-stage" :class="{ 'is-loading': timelineLoading }">
-          <div class="xh-loading-stage__veil">
-            <XhSpinner />
-          </div>
-          <div v-if="timeline" class="mg-drawer-stack">
-            <XhDescriptionsRoot :columns="2" variant="outline" size="sm">
-              <XhDescriptionsItem>
-                <XhDescriptionsLabel>{{ t('maguire.services.endpoint_code') }}</XhDescriptionsLabel>
-                <XhDescriptionsValue>{{ timeline.call.endpointCode }}</XhDescriptionsValue>
-              </XhDescriptionsItem>
-              <XhDescriptionsItem>
-                <XhDescriptionsLabel>{{ t('maguire.calls.duration') }}</XhDescriptionsLabel>
-                <XhDescriptionsValue>{{ formatDurationMs(timeline.call.durationMs) }}</XhDescriptionsValue>
-              </XhDescriptionsItem>
-              <XhDescriptionsItem>
-                <XhDescriptionsLabel>HTTP / {{ t('maguire.common.status') }}</XhDescriptionsLabel>
-                <XhDescriptionsValue>{{ timeline.call.httpStatus }} · {{ timeline.call.businessStatus }}</XhDescriptionsValue>
-              </XhDescriptionsItem>
-              <XhDescriptionsItem>
-                <XhDescriptionsLabel>{{ t('maguire.runs.run_id') }}</XhDescriptionsLabel>
-                <XhDescriptionsValue>
-                  <button
-                    v-if="timeline.call.primaryRunId"
-                    type="button"
-                    class="mg-link-btn"
-                    @click="jumpToRun(timeline.call.primaryRunId)"
-                  >
-                    {{ timeline.call.primaryRunId }}
-                  </button>
-                  <span v-else>-</span>
-                </XhDescriptionsValue>
-              </XhDescriptionsItem>
-            </XhDescriptionsRoot>
-
-            <XhTimelineRoot>
-              <XhTimelineItem
-                v-for="item in sixStageTimeline"
-                :key="item.stage"
-                :tone="statusTone(item.status)"
-              >
-                <XhTimelineIndicator />
-                <XhTimelineConnector />
-                <XhTimelineContent>
-                  <XhTimelineTitle>
-                    {{ item.stage }} · {{ formatDurationMs(item.durationMs) }}
-                  </XhTimelineTitle>
-                  <XhTimelineDescription>
-                    {{ item.status }} — {{ item.detail }}
-                  </XhTimelineDescription>
-                </XhTimelineContent>
-              </XhTimelineItem>
-            </XhTimelineRoot>
-
-            <div class="mg-chart-box">
-              <XhCartesianChartRoot
-                :data="sixStageTimeline"
-                :series="stageChartSeries"
-                orientation="horizontal"
-                :locale="locale"
-                :aria-label="t('maguire.calls.viz_timeline_title')"
-              />
+        <XhDrawerBody class="mg-drawer-body">
+          <div class="mg-drawer-stack xh-loading-stage" :class="{ 'is-loading': timelineLoading }">
+            <div class="xh-loading-stage__veil">
+              <XhSpinner />
             </div>
+            <template v-if="timeline">
+              <XhDescriptionsRoot :columns="2" variant="outline" size="sm">
+                <XhDescriptionsItem>
+                  <XhDescriptionsLabel>{{ t('maguire.calls.client_app') }}</XhDescriptionsLabel>
+                  <XhDescriptionsValue>
+                    {{ timeline.call.clientName || timeline.call.clientCode || '-' }} / {{ timeline.call.appName || timeline.call.appCode || '-' }}
+                  </XhDescriptionsValue>
+                </XhDescriptionsItem>
+                <XhDescriptionsItem>
+                  <XhDescriptionsLabel>{{ t('maguire.calls.service_endpoint') }}</XhDescriptionsLabel>
+                  <XhDescriptionsValue>
+                    {{ timeline.call.displayName ? `${timeline.call.displayName} (${timeline.call.endpointCode})` : timeline.call.endpointCode }}
+                  </XhDescriptionsValue>
+                </XhDescriptionsItem>
+                <XhDescriptionsItem>
+                  <XhDescriptionsLabel>HTTP / {{ t('maguire.common.status') }}</XhDescriptionsLabel>
+                  <XhDescriptionsValue>{{ timeline.call.httpStatus }} · {{ timeline.call.businessStatus }} ({{ formatDurationMs(timeline.call.durationMs) }})</XhDescriptionsValue>
+                </XhDescriptionsItem>
+                <XhDescriptionsItem>
+                  <XhDescriptionsLabel>{{ t('maguire.runs.run_id') }}</XhDescriptionsLabel>
+                  <XhDescriptionsValue>
+                    <button
+                      v-if="timeline.call.primaryRunId"
+                      type="button"
+                      class="mg-link-btn"
+                      @click="jumpToRun(timeline.call.primaryRunId)"
+                    >
+                      {{ timeline.call.primaryRunId }}
+                    </button>
+                    <span v-else>-</span>
+                  </XhDescriptionsValue>
+                </XhDescriptionsItem>
+              </XhDescriptionsRoot>
 
-            <XhSeparator>{{ t('maguire.calls.ledger_entries') }} ({{ timeline.ledgerEntries.length }})</XhSeparator>
-            <XDataTable :columns="ledgerColumns" :data="timeline.ledgerEntries" row-key="id" size="sm" />
+              <template v-if="timeline.call.responseBodyPreview">
+                <XhSeparator>{{ t('maguire.calls.response_preview') }}</XhSeparator>
+                <XJsonBlock
+                  v-if="isJsonPayload(timeline.call.responseBodyPreview)"
+                  :raw="toPrettyJson(timeline.call.responseBodyPreview)"
+                  :default-expanded-depth="2"
+                  max-height="18rem"
+                />
+                <pre v-else class="mg-code-pre">{{ timeline.call.responseBodyPreview }}</pre>
+              </template>
+
+              <XhTimelineRoot>
+                <XhTimelineItem
+                  v-for="item in sixStageTimeline"
+                  :key="item.stage"
+                  :tone="statusTone(item.status)"
+                >
+                  <XhTimelineIndicator />
+                  <XhTimelineConnector />
+                  <XhTimelineContent>
+                    <XhTimelineTitle>
+                      {{ item.stage }} · {{ formatDurationMs(item.durationMs) }}
+                    </XhTimelineTitle>
+                    <XhTimelineDescription>
+                      {{ item.status }} — {{ item.detail }}
+                    </XhTimelineDescription>
+                  </XhTimelineContent>
+                </XhTimelineItem>
+              </XhTimelineRoot>
+
+              <div class="mg-stage-chart-box">
+                <XhCartesianChartRoot
+                  :data="sixStageTimeline"
+                  :series="stageChartSeries"
+                  orientation="horizontal"
+                  :locale="locale"
+                  :aria-label="t('maguire.calls.viz_timeline_title')"
+                />
+              </div>
+
+              <XhSeparator>{{ t('maguire.calls.ledger_entries') }} ({{ timeline.ledgerEntries.length }})</XhSeparator>
+              <XDataTable :columns="ledgerColumns" :data="timeline.ledgerEntries" row-key="id" />
+            </template>
           </div>
-        </div>
+        </XhDrawerBody>
       </XhDrawerContent>
     </XhDrawerRoot>
-  </XPageShell>
+  </div>
 </template>
 
 <style scoped>
-.mg-page {
-  display: flex;
-  flex-direction: column;
-  gap: var(--xh-space-4);
-  padding: var(--xh-space-4);
-}
-
-.mg-kpi-grid {
+.mg-charts-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--xh-space-3);
 }
 
-.mg-tile {
-  display: flex;
-  flex-direction: column;
-  gap: var(--xh-space-1);
-  padding: var(--xh-space-3) var(--xh-space-4);
-  background-color: var(--xh-bg-surface);
-  border: 1px solid var(--xh-border-subtle);
-  border-radius: var(--xh-shape-surface);
-}
-
-.mg-tile__label {
-  font-size: var(--xh-text-secondary-size);
-  color: var(--xh-fg-muted);
-}
-
-.mg-tile__value {
-  font-size: var(--xh-font-size-lg);
-  font-weight: var(--xh-font-weight-semibold);
-  color: var(--xh-fg-default);
-}
-
-.mg-grid-2 {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--xh-space-4);
-}
-
 @media (max-width: 64rem) {
-  .mg-grid-2 {
+  .mg-charts-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 }
 
 .mg-chart-box {
-  min-block-size: 15rem;
+  block-size: 11rem;
+  min-block-size: 10rem;
 }
 
-.mg-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--xh-space-2);
-  align-items: center;
-  margin-block-end: var(--xh-space-3);
-}
-
-.mg-filter-input {
-  inline-size: 14rem;
-}
-
-.mg-state-select {
-  inline-size: 10rem;
-}
-
-.mg-tab-body {
-  padding-block-start: var(--xh-space-3);
-}
-
-.mg-drawer-stack {
-  display: flex;
-  flex-direction: column;
-  gap: var(--xh-space-4);
-}
-
-:deep(.mg-mono) {
-  font-family: var(--xh-font-family-mono);
-}
-
-:deep(.mg-link-btn) {
-  padding: 0;
-  font-family: var(--xh-font-family-mono);
-  color: var(--xh-fg-brand);
-  cursor: pointer;
-  background-color: transparent;
-  border: 0;
-}
-
-:deep(.mg-link-btn:hover) {
-  text-decoration: underline;
+.mg-stage-chart-box {
+  min-block-size: 13rem;
 }
 </style>

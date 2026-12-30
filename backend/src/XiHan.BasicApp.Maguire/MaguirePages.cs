@@ -9,84 +9,66 @@ namespace XiHan.BasicApp.Maguire;
 /// Maguire 模块的页面登记
 /// </summary>
 /// <remarks>
-/// 16 个页面保留原 URL，按「工作台 / 数据采集 / 开放服务 / 系统运维」四个业务平面组织
+/// 13 个顶层页面：运行总览直接置于顶层，其余按「数据采集 / 开放服务 / 集群运维」三个业务平面组织：
+/// 数据采集对齐行业标准心智（爬虫管理 / 运行与失败 / 定时计划 / 采集数据集），
+/// 失败重放并入运行中心，域名与并发策略并入配额治理，保留全部后端操作与权限码复用
 /// </remarks>
 public static class MaguirePages
 {
     /// <summary>
     /// 采集总览页
     /// </summary>
-    public static PageDescriptor Overview { get; } = new("maguire.overview", "/maguire/overview", "maguire.overview.title", "lucide:layout-dashboard", 100, MaguirePermissions.DashboardRead, directory: MenuDirectories.MaguireWorkspace);
+    public static PageDescriptor Overview { get; } = new("maguire.overview", "/maguire/overview", "maguire.overview.title", "lucide:layout-dashboard", 50, MaguirePermissions.DashboardRead, directory: null);
 
     /// <summary>
-    /// 爬虫目录页
+    /// 爬虫管理页（Spider 目录 + 制品包上传与台账）
     /// </summary>
     public static PageDescriptor Spiders { get; } = new("maguire.spiders", "/maguire/spiders", "maguire.spiders.title", "lucide:bug", 110, MaguirePermissions.SpidersRead, directory: MenuDirectories.MaguireControl);
 
     /// <summary>
-    /// 爬虫包管理页
+    /// 运行与失败页（运行记录 + 抓包 + 失败任务与受控重放）
     /// </summary>
-    public static PageDescriptor Packages { get; } = new("maguire.packages", "/maguire/packages", "maguire.packages.title", "lucide:package", 120, MaguirePermissions.PackagesRead, directory: MenuDirectories.MaguireControl);
+    public static PageDescriptor Runs { get; } = new("maguire.runs", "/maguire/runs", "maguire.runs.title", "lucide:play-circle", 120, MaguirePermissions.RunsRead, directory: MenuDirectories.MaguireControl);
 
     /// <summary>
-    /// 调度计划页
+    /// 定时计划页（独立 Cron 调度计划管理）
     /// </summary>
-    public static PageDescriptor Plans { get; } = new("maguire.plans", "/maguire/plans", "maguire.plans.title", "lucide:calendar-clock", 130, MaguirePermissions.PlansRead, directory: MenuDirectories.MaguireControl);
+    public static PageDescriptor Plans { get; } = new("maguire.plans", "/maguire/plans", "maguire.plans.title", "lucide:calendar-clock", 125, MaguirePermissions.PlansRead, directory: MenuDirectories.MaguireControl);
 
     /// <summary>
-    /// 运行监控页
+    /// 采集数据集页
     /// </summary>
-    public static PageDescriptor Runs { get; } = new("maguire.runs", "/maguire/runs", "maguire.runs.title", "lucide:play-circle", 140, MaguirePermissions.RunsRead, directory: MenuDirectories.MaguireControl);
+    public static PageDescriptor Results { get; } = new("maguire.results", "/maguire/results", "maguire.results.title", "lucide:table-2", 130, MaguirePermissions.ResultsRead, directory: MenuDirectories.MaguireControl);
 
     /// <summary>
-    /// 故障与重放页
-    /// </summary>
-    public static PageDescriptor Failures { get; } = new("maguire.failures", "/maguire/failures", "maguire.failures.title", "lucide:alert-triangle", 150, MaguirePermissions.FailuresRead, directory: MenuDirectories.MaguireControl);
-
-    /// <summary>
-    /// 数据源策略页
-    /// </summary>
-    public static PageDescriptor Datasources { get; } = new("maguire.datasources", "/maguire/datasources", "maguire.datasources.title", "lucide:database", 160, MaguirePermissions.DatasourcesRead, directory: MenuDirectories.MaguireControl);
-
-    /// <summary>
-    /// 采集结果页
-    /// </summary>
-    public static PageDescriptor Results { get; } = new("maguire.results", "/maguire/results", "maguire.results.title", "lucide:table-2", 170, MaguirePermissions.ResultsRead, directory: MenuDirectories.MaguireControl);
-
-    /// <summary>
-    /// 开放数据服务页
+    /// 发布 API 服务页
     /// </summary>
     public static PageDescriptor Services { get; } = new("maguire.services", "/maguire/services", "maguire.services.title", "lucide:plug-zap", 200, MaguirePermissions.ServicesRead, directory: MenuDirectories.MaguireDataApi);
 
     /// <summary>
-    /// 客户与密钥页
+    /// 商户与密钥授权页
     /// </summary>
     public static PageDescriptor Clients { get; } = new("maguire.clients", "/maguire/clients", "maguire.clients.title", "lucide:key-round", 210, MaguirePermissions.ClientsRead, directory: MenuDirectories.MaguireDataApi);
 
     /// <summary>
-    /// 调用审计与对账页
+    /// 调用日志与对账页
     /// </summary>
     public static PageDescriptor Calls { get; } = new("maguire.calls", "/maguire/calls", "maguire.calls.title", "lucide:activity", 220, MaguirePermissions.CallsRead, directory: MenuDirectories.MaguireDataApi);
 
     /// <summary>
-    /// 交付与订阅页
+    /// 节点与集群页（节点遥测 + 分片拓扑 + Worker×制品版本矩阵）
     /// </summary>
-    public static PageDescriptor Deliveries { get; } = new("maguire.deliveries", "/maguire/deliveries", "maguire.deliveries.title", "lucide:send", 230, MaguirePermissions.DeliveriesRead, directory: MenuDirectories.MaguireDataApi);
+    public static PageDescriptor Cluster { get; } = new("maguire.cluster", "/maguire/cluster", "maguire.cluster.title", "lucide:network", 300, MaguirePermissions.ClusterRead, directory: MenuDirectories.MaguireOps);
 
     /// <summary>
-    /// 运行时连接页
+    /// 配额与域名策略页（并发负载与九维配额 + 域名限流与密钥策略）
     /// </summary>
-    public static PageDescriptor Runtimes { get; } = new("maguire.runtimes", "/maguire/runtimes", "maguire.runtimes.title", "lucide:server", 300, MaguirePermissions.RuntimesRead, directory: MenuDirectories.MaguireOps);
+    public static PageDescriptor Resources { get; } = new("maguire.resources", "/maguire/resources", "maguire.resources.title", "lucide:gauge", 310, MaguirePermissions.ResourcesRead, directory: MenuDirectories.MaguireOps);
 
     /// <summary>
-    /// 集群拓扑页
+    /// 事件与 Outbox 页
     /// </summary>
-    public static PageDescriptor Cluster { get; } = new("maguire.cluster", "/maguire/cluster", "maguire.cluster.title", "lucide:network", 310, MaguirePermissions.ClusterRead, directory: MenuDirectories.MaguireOps);
-
-    /// <summary>
-    /// 资源治理页
-    /// </summary>
-    public static PageDescriptor Resources { get; } = new("maguire.resources", "/maguire/resources", "maguire.resources.title", "lucide:gauge", 320, MaguirePermissions.ResourcesRead, directory: MenuDirectories.MaguireOps);
+    public static PageDescriptor Deliveries { get; } = new("maguire.deliveries", "/maguire/deliveries", "maguire.deliveries.title", "lucide:send", 320, MaguirePermissions.DeliveriesRead, directory: MenuDirectories.MaguireOps);
 
     /// <summary>
     /// 告警中心页
@@ -94,24 +76,26 @@ public static class MaguirePages
     public static PageDescriptor Alerts { get; } = new("maguire.alerts", "/maguire/alerts", "maguire.alerts.title", "lucide:bell-ring", 330, MaguirePermissions.AlertsRead, directory: MenuDirectories.MaguireOps);
 
     /// <summary>
-    /// 全部顶层页面
+    /// 运行域设置页
+    /// </summary>
+    public static PageDescriptor Runtimes { get; } = new("maguire.runtimes", "/maguire/runtimes", "maguire.runtimes.title", "lucide:server", 340, MaguirePermissions.RuntimesRead, directory: MenuDirectories.MaguireOps);
+
+    /// <summary>
+    /// 全部顶层菜单页面
     /// </summary>
     public static IReadOnlyList<PageDescriptor> All { get; } =
     [
         Overview,
         Spiders,
-        Packages,
         Runs,
         Plans,
-        Failures,
-        Cluster,
-        Resources,
-        Datasources,
         Results,
-        Deliveries,
         Services,
         Clients,
         Calls,
+        Cluster,
+        Resources,
+        Deliveries,
         Alerts,
         Runtimes,
     ];

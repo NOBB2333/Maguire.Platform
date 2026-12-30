@@ -382,6 +382,7 @@ export const routes = {
   'mg-packages.matrix': { method: 'GET', template: '/api/mg-packages:matrix', path: [], query: ['runtimeCode'], success: 200 },
   'mg-packages.register': { method: 'POST', template: '/api/mg-packages:register', path: [], query: [], success: 200 },
   'mg-packages.unload': { method: 'POST', template: '/api/mg-packages/{id}:unload', path: ['id'], query: [], success: 200 },
+  'mg-packages.upload': { method: 'POST', template: '/api/mg-packages:upload', path: [], query: [], success: 200 },
   'mg-plans.create': { method: 'POST', template: '/api/mg-plans', path: [], query: [], success: 201 },
   'mg-plans.delete': { method: 'DELETE', template: '/api/mg-plans', path: [], query: ['planId', 'runtimeCode', 'targetTenantId'], success: 200 },
   'mg-plans.executions': { method: 'GET', template: '/api/mg-plans:executions', path: [], query: ['planId', 'runtimeCode', 'cursor', 'limit', 'targetTenantId'], success: 200 },
@@ -392,7 +393,11 @@ export const routes = {
   'mg-resources.patch-policy': { method: 'POST', template: '/api/mg-resources:patch-policy', path: [], query: [], success: 200 },
   'mg-resources.snapshot': { method: 'GET', template: '/api/mg-resources:snapshot', path: [], query: ['runtimeCode', 'runId', 'targetTenantId'], success: 200 },
   'mg-results.assets': { method: 'GET', template: '/api/mg-results:assets', path: [], query: ['runId', 'runtimeCode', 'cursor', 'limit', 'targetTenantId'], success: 200 },
-  'mg-results.list': { method: 'GET', template: '/api/mg-results', path: [], query: ['runId', 'runtimeCode', 'itemType', 'cursor', 'limit', 'targetTenantId', 'businessKey'], success: 200 },
+  'mg-results.dataset-dictionary': { method: 'GET', template: '/api/mg-results:dataset-dictionary', path: [], query: ['runtimeCode', 'targetTenantId', 'spiderId', 'packageId', 'schemaId', 'format'], success: 200 },
+  'mg-results.dataset-export': { method: 'GET', template: '/api/mg-results:dataset-export', path: [], query: ['schemaId', 'format', 'runtimeCode', 'runId', 'latestOnly', 'keyword', 'targetTenantId'], success: 200 },
+  'mg-results.dataset-records': { method: 'GET', template: '/api/mg-results:dataset-records', path: [], query: ['schemaId', 'runtimeCode', 'runId', 'businessKey', 'latestOnly', 'keyword', 'limit', 'offset', 'targetTenantId'], success: 200 },
+  'mg-results.datasets': { method: 'GET', template: '/api/mg-results:datasets', path: [], query: ['runtimeCode', 'targetTenantId', 'spiderId', 'packageId'], success: 200 },
+  'mg-results.list': { method: 'GET', template: '/api/mg-results', path: [], query: ['runId', 'runtimeCode', 'cursor', 'limit', 'targetTenantId', 'businessKey'], success: 200 },
   'mg-runs.append': { method: 'POST', template: '/api/mg-runs:append', path: [], query: [], success: 200 },
   'mg-runs.cancel': { method: 'POST', template: '/api/mg-runs:cancel', path: [], query: [], success: 200 },
   'mg-runs.create': { method: 'POST', template: '/api/mg-runs', path: [], query: [], success: 201 },
@@ -414,6 +419,9 @@ export const routes = {
   'mg-services.update': { method: 'PUT', template: '/api/mg-services/{id}', path: ['id'], query: [], success: 200 },
   'mg-spiders.list': { method: 'GET', template: '/api/mg-spiders', path: [], query: ['runtimeCode', 'packageId', 'targetTenantId'], success: 200 },
   'mg-spiders.operations': { method: 'GET', template: '/api/mg-spiders:operations', path: [], query: ['spiderId', 'runtimeCode', 'version', 'targetTenantId'], success: 200 },
+  'mg-traces.by-run': { method: 'GET', template: '/api/mg-traces:by-run', path: [], query: ['runId', 'runtimeCode', 'statusClass', 'method', 'workerId', 'taskId', 'keyword', 'limit', 'offset', 'targetTenantId'], success: 200 },
+  'mg-traces.by-task': { method: 'GET', template: '/api/mg-traces:by-task', path: [], query: ['taskId', 'runtimeCode', 'targetTenantId'], success: 200 },
+  'mg-traces.get': { method: 'GET', template: '/api/mg-traces/{exchangeId}', path: ['exchangeId'], query: ['runtimeCode', 'targetTenantId'], success: 200 },
   'migrations.get': { method: 'GET', template: '/api/migrations/{id}', path: ['id'], query: ['database'], success: 200 },
   'migrations.list': { method: 'POST', template: '/api/migrations:list', path: [], query: [], success: 200 },
   'my-activity.summary': { method: 'GET', template: '/api/my-activity:summary', path: [], query: ['timeZone'], success: 200 },
@@ -1382,6 +1390,7 @@ export const mgPackages = {
   matrix: (request: RequestOf<'mg-packages.matrix'>, options?: CallOptions) => invoke<RequestOf<'mg-packages.matrix'>, ResponseOf<'mg-packages.matrix'>>('mg-packages.matrix', routes['mg-packages.matrix'], request, options),
   register: (request: RequestOf<'mg-packages.register'>, options?: CallOptions) => invoke<RequestOf<'mg-packages.register'>, ResponseOf<'mg-packages.register'>>('mg-packages.register', routes['mg-packages.register'], request, options),
   unload: (request: RequestOf<'mg-packages.unload'>, options?: CallOptions) => invoke<RequestOf<'mg-packages.unload'>, ResponseOf<'mg-packages.unload'>>('mg-packages.unload', routes['mg-packages.unload'], request, options),
+  upload: (request: RequestOf<'mg-packages.upload'>, options?: CallOptions) => invoke<RequestOf<'mg-packages.upload'>, ResponseOf<'mg-packages.upload'>>('mg-packages.upload', routes['mg-packages.upload'], request, options),
 }
 
 /** 资源 `mg-plans` 的操作 */
@@ -1404,6 +1413,10 @@ export const mgResources = {
 /** 资源 `mg-results` 的操作 */
 export const mgResults = {
   assets: (request: RequestOf<'mg-results.assets'>, options?: CallOptions) => invoke<RequestOf<'mg-results.assets'>, ResponseOf<'mg-results.assets'>>('mg-results.assets', routes['mg-results.assets'], request, options),
+  datasetDictionary: (request: RequestOf<'mg-results.dataset-dictionary'>, options?: CallOptions) => invoke<RequestOf<'mg-results.dataset-dictionary'>, ResponseOf<'mg-results.dataset-dictionary'>>('mg-results.dataset-dictionary', routes['mg-results.dataset-dictionary'], request, options),
+  datasetExport: (request: RequestOf<'mg-results.dataset-export'>, options?: CallOptions) => invoke<RequestOf<'mg-results.dataset-export'>, ResponseOf<'mg-results.dataset-export'>>('mg-results.dataset-export', routes['mg-results.dataset-export'], request, options),
+  datasetRecords: (request: RequestOf<'mg-results.dataset-records'>, options?: CallOptions) => invoke<RequestOf<'mg-results.dataset-records'>, ResponseOf<'mg-results.dataset-records'>>('mg-results.dataset-records', routes['mg-results.dataset-records'], request, options),
+  datasets: (request: RequestOf<'mg-results.datasets'>, options?: CallOptions) => invoke<RequestOf<'mg-results.datasets'>, ResponseOf<'mg-results.datasets'>>('mg-results.datasets', routes['mg-results.datasets'], request, options),
   list: (request: RequestOf<'mg-results.list'>, options?: CallOptions) => invoke<RequestOf<'mg-results.list'>, ResponseOf<'mg-results.list'>>('mg-results.list', routes['mg-results.list'], request, options),
 }
 
@@ -1442,6 +1455,13 @@ export const mgServices = {
 export const mgSpiders = {
   list: (request: RequestOf<'mg-spiders.list'>, options?: CallOptions) => invoke<RequestOf<'mg-spiders.list'>, ResponseOf<'mg-spiders.list'>>('mg-spiders.list', routes['mg-spiders.list'], request, options),
   operations: (request: RequestOf<'mg-spiders.operations'>, options?: CallOptions) => invoke<RequestOf<'mg-spiders.operations'>, ResponseOf<'mg-spiders.operations'>>('mg-spiders.operations', routes['mg-spiders.operations'], request, options),
+}
+
+/** 资源 `mg-traces` 的操作 */
+export const mgTraces = {
+  byRun: (request: RequestOf<'mg-traces.by-run'>, options?: CallOptions) => invoke<RequestOf<'mg-traces.by-run'>, ResponseOf<'mg-traces.by-run'>>('mg-traces.by-run', routes['mg-traces.by-run'], request, options),
+  byTask: (request: RequestOf<'mg-traces.by-task'>, options?: CallOptions) => invoke<RequestOf<'mg-traces.by-task'>, ResponseOf<'mg-traces.by-task'>>('mg-traces.by-task', routes['mg-traces.by-task'], request, options),
+  get: (request: RequestOf<'mg-traces.get'>, options?: CallOptions) => invoke<RequestOf<'mg-traces.get'>, ResponseOf<'mg-traces.get'>>('mg-traces.get', routes['mg-traces.get'], request, options),
 }
 
 /** 资源 `migrations` 的操作 */

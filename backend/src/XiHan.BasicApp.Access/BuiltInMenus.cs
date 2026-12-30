@@ -40,7 +40,6 @@ public static class BuiltInMenus
     /// </summary>
     public static IReadOnlyList<BuiltInMenu> All { get; } =
     [
-        new(MenuDirectories.MaguireWorkspace, MenuKind.Directory, "menu.maguire_workspace", "lucide:layout-dashboard", 50, ParentCode: null, ExternalUrl: null, Permission: null, IsVisible: true, KeepAlive: false, IsAffix: false, Status: MenuStatus.Active, Badge: null),
         new(MenuDirectories.MaguireControl, MenuKind.Directory, "menu.maguire_control", "lucide:bug", 60, ParentCode: null, ExternalUrl: null, Permission: null, IsVisible: true, KeepAlive: false, IsAffix: false, Status: MenuStatus.Active, Badge: null),
         new(MenuDirectories.MaguireDataApi, MenuKind.Directory, "menu.maguire_data_api", "lucide:plug-zap", 70, ParentCode: null, ExternalUrl: null, Permission: null, IsVisible: true, KeepAlive: false, IsAffix: false, Status: MenuStatus.Active, Badge: null),
         new(MenuDirectories.MaguireOps, MenuKind.Directory, "menu.maguire_ops", "lucide:server-cog", 80, ParentCode: null, ExternalUrl: null, Permission: null, IsVisible: true, KeepAlive: false, IsAffix: false, Status: MenuStatus.Active, Badge: null),

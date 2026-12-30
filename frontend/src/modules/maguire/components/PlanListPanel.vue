@@ -12,8 +12,10 @@ import {
   XhButton,
   XhButtonLabel,
   XhButtonPrefix,
+  XhDrawerBody,
   XhDrawerCloseTrigger,
   XhDrawerContent,
+  XhDrawerHeader,
   XhDrawerRoot,
   XhDrawerTitle,
   XhSpinner,
@@ -21,7 +23,7 @@ import {
 import { computed, h, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
-import { renderTag, XDataTable, XSelect } from '~/components'
+import { renderRowActionMenu, renderTag, XDataTable, XSelect } from '~/components'
 import { confirmDanger, dialog, runWithToast, toast, toastLoadFailed } from '~/composables'
 import { mgPlans } from '~/contracts'
 import { useAuthStore } from '~/stores'
@@ -88,6 +90,15 @@ const canMutate = computed(() => canManage.value && ctx.hasExplicitRuntime)
 const loading = ref(false)
 const enabledFilter = ref<'all' | 'true' | 'false'>('all')
 const plans = ref<PlanRow[]>([])
+const plansPage = ref(1)
+const plansPageSize = ref(10)
+
+const pagedPlans = computed(() => {
+  if (plans.value.length <= 10)
+    return plans.value
+  const start = (plansPage.value - 1) * plansPageSize.value
+  return plans.value.slice(start, start + plansPageSize.value)
+})
 
 const editorOpen = ref(false)
 const editingPlan = ref<PlanRow | null>(null)
@@ -98,6 +109,15 @@ const historyOpen = ref(false)
 const historyLoading = ref(false)
 const historyPlan = ref<PlanRow | null>(null)
 const executions = ref<ExecutionRow[]>([])
+const execPage = ref(1)
+const execPageSize = ref(10)
+
+const pagedExecutions = computed(() => {
+  if (executions.value.length <= 10)
+    return executions.value
+  const start = (execPage.value - 1) * execPageSize.value
+  return executions.value.slice(start, start + execPageSize.value)
+})
 
 const enabledOptions = computed(() => [
   {
@@ -171,6 +191,7 @@ async function fetchPlans(): Promise<void> {
           raw: item,
         }
       })
+    plansPage.value = 1
   }
   catch (error) {
     if (!listGuard.isLatest(seq))
@@ -270,6 +291,7 @@ async function openHistory(row: PlanRow): Promise<void> {
   historyPlan.value = row
   historyOpen.value = true
   historyLoading.value = true
+  execPage.value = 1
   executions.value = []
   try {
     const resp = await mgPlans.executions({
@@ -342,28 +364,33 @@ const columns = computed<XDataTableColumn<PlanRow>[]>(() => [
   {
     key: 'scheduleText',
     title: t('maguire.plans.cron_expr'),
-    width: 148,
+    minWidth: 136,
+    ellipsis: true,
     render: row => h('span', { class: 'mg-mono' }, row.scheduleText),
   },
-  {
-    key: 'timeZoneId',
-    title: t('maguire.plans.timezone'),
-    width: 96,
-  },
-  {
-    key: 'overlapPolicy',
-    title: t('maguire.plans.overlap_policy'),
-    width: 140,
-  },
-  {
-    key: 'misfirePolicy',
-    title: t('maguire.plans.misfire_policy'),
-    width: 140,
-  },
+  ...(!props.compact
+    ? [
+        {
+          key: 'timeZoneId',
+          title: t('maguire.plans.timezone'),
+          width: 96,
+        },
+        {
+          key: 'overlapPolicy',
+          title: t('maguire.plans.overlap_policy'),
+          width: 132,
+        },
+        {
+          key: 'misfirePolicy',
+          title: t('maguire.plans.misfire_policy'),
+          width: 132,
+        },
+      ]
+    : []),
   {
     key: 'enabled',
     title: t('maguire.common.status'),
-    width: 92,
+    width: 88,
     render: row => renderTag(
       row.enabled
         ? t('maguire.common.enabled')
@@ -376,7 +403,7 @@ const columns = computed<XDataTableColumn<PlanRow>[]>(() => [
   {
     key: 'nextFireAt',
     title: t('maguire.plans.next_fire'),
-    width: 150,
+    width: 148,
     render: row => formatDate(row.nextFireAt),
   },
   ...(!props.compact
@@ -399,46 +426,61 @@ const columns = computed<XDataTableColumn<PlanRow>[]>(() => [
   {
     key: 'actions',
     title: t('maguire.common.actions'),
-    width: 310,
+    width: 96,
     fixed: 'right',
-    render: row => h('div', { class: 'mg-row-actions' }, [
-      h(XhButton, {
-        size: 'sm',
-        variant: 'subtle',
-        onClick: () => openHistory(row),
-      }, () => t('maguire.plans.history_btn')),
-      ...(canManage.value
-        ? [
-            h(XhButton, {
-              size: 'sm',
-              variant: 'outline',
-              disabled: !ctx.hasExplicitRuntime,
-              onClick: () => triggerNow(row),
-            }, () => t('maguire.plans.trigger_now')),
-            h(XhButton, {
-              size: 'sm',
-              variant: 'ghost',
-              disabled: !ctx.hasExplicitRuntime,
-              onClick: () => toggleEnabled(row),
-            }, () => row.enabled
-              ? t('maguire.common.disable')
-              : t('maguire.common.enable')),
-            h(XhButton, {
-              size: 'sm',
-              variant: 'ghost',
-              disabled: !ctx.hasExplicitRuntime,
-              onClick: () => openEdit(row),
-            }, () => t('maguire.common.edit')),
-            h(XhButton, {
-              size: 'sm',
-              variant: 'ghost',
-              tone: 'danger',
-              disabled: !ctx.hasExplicitRuntime,
-              onClick: () => removePlan(row),
-            }, () => t('maguire.common.delete')),
-          ]
-        : []),
-    ]),
+    render: row => renderRowActionMenu(
+      [
+        {
+          key: 'history',
+          title: t('maguire.plans.history_btn'),
+          icon: 'lucide:history',
+        },
+        ...(canManage.value
+          ? [
+              {
+                key: 'trigger',
+                title: t('maguire.plans.trigger_now'),
+                icon: 'lucide:play',
+                disabled: !ctx.hasExplicitRuntime,
+              },
+              {
+                key: 'toggle',
+                title: row.enabled
+                  ? t('maguire.common.disable')
+                  : t('maguire.common.enable'),
+                icon: 'lucide:power',
+                disabled: !ctx.hasExplicitRuntime,
+              },
+              {
+                key: 'edit',
+                title: t('maguire.common.edit'),
+                icon: 'lucide:pencil',
+                disabled: !ctx.hasExplicitRuntime,
+              },
+              {
+                key: 'delete',
+                title: t('maguire.common.delete'),
+                icon: 'lucide:trash-2',
+                tone: 'danger' as const,
+                disabled: !ctx.hasExplicitRuntime,
+              },
+            ]
+          : []),
+      ],
+      t('component.schema_page.more'),
+      (key) => {
+        if (key === 'history')
+          void openHistory(row)
+        else if (key === 'trigger')
+          void triggerNow(row)
+        else if (key === 'toggle')
+          void toggleEnabled(row)
+        else if (key === 'edit')
+          openEdit(row)
+        else if (key === 'delete')
+          void removePlan(row)
+      },
+    ),
   },
 ])
 
@@ -472,6 +514,7 @@ const executionColumns = computed<XDataTableColumn<ExecutionRow>[]>(() => [
     key: 'runId',
     title: t('maguire.runs.run_id'),
     minWidth: 136,
+    ellipsis: true,
     render: row => isActionableId(row.runId)
       ? h('button', {
           type: 'button',
@@ -484,6 +527,7 @@ const executionColumns = computed<XDataTableColumn<ExecutionRow>[]>(() => [
     key: 'replacedRunId',
     title: t('maguire.plans.replaced_run_id'),
     minWidth: 120,
+    ellipsis: true,
     render: row => isActionableId(row.replacedRunId)
       ? h('button', {
           type: 'button',
@@ -557,10 +601,20 @@ defineExpose({
 
     <XDataTable
       :columns="columns"
-      :data="plans"
+      :data="pagedPlans"
       row-key="planId"
-      :size="props.compact ? 'sm' : undefined"
       :loading="loading"
+      :pagination="plans.length > 10
+        ? {
+          page: plansPage,
+          pageSize: plansPageSize,
+          itemCount: plans.length,
+          pageSizes: [10, 20, 50],
+          compact: props.compact,
+          onUpdatePage: (next: number) => { plansPage = next },
+          onUpdatePageSize: (next: number) => { plansPageSize = next; plansPage = 1 },
+        }
+        : undefined"
     />
 
     <PlanEditorModal
@@ -572,20 +626,34 @@ defineExpose({
     />
 
     <XhDrawerRoot v-model:open="historyOpen" placement="right">
-      <XhDrawerContent class="w-4xl">
-        <XhDrawerTitle>{{ t('maguire.plans.history_title') }} · {{ historyPlan?.planId }}</XhDrawerTitle>
+      <XhDrawerContent class="mg-drawer-wide">
+        <XhDrawerHeader>
+          <XhDrawerTitle>{{ t('maguire.plans.history_title') }} · {{ historyPlan?.planId }}</XhDrawerTitle>
+        </XhDrawerHeader>
         <XhDrawerCloseTrigger />
-        <div class="xh-loading-stage" :class="{ 'is-loading': historyLoading }">
-          <div class="xh-loading-stage__veil">
-            <XhSpinner />
+        <XhDrawerBody class="mg-drawer-body">
+          <div class="mg-drawer-stack xh-loading-stage" :class="{ 'is-loading': historyLoading }">
+            <div class="xh-loading-stage__veil">
+              <XhSpinner />
+            </div>
+            <XDataTable
+              :columns="executionColumns"
+              :data="pagedExecutions"
+              row-key="fireId"
+              :pagination="executions.length > 10
+                ? {
+                  page: execPage,
+                  pageSize: execPageSize,
+                  itemCount: executions.length,
+                  pageSizes: [10, 20, 50],
+                  compact: true,
+                  onUpdatePage: (next: number) => { execPage = next },
+                  onUpdatePageSize: (next: number) => { execPageSize = next; execPage = 1 },
+                }
+                : undefined"
+            />
           </div>
-          <XDataTable
-            :columns="executionColumns"
-            :data="executions"
-            row-key="fireId"
-            size="sm"
-          />
-        </div>
+        </XhDrawerBody>
       </XhDrawerContent>
     </XhDrawerRoot>
   </div>
@@ -606,17 +674,11 @@ defineExpose({
 }
 
 .mg-state-select {
-  inline-size: 10rem;
+  inline-size: 12rem;
 }
 
 :deep(.mg-mono) {
   font-family: var(--xh-font-family-mono);
-}
-
-:deep(.mg-row-actions) {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--xh-space-1);
 }
 
 :deep(.mg-link-btn) {

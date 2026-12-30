@@ -26,6 +26,8 @@ namespace XiHan.BasicApp.Integration.Tests;
 public sealed class MaguireTests : IDisposable
 {
     private const string Admin = "maguire-admin";
+    private static readonly string[] _fxColumns = ["baseCurrency", "quoteCurrency", "rate"];
+    private static readonly string[] _fxSpiderIds = ["fx.spider"];
 
     private readonly TestDatabase _database = new();
 
@@ -655,6 +657,487 @@ public sealed class MaguireTests : IDisposable
         Assert.Equal(50.0, overview.GetProperty("apiSuccessRate24h").GetDouble());
         Assert.Equal(2, summary.GetProperty("totalCalls").GetInt32());
         Assert.Equal(50.0, summary.GetProperty("successRate").GetDouble());
+    }
+
+    [Fact]
+    public async Task Traces_Datasets_Upload_EnrichedCalls_StoredQueryPayloadScope_AndPages()
+    {
+        var uploadedMultipart = false;
+        var stub = new StubRuntimeHandler(async (req, _) =>
+        {
+            var path = req.RequestUri!.AbsolutePath;
+            var query = req.RequestUri.Query;
+
+            if (path == "/v1/runs/run-tr-1/requests" && req.Method == HttpMethod.Get)
+            {
+                return (HttpStatusCode.OK, Json(new
+                {
+                    runId = "run-tr-1",
+                    totalCount = 1,
+                    items = new[]
+                    {
+                        new
+                        {
+                            exchangeId = "ex-1",
+                            runId = "run-tr-1",
+                            taskId = "task-1",
+                            attemptEpoch = 1,
+                            hopIndex = 0,
+                            workerId = "worker-a",
+                            scheme = "https",
+                            method = "GET",
+                            url = "https://example.com/fx",
+                            originHost = "example.com",
+                            finalUrl = "https://example.com/fx",
+                            statusCode = 200,
+                            requestBytes = 0,
+                            responseContentType = "application/json",
+                            responseBytes = 42,
+                            startedAtUtc = "2026-12-30T00:00:00Z",
+                            completedAtUtc = "2026-12-30T00:00:01Z",
+                            admissionWaitMs = 5,
+                            connectHeadersMs = 40,
+                            bodyReadMs = 15,
+                            durationMs = 60,
+                        },
+                    },
+                }));
+            }
+
+            if (path == "/v1/tasks/task-1/requests" && req.Method == HttpMethod.Get)
+            {
+                return (HttpStatusCode.OK, Json(new
+                {
+                    totalCount = 1,
+                    items = new[] { new { exchangeId = "ex-1", runId = "run-tr-1", taskId = "task-1", method = "GET", url = "https://example.com/fx", statusCode = 200 } },
+                }));
+            }
+
+            if (path == "/v1/requests/ex-1" && req.Method == HttpMethod.Get)
+            {
+                return (HttpStatusCode.OK, Json(new
+                {
+                    exchangeId = "ex-1",
+                    runId = "run-tr-1",
+                    taskId = "task-1",
+                    attemptEpoch = 1,
+                    hopIndex = 0,
+                    workerId = "worker-a",
+                    workerIncarnation = "inc-1",
+                    workerHost = "node-01",
+                    workerIp = "10.0.0.1",
+                    partitionId = 3,
+                    scheme = "https",
+                    method = "GET",
+                    url = "https://example.com/fx",
+                    originHost = "example.com",
+                    finalUrl = "https://example.com/fx",
+                    remoteIp = "93.184.216.34",
+                    protocolVersion = "2.0",
+                    requestHeaders = new Dictionary<string, string> { ["Accept"] = "application/json" },
+                    requestContentType = "",
+                    requestBytes = 0,
+                    requestBody = "",
+                    requestBodyTruncated = false,
+                    statusCode = 200,
+                    responseHeaders = new Dictionary<string, string> { ["Content-Type"] = "application/json" },
+                    responseContentType = "application/json",
+                    responseBytes = 42,
+                    responseBody = "{\"rate\":7.25}",
+                    responseBodyTruncated = false,
+                    startedAtUtc = "2026-12-30T00:00:00Z",
+                    completedAtUtc = "2026-12-30T00:00:01Z",
+                    admissionWaitMs = 5,
+                    connectHeadersMs = 40,
+                    bodyReadMs = 15,
+                    durationMs = 60,
+                }));
+            }
+
+            if (path == "/v1/datasets" && req.Method == HttpMethod.Get)
+            {
+                return (HttpStatusCode.OK, Json(new
+                {
+                    database = new
+                    {
+                        engine = "PostgreSQL",
+                        databaseName = "maguire_runtime",
+                        schemaName = "datasets",
+                        serverVersion = "PostgreSQL 16.4",
+                        databaseSizeBytes = 12_582_912L,
+                        datasetsTotalSizeBytes = 98_304L,
+                        tableCount = 1,
+                        totalRowCount = 12L,
+                    },
+                    items = new[]
+                    {
+                        new
+                        {
+                            schemaId = "fx_rate_v1",
+                            tableName = "mg_ds_fx_rate_v1",
+                            spiderId = "fx.spider",
+                            packageId = "maguire.samples.fx-rates",
+                            displayName = "FX Rates",
+                            columns = _fxColumns,
+                            rowCount = 12,
+                            totalSizeBytes = 98_304L,
+                            tableSizeBytes = 32_768L,
+                            indexSizeBytes = 65_536L,
+                            columnCount = 12,
+                            latestRunId = "run-ok-2",
+                            latestCollectedAtUtc = "2026-12-30T00:01:00Z",
+                        },
+                    },
+                }));
+            }
+
+            if (path == "/v1/datasets/dictionary" && req.Method == HttpMethod.Get)
+            {
+                if (query.Contains("format=csv", StringComparison.OrdinalIgnoreCase))
+                {
+                    return (HttpStatusCode.OK, "table_name,column_name,data_type\nmg_ds_fx_rate_v1,baseCurrency,TEXT\n");
+                }
+
+                if (query.Contains("format=json", StringComparison.OrdinalIgnoreCase))
+                {
+                    return (HttpStatusCode.OK, Json(new { database = new { engine = "PostgreSQL" }, tables = Array.Empty<object>() }));
+                }
+
+                return (HttpStatusCode.OK, "# Maguire Physical Data Dictionary\n\n- `mg_ds_fx_rate_v1`\n");
+            }
+
+            if (path == "/v1/datasets/fx_rate_v1/records" && req.Method == HttpMethod.Get)
+            {
+                return (HttpStatusCode.OK, Json(new
+                {
+                    schemaId = "fx_rate_v1",
+                    tableName = "mg_ds_fx_rate_v1",
+                    spiderId = "fx.spider",
+                    columns = _fxColumns,
+                    totalCount = 1,
+                    items = new[]
+                    {
+                        new
+                        {
+                            resultId = "res-1",
+                            runId = "run-ok-2",
+                            taskId = "task-1",
+                            attemptEpoch = 1,
+                            exchangeId = "ex-1",
+                            businessKey = "USD-CNY",
+                            collectedAtUtc = "2026-12-30T00:01:00Z",
+                            payload = new { baseCurrency = "USD", quoteCurrency = "CNY", rate = 7.25 },
+                        },
+                    },
+                }));
+            }
+
+            if (path == "/v1/datasets/fx_rate_v1/export" && req.Method == HttpMethod.Get)
+            {
+                var isCsv = query.Contains("format=csv", StringComparison.OrdinalIgnoreCase);
+                return (HttpStatusCode.OK, isCsv ? "baseCurrency,quoteCurrency,rate\nUSD,CNY,7.25\n" : "{\"baseCurrency\":\"USD\",\"quoteCurrency\":\"CNY\",\"rate\":7.25}\n");
+            }
+
+            if (path == "/v1/packages/uploads" && req.Method == HttpMethod.Post)
+            {
+                uploadedMultipart = req.Content is MultipartFormDataContent;
+                return (HttpStatusCode.Created, Json(new
+                {
+                    packageId = "fx.demo",
+                    version = "2.0.0",
+                    contentHash = "abc123",
+                    spiderIds = _fxSpiderIds,
+                    entryAssembly = "Fx.Demo.dll",
+                    sdkVersion = "1.1.1",
+                    state = "Active",
+                    isDefaultActive = true,
+                }));
+            }
+
+            if (path == "/v1/runs" && req.Method == HttpMethod.Get)
+            {
+                // First run failed and empty; second run succeeded and should be preferred!
+                return (HttpStatusCode.OK, Json(new
+                {
+                    items = new[]
+                    {
+                        new { runId = "run-empty-failed", state = "Failed" },
+                        new { runId = "run-ok-2", state = "CompletedWithErrors" },
+                    },
+                }));
+            }
+
+            if (path == "/v1/runs/run-ok-2/results" && req.Method == HttpMethod.Get)
+            {
+                return (HttpStatusCode.OK, Json(new
+                {
+                    items = new[]
+                    {
+                        new { resultId = "r1", payload = new { baseCurrency = "USD", rate = 7.25 } },
+                        new { resultId = "r2", payload = new { baseCurrency = "EUR", rate = 7.9 } },
+                    },
+                }));
+            }
+
+            await Task.CompletedTask;
+            return (HttpStatusCode.NotFound, Json(new { error = "not_found" }));
+        });
+
+        await using var server = await StartAsync(configure: builder =>
+        {
+            builder.Services.AddHttpClient(MaguireRuntimeGateway.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => stub);
+        });
+
+        var admin = TestTokens.Issue("root", null, Admin);
+        Assert.Equal(HttpStatusCode.Created, (await SendAsync(server, HttpMethod.Post, "/api/mg-runtimes", Json(new
+        {
+            runtimeCode = "v2-rt",
+            name = "V2 Runtime",
+            baseUrl = "https://v2-rt.example:5080",
+            authKind = "none",
+            isEnabled = true,
+        }), admin)).Response.StatusCode);
+
+        // 1. Strong-typed traces
+        var (byRunResp, byRunBody) = await SendAsync(server, HttpMethod.Get, "/api/mg-traces:by-run?runtimeCode=v2-rt&runId=run-tr-1", null, admin);
+        Assert.True(byRunResp.StatusCode == HttpStatusCode.OK, byRunBody.ToString());
+        Assert.Equal(1, byRunBody.GetProperty("totalCount").GetInt64());
+        Assert.Equal("ex-1", byRunBody.GetProperty("items")[0].GetProperty("exchangeId").GetString());
+
+        var (byTaskResp, byTaskBody) = await SendAsync(server, HttpMethod.Get, "/api/mg-traces:by-task?runtimeCode=v2-rt&taskId=task-1", null, admin);
+        Assert.Equal(HttpStatusCode.OK, byTaskResp.StatusCode);
+        Assert.Equal("ex-1", byTaskBody.GetProperty("items")[0].GetProperty("exchangeId").GetString());
+
+        var (detailResp, detailBody) = await SendAsync(server, HttpMethod.Get, "/api/mg-traces/ex-1?runtimeCode=v2-rt", null, admin);
+        Assert.True(detailResp.StatusCode == HttpStatusCode.OK, detailBody.ToString());
+        Assert.Equal("node-01", detailBody.GetProperty("workerHost").GetString());
+        Assert.Equal("application/json", detailBody.GetProperty("requestHeaders").GetProperty("Accept").GetString());
+        Assert.Equal("{\"rate\":7.25}", detailBody.GetProperty("responseBody").GetString());
+
+        // 2. Strong-typed dataset catalog, database overview, records, export and data dictionary
+        var (dsResp, dsBody) = await SendAsync(server, HttpMethod.Get, "/api/mg-results:datasets?runtimeCode=v2-rt&spiderId=fx.spider&packageId=maguire.samples.fx-rates", null, admin);
+        Assert.True(dsResp.StatusCode == HttpStatusCode.OK, dsBody.ToString());
+        Assert.Equal("PostgreSQL", dsBody.GetProperty("database").GetProperty("engine").GetString());
+        Assert.Equal("maguire_runtime", dsBody.GetProperty("database").GetProperty("databaseName").GetString());
+        Assert.Equal(12_582_912L, dsBody.GetProperty("database").GetProperty("databaseSizeBytes").GetInt64());
+        Assert.Equal(98_304L, dsBody.GetProperty("database").GetProperty("datasetsTotalSizeBytes").GetInt64());
+        Assert.Equal("mg_ds_fx_rate_v1", dsBody.GetProperty("items")[0].GetProperty("tableName").GetString());
+        Assert.Equal("maguire.samples.fx-rates", dsBody.GetProperty("items")[0].GetProperty("packageId").GetString());
+        Assert.Equal(98_304L, dsBody.GetProperty("items")[0].GetProperty("totalSizeBytes").GetInt64());
+        Assert.Equal(32_768L, dsBody.GetProperty("items")[0].GetProperty("tableSizeBytes").GetInt64());
+        Assert.Equal(65_536L, dsBody.GetProperty("items")[0].GetProperty("indexSizeBytes").GetInt64());
+        Assert.Equal(12, dsBody.GetProperty("items")[0].GetProperty("columnCount").GetInt32());
+
+        var (dictMdResp, dictMdBody) = await SendAsync(server, HttpMethod.Get, "/api/mg-results:dataset-dictionary?runtimeCode=v2-rt&spiderId=fx.spider&format=markdown", null, admin);
+        Assert.True(dictMdResp.StatusCode == HttpStatusCode.OK, dictMdBody.ToString());
+        Assert.Equal("markdown", dictMdBody.GetProperty("format").GetString());
+        Assert.Equal("maguire-dictionary-fx.spider.md", dictMdBody.GetProperty("fileName").GetString());
+        Assert.Contains("Maguire Physical Data Dictionary", dictMdBody.GetProperty("content").GetString(), StringComparison.Ordinal);
+
+        var (dictCsvResp, dictCsvBody) = await SendAsync(server, HttpMethod.Get, "/api/mg-results:dataset-dictionary?runtimeCode=v2-rt&format=csv", null, admin);
+        Assert.True(dictCsvResp.StatusCode == HttpStatusCode.OK, dictCsvBody.ToString());
+        Assert.Contains("mg_ds_fx_rate_v1,baseCurrency,TEXT", dictCsvBody.GetProperty("content").GetString(), StringComparison.Ordinal);
+
+        var (recResp, recBody) = await SendAsync(server, HttpMethod.Get, "/api/mg-results:dataset-records?runtimeCode=v2-rt&schemaId=fx_rate_v1&latestOnly=true", null, admin);
+        Assert.True(recResp.StatusCode == HttpStatusCode.OK, recBody.ToString());
+        Assert.Equal("USD", recBody.GetProperty("items")[0].GetProperty("fields").GetProperty("baseCurrency").GetString());
+        Assert.Equal("7.25", recBody.GetProperty("items")[0].GetProperty("fields").GetProperty("rate").GetString());
+
+        var (expResp, expBody) = await SendAsync(server, HttpMethod.Get, "/api/mg-results:dataset-export?runtimeCode=v2-rt&schemaId=fx_rate_v1&format=csv", null, admin);
+        Assert.True(expResp.StatusCode == HttpStatusCode.OK, expBody.ToString());
+        Assert.Contains("USD,CNY,7.25", expBody.GetProperty("content").GetString(), StringComparison.Ordinal);
+
+        // 3. Direct multipart package upload proxy
+        var fakeSpiderBytes = Convert.ToBase64String(Encoding.UTF8.GetBytes("PK\x03\x04fake-spider"));
+        var (upResp, upBody) = await SendAsync(server, HttpMethod.Post, "/api/mg-packages:upload", Json(new
+        {
+            runtimeCode = "v2-rt",
+            fileName = "fx.demo.spider",
+            base64Content = fakeSpiderBytes,
+            activate = true,
+        }), admin);
+        Assert.True(upResp.StatusCode == HttpStatusCode.OK, upBody.ToString());
+        Assert.True(uploadedMultipart);
+        Assert.Equal("fx.demo", upBody.GetProperty("package").GetProperty("packageCode").GetString());
+        Assert.Equal("2.0.0", upBody.GetProperty("package").GetProperty("version").GetString());
+        Assert.True(upBody.GetProperty("package").GetProperty("isDefaultActive").GetBoolean());
+
+        // 4. StoredQuery picks CompletedWithErrors run over newer Failed run & filters nested payload field
+        var (_, svcBody) = await SendAsync(server, HttpMethod.Post, "/api/mg-services", Json(new
+        {
+            endpointCode = "fx.rates",
+            version = "v1",
+            displayName = "FX Rates Service",
+            mode = "StoredQuery",
+            runtimeCode = "v2-rt",
+            spiderId = "fx.spider",
+            operationName = "fx.list",
+            dataScopeJson = "{\"baseCurrency\":\"USD\"}",
+            fieldProjectionJson = "[]",
+            inputTemplateJson = "{}",
+            timeoutMs = 5000,
+            isEnabled = true,
+        }), admin);
+        var svcId = svcBody.GetProperty("id").GetString()!;
+
+        var (_, clientBody) = await SendAsync(server, HttpMethod.Post, "/api/mg-clients", Json(new { clientCode = "acme-fin", name = "Acme Finance", isActive = true }), admin);
+        var clientId = clientBody.GetProperty("id").GetString()!;
+        var (_, appBody) = await SendAsync(server, HttpMethod.Post, "/api/mg-clients:create-app", Json(new { clientId, appCode = "fx-bot", name = "FX Bot", runtimeCode = "v2-rt", targetTenantId = "t1", isActive = true }), admin);
+        var appId = appBody.GetProperty("id").GetString()!;
+        var (_, keyBody) = await SendAsync(server, HttpMethod.Post, "/api/mg-clients:create-key", Json(new { appId, name = "Key" }), admin);
+        var key = keyBody.GetProperty("plaintextKey").GetString()!;
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync(server, HttpMethod.Post, "/api/mg-clients:upsert-grant", Json(new { appId, serviceBindingId = svcId, rpmLimit = 60, dailyQuota = 100, monthlyQuota = 1000, quotaTimeZone = "UTC", billOnFailure = false, allowedTenantsJson = "[\"t1\"]", isEnabled = true }), admin)).Response.StatusCode);
+
+        var gwReq = new HttpRequestMessage(HttpMethod.Get, "/api/open/v1/fx.rates");
+        gwReq.Headers.Add(MaguireOpenGatewayEndpoints.ApiKeyHeader, key);
+        gwReq.Headers.Add(MaguireOpenGatewayEndpoints.IdempotencyKeyHeader, "fx-idem-1");
+        var (gwResp, gwBody) = await server.SendAsync(gwReq);
+        Assert.Equal(HttpStatusCode.OK, gwResp.StatusCode);
+        Assert.Equal("run-ok-2", gwBody.GetProperty("runId").GetString());
+        var filteredItems = gwBody.GetProperty("data").GetProperty("items").EnumerateArray().ToList();
+        Assert.Single(filteredItems);
+        Assert.Equal("USD", filteredItems[0].GetProperty("payload").GetProperty("baseCurrency").GetString());
+
+        // 5. Enriched human-readable joins on mg-calls.list and mg-calls.reconciliation
+        var (_, callsBody) = await SendAsync(server, HttpMethod.Post, "/api/mg-calls:list", Json(new { page = new { index = 1, size = 20 } }), admin);
+        var callRow = callsBody.GetProperty("items")[0];
+        Assert.Equal("acme-fin", callRow.GetProperty("clientCode").GetString());
+        Assert.Equal("Acme Finance", callRow.GetProperty("clientName").GetString());
+        Assert.Equal("fx-bot", callRow.GetProperty("appCode").GetString());
+        Assert.Equal("FX Bot", callRow.GetProperty("appName").GetString());
+        Assert.Equal("FX Rates Service", callRow.GetProperty("displayName").GetString());
+        Assert.Contains("run-ok-2", callRow.GetProperty("responseBodyPreview").GetString(), StringComparison.Ordinal);
+
+        var (_, reconBody) = await SendAsync(server, HttpMethod.Get, "/api/mg-calls:reconciliation", null, admin);
+        var reconRow = reconBody.GetProperty("items")[0];
+        Assert.Equal("acme-fin", reconRow.GetProperty("clientCode").GetString());
+        Assert.Equal("fx-bot", reconRow.GetProperty("appCode").GetString());
+        Assert.Equal("fx.rates", reconRow.GetProperty("endpointCode").GetString());
+        Assert.Equal("FX Rates Service", reconRow.GetProperty("serviceDisplayName").GetString());
+
+        // 6. Streamlined 4-group 13-page menu registration (Crawlab/Apify aligned: standalone Plans, Failures under Runs, Policies under Resources)
+        Assert.Equal(13, MaguirePages.All.Count);
+        Assert.Contains(MaguirePages.All, p => p.Code == "maguire.plans");
+        Assert.DoesNotContain(MaguirePages.All, p => p.Code is "maguire.packages" or "maguire.failures" or "maguire.datasources");
+        Assert.Equal(XiHan.BasicApp.Contracts.Pages.MenuDirectories.MaguireOps, MaguirePages.Deliveries.Directory);
+    }
+
+    [Fact]
+    public async Task Overview_IsTopLevel_AndListPackages_AutoSyncsRuntimeAndActivates()
+    {
+        Assert.Null(MaguirePages.Overview.Directory);
+        Assert.Equal(50, MaguirePages.Overview.Order);
+
+        var runtimeOffline = false;
+        var activatedPaths = new ConcurrentQueue<string>();
+
+        var stub = new StubRuntimeHandler(async (req, _) =>
+        {
+            await Task.CompletedTask;
+            var path = req.RequestUri!.AbsolutePath;
+            if (runtimeOffline)
+            {
+                return (HttpStatusCode.InternalServerError, Json(new { error = "runtime_down" }));
+            }
+
+            if (path == "/v1/spiders" && req.Method == HttpMethod.Get)
+            {
+                return (HttpStatusCode.OK, Json(new
+                {
+                    items = new[]
+                    {
+                        new
+                        {
+                            packageId = "fx.demo",
+                            version = "1.0.0",
+                            contentHash = "hash-100",
+                            sdkVersion = "1.1.0",
+                            spiderIds = _fxSpiderIds,
+                            state = "Active",
+                            isDefaultActive = true,
+                        },
+                        new
+                        {
+                            packageId = "fx.demo",
+                            version = "1.0.1",
+                            contentHash = "hash-101",
+                            sdkVersion = "1.1.1",
+                            spiderIds = _fxSpiderIds,
+                            state = "Loaded",
+                            isDefaultActive = false,
+                        },
+                    },
+                }));
+            }
+
+            if (path == "/v1/spiders/fx.demo/versions/1.0.1/activate" && req.Method == HttpMethod.Post)
+            {
+                activatedPaths.Enqueue(path);
+                return (HttpStatusCode.OK, Json(new
+                {
+                    operationId = "op-activate-101",
+                    status = "Completed",
+                    packageId = "fx.demo",
+                    version = "1.0.1",
+                    contentHash = "hash-101",
+                    state = "Active",
+                    isDefaultActive = true,
+                }));
+            }
+
+            return (HttpStatusCode.NotFound, Json(new { error = "not_found" }));
+        });
+
+        await using var server = await StartAsync(configure: builder =>
+        {
+            builder.Services.AddHttpClient(MaguireRuntimeGateway.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => stub);
+        });
+
+        var admin = TestTokens.Issue("root", null, Admin);
+        Assert.Equal(HttpStatusCode.Created, (await SendAsync(server, HttpMethod.Post, "/api/mg-runtimes", Json(new
+        {
+            runtimeCode = "sync-rt",
+            name = "Sync Runtime",
+            baseUrl = "https://sync-rt.example:5080",
+            authKind = "none",
+            isEnabled = true,
+        }), admin)).Response.StatusCode);
+
+        // Listing packages auto-syncs runtime-discovered versions into mg_spider_package
+        var (listResp, listBody) = await SendAsync(server, HttpMethod.Post, "/api/mg-packages:list", Json(new
+        {
+            page = new { index = 1, size = 20 },
+            filters = new[] { new { field = "runtimeCode", @operator = "eq", value = "sync-rt" } },
+        }), admin);
+        Assert.True(listResp.StatusCode == HttpStatusCode.OK, listBody.ToString());
+        var items = listBody.GetProperty("items").EnumerateArray().ToList();
+        Assert.Equal(2, items.Count);
+
+        var pkg101 = items.Single(i => i.GetProperty("version").GetString() == "1.0.1");
+        var pkg101Id = pkg101.GetProperty("id").GetString()!;
+        Assert.Equal("loaded", pkg101.GetProperty("lifecycleState").GetString());
+        Assert.False(pkg101.GetProperty("isDefaultActive").GetBoolean());
+
+        // Activating the runtime-discovered package succeeds against /v1/spiders/{packageCode}/versions/{version}/activate
+        var (actResp, actBody) = await SendAsync(server, HttpMethod.Post, $"/api/mg-packages/{pkg101Id}:activate", Json(new
+        {
+            id = pkg101Id,
+            syncRuntime = true,
+        }), admin);
+        Assert.True(actResp.StatusCode == HttpStatusCode.OK, actBody.ToString());
+        Assert.Equal("active", actBody.GetProperty("package").GetProperty("lifecycleState").GetString());
+        Assert.True(actBody.GetProperty("package").GetProperty("isDefaultActive").GetBoolean());
+        Assert.Contains("/v1/spiders/fx.demo/versions/1.0.1/activate", activatedPaths);
+
+        // When runtime is unavailable, listing packages gracefully returns local rows without failing
+        runtimeOffline = true;
+        var (offlineResp, offlineBody) = await SendAsync(server, HttpMethod.Post, "/api/mg-packages:list", Json(new
+        {
+            page = new { index = 1, size = 20 },
+            filters = new[] { new { field = "runtimeCode", @operator = "eq", value = "sync-rt" } },
+        }), admin);
+        Assert.True(offlineResp.StatusCode == HttpStatusCode.OK, offlineBody.ToString());
+        Assert.Equal(2, offlineBody.GetProperty("items").GetArrayLength());
     }
 
     private static async Task SetRuntimeHealthAsync(BasicAppTestServer server, Guid runtimeId, string state)

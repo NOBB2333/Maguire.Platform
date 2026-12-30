@@ -420,3 +420,10 @@ appsettings.Production.json
 
 # macOS Finder 元数据
 .DS_Store
+
+# Maguire 本地运行域解包目录：仅保留 3 个通用示例包，忽略外部上传的业务爬虫包
+/samples/host-packages/*
+!/samples/host-packages/.publish.lock
+!/samples/host-packages/maguire.samples.fx-rates/
+!/samples/host-packages/maguire.samples.gold-quote/
+!/samples/host-packages/maguire.samples.weather/

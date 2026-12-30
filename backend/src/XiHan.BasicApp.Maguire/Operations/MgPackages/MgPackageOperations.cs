@@ -3,10 +3,12 @@
 
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
 using SqlSugar;
 using XiHan.BasicApp.Contracts.Paging;
 using XiHan.BasicApp.Maguire.Domain.Entities;
 using XiHan.BasicApp.Maguire.Infrastructure;
+using XiHan.BasicApp.Runtime.Persistence;
 using XiHan.BasicApp.Runtime.Queries;
 using XiHan.Framework.Kernel.Operations;
 using XiHan.Framework.Persistence.Abstractions.Identifiers;
@@ -17,11 +19,16 @@ using XiHan.Framework.Primitives;
 namespace XiHan.BasicApp.Maguire.Operations.MgPackages;
 
 /// <summary>
-/// 分页查询已登记的爬虫包版本列表
+/// 分页查询已登记的爬虫包版本列表（查询前自动从启用运行时同步 /v1/spiders）
 /// </summary>
 /// <param name="unitOfWork">SqlSugar 工作单元</param>
+/// <param name="gateway">运行时网关</param>
+/// <param name="scopes">作用域工厂（用于在只读 list 管道外提交同步写入）</param>
 [Operation(Id, Stability = Stability.Preview, Expose = Expose.Http, Permission = MaguirePermissions.PackagesRead)]
-public sealed class ListMgPackages(SqlSugarUnitOfWork unitOfWork) : IOperation<PageRequest, PageResult<MgSpiderPackageResponse>>
+public sealed class ListMgPackages(
+    SqlSugarUnitOfWork unitOfWork,
+    MaguireRuntimeGateway gateway,
+    IServiceScopeFactory scopes) : IOperation<PageRequest, PageResult<MgSpiderPackageResponse>>
 {
     /// <summary>
     /// 操作 ID
@@ -33,7 +40,9 @@ public sealed class ListMgPackages(SqlSugarUnitOfWork unitOfWork) : IOperation<P
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(context);
+        var ct = context.CancellationToken;
 
+        string? runtimeCodeFilter = null;
         var query = (await TenantScopedQuery.ForAsync<MgSpiderPackage>(unitOfWork.ConnectionFor(typeof(MgSpiderPackage)), context).ConfigureAwait(false)).OwnedByCurrentTenantOrPlatform(context);
         if (!string.IsNullOrWhiteSpace(request.Keyword))
         {
@@ -44,6 +53,11 @@ public sealed class ListMgPackages(SqlSugarUnitOfWork unitOfWork) : IOperation<P
         foreach (var filter in request.Filters)
         {
             var value = filter.Value ?? string.Empty;
+            if (filter.Field == "runtimeCode" && filter.Operator == "eq")
+            {
+                runtimeCodeFilter = value;
+            }
+
             var filtered = (filter.Field, filter.Operator) switch
             {
                 ("runtimeCode", "eq") => Result.Success(query.Where(p => p.RuntimeCode == value)),
@@ -58,10 +72,229 @@ public sealed class ListMgPackages(SqlSugarUnitOfWork unitOfWork) : IOperation<P
             }
         }
 
+        await SyncRuntimePackagesAsync(runtimeCodeFilter, MaguireOwnership.OwnerOf(context), ct).ConfigureAwait(false);
+
         query = query.OrderBy(p => p.CreatedAt, OrderByType.Desc);
         var total = new RefAsync<int>();
-        var rows = await query.ToStablePageAsync(request.Page, total, context.CancellationToken).ConfigureAwait(false);
+        var rows = await query.ToStablePageAsync(request.Page, total, ct).ConfigureAwait(false);
         return new PageResult<MgSpiderPackageResponse>(rows.Select(MgSpiderPackageResponse.From).ToList(), total.Value, request.Page);
+    }
+
+    /// <summary>
+    /// 从目标运行时拉取 <c>/v1/spiders</c> 并按 (runtimeCode, packageCode, version) 幂等同步至本地台账；
+    /// 运行时不可达或返回异常时静默跳过，避免影响本地台账查询
+    /// </summary>
+    private async Task SyncRuntimePackagesAsync(
+        string? runtimeCodeFilter,
+        string ownerTenantId,
+        CancellationToken cancellationToken)
+    {
+        IReadOnlyList<MgRuntimeConnection> runtimes;
+        try
+        {
+            runtimes = await gateway.ListEnabledRuntimesAsync(runtimeCodeFilter, cancellationToken, ownerTenantId).ConfigureAwait(false);
+        }
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            return;
+        }
+
+        foreach (var runtime in runtimes)
+        {
+            try
+            {
+                var resp = await gateway.GetAsync(runtime, "/v1/spiders", cancellationToken).ConfigureAwait(false);
+                if (!resp.IsSuccess || resp.Payload is not { } payload || !TryExtractItemsArray(payload, out var items))
+                {
+                    continue;
+                }
+
+                var existingRows = await unitOfWork.ConnectionFor(typeof(MgSpiderPackage))
+                    .Queryable<MgSpiderPackage>()
+                    .Where(p => p.RuntimeCode == runtime.RuntimeCode)
+                    .ToListAsync(cancellationToken)
+                    .ConfigureAwait(false);
+
+                var existingByKey = new Dictionary<(string PackageCode, string Version), MgSpiderPackage>();
+                foreach (var row in existingRows)
+                {
+                    existingByKey.TryAdd((row.PackageCode, row.Version), row);
+                }
+
+                var toInsert = new List<MgSpiderPackage>();
+                var toUpdate = new List<MgSpiderPackage>();
+                var seenKeys = new HashSet<(string PackageCode, string Version)>();
+
+                foreach (var item in items.EnumerateArray())
+                {
+                    if (item.ValueKind != JsonValueKind.Object)
+                    {
+                        continue;
+                    }
+
+                    var packageCode = MaguireJsonHelpers.ReadString(item, "packageId", "packageCode")?.Trim();
+                    var version = MaguireJsonHelpers.ReadString(item, "version")?.Trim();
+                    if (string.IsNullOrWhiteSpace(packageCode) || string.IsNullOrWhiteSpace(version))
+                    {
+                        continue;
+                    }
+
+                    var key = (packageCode, version);
+                    if (!seenKeys.Add(key))
+                    {
+                        continue;
+                    }
+
+                    var remoteState = MaguireJsonHelpers.ReadString(item, "state")?.Trim().ToLowerInvariant();
+                    var isDefaultActive = MaguireJsonHelpers.ReadBool(item, "isDefaultActive");
+                    var contentHash = MaguireJsonHelpers.ReadString(item, "contentHash", "sha256")?.Trim();
+                    var entryAssembly = MaguireJsonHelpers.ReadString(item, "entryAssembly")?.Trim();
+                    var sdkVersion = MaguireJsonHelpers.ReadString(item, "sdkVersion")?.Trim();
+                    var spiderIdsJson = TryReadSpiderIdsArrayJson(item);
+
+                    if (existingByKey.TryGetValue(key, out var existing))
+                    {
+                        if (existing.IsDeleted || !string.Equals(existing.OwnerTenantId, runtime.OwnerTenantId, StringComparison.Ordinal))
+                        {
+                            continue;
+                        }
+
+                        var changed = false;
+                        if (!string.IsNullOrWhiteSpace(remoteState) && !string.Equals(existing.LifecycleState, remoteState, StringComparison.Ordinal))
+                        {
+                            existing.LifecycleState = remoteState;
+                            changed = true;
+                        }
+
+                        if (isDefaultActive is { } active && existing.IsDefaultActive != active)
+                        {
+                            existing.IsDefaultActive = active;
+                            changed = true;
+                        }
+
+                        if (!string.IsNullOrWhiteSpace(contentHash) && !string.Equals(existing.ContentHash, contentHash, StringComparison.Ordinal))
+                        {
+                            existing.ContentHash = contentHash;
+                            changed = true;
+                        }
+
+                        if (!string.IsNullOrWhiteSpace(entryAssembly) && !string.Equals(existing.EntryAssembly, entryAssembly, StringComparison.Ordinal))
+                        {
+                            existing.EntryAssembly = entryAssembly;
+                            changed = true;
+                        }
+
+                        if (!string.IsNullOrWhiteSpace(sdkVersion) && !string.Equals(existing.SdkVersion, sdkVersion, StringComparison.Ordinal))
+                        {
+                            existing.SdkVersion = sdkVersion;
+                            changed = true;
+                        }
+
+                        if (spiderIdsJson is not null && !string.Equals(existing.SpiderIdsJson, spiderIdsJson, StringComparison.Ordinal))
+                        {
+                            existing.SpiderIdsJson = spiderIdsJson;
+                            changed = true;
+                        }
+
+                        if (changed)
+                        {
+                            toUpdate.Add(existing);
+                        }
+
+                        continue;
+                    }
+
+                    toInsert.Add(new MgSpiderPackage
+                    {
+                        OwnerTenantId = runtime.OwnerTenantId,
+                        RuntimeCode = runtime.RuntimeCode,
+                        PackageCode = packageCode,
+                        Version = version,
+                        ContentHash = contentHash ?? string.Empty,
+                        SpiderIdsJson = spiderIdsJson ?? "[]",
+                        EntryAssembly = string.IsNullOrWhiteSpace(entryAssembly) ? $"{packageCode}.dll" : entryAssembly,
+                        SdkVersion = sdkVersion ?? string.Empty,
+                        LifecycleState = string.IsNullOrWhiteSpace(remoteState)
+                            ? isDefaultActive == true ? "active" : "registered"
+                            : remoteState,
+                        IsDefaultActive = isDefaultActive ?? false,
+                    });
+                }
+
+                if (toInsert.Count == 0 && toUpdate.Count == 0)
+                {
+                    continue;
+                }
+
+                // mg-packages.list 的外层工作单元是只读的；在独立作用域内提交同步写入，无变更时不开写事务
+                await StoreScope.WriteAsync(scopes, async (services, token) =>
+                {
+                    var repo = services.GetRequiredService<IRepository<MgSpiderPackage, Guid>>();
+                    var idGen = services.GetRequiredService<IIdGenerator<Guid>>();
+                    foreach (var entity in toInsert)
+                    {
+                        entity.Id = idGen.NewId();
+                        var added = await repo.AddAsync(entity, token).ConfigureAwait(false);
+                        if (added.IsFailure)
+                        {
+                            return added.Error!;
+                        }
+                    }
+
+                    foreach (var entity in toUpdate)
+                    {
+                        var updated = await repo.UpdateAsync(entity, token).ConfigureAwait(false);
+                        if (updated.IsFailure)
+                        {
+                            return updated.Error!;
+                        }
+                    }
+
+                    return Result.Success();
+                }, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception) when (!cancellationToken.IsCancellationRequested)
+            {
+                // 运行时不可达或返回异常时忽略同步，保留本地台账查询结果
+            }
+        }
+    }
+
+    private static bool TryExtractItemsArray(JsonElement payload, out JsonElement items)
+    {
+        if (payload.ValueKind == JsonValueKind.Array)
+        {
+            items = payload;
+            return true;
+        }
+
+        if (payload.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var prop in payload.EnumerateObject())
+            {
+                if (string.Equals(prop.Name, "items", StringComparison.OrdinalIgnoreCase) && prop.Value.ValueKind == JsonValueKind.Array)
+                {
+                    items = prop.Value;
+                    return true;
+                }
+            }
+        }
+
+        items = default;
+        return false;
+    }
+
+    private static string? TryReadSpiderIdsArrayJson(JsonElement item)
+    {
+        foreach (var prop in item.EnumerateObject())
+        {
+            if (string.Equals(prop.Name, "spiderIds", StringComparison.OrdinalIgnoreCase) && prop.Value.ValueKind == JsonValueKind.Array)
+            {
+                return prop.Value.GetRawText();
+            }
+        }
+
+        return null;
     }
 }
 
@@ -440,5 +673,181 @@ public sealed class UnloadMgPackage(
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(context);
         return await DrainMgPackage.TransitionPackageAsync(repository, gateway, request, "unloaded", "unload", clearDefault: true, context).ConfigureAwait(false);
+    }
+}
+
+/// <summary>
+/// 代理上传爬虫包制品至目标运行时
+/// </summary>
+/// <param name="repository">爬虫包仓储</param>
+/// <param name="unitOfWork">SqlSugar 工作单元</param>
+/// <param name="gateway">运行时网关</param>
+/// <param name="ids">主键生成器</param>
+[Operation(Id, Stability = Stability.Preview, Expose = Expose.Http, Permission = MaguirePermissions.PackagesManage)]
+public sealed class UploadMgPackage(
+    IRepository<MgSpiderPackage, Guid> repository,
+    SqlSugarUnitOfWork unitOfWork,
+    MaguireRuntimeGateway gateway,
+    IIdGenerator<Guid> ids) : IOperation<UploadMgPackageRequest, MgPackageActionResponse>
+{
+    /// <summary>
+    /// 操作 ID
+    /// </summary>
+    public const string Id = "mg-packages.upload";
+
+    private const int MaxDecodedBytes = 64 * 1024 * 1024;
+
+    /// <inheritdoc />
+    public async ValueTask<Result<MgPackageActionResponse>> HandleAsync(UploadMgPackageRequest request, InvocationContext context)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(context);
+        var ct = context.CancellationToken;
+
+        byte[] content;
+        try
+        {
+            var raw = request.Base64Content.Trim();
+            var commaIndex = raw.IndexOf(',', StringComparison.Ordinal);
+            if (raw.StartsWith("data:", StringComparison.OrdinalIgnoreCase) && commaIndex >= 0)
+            {
+                raw = raw[(commaIndex + 1)..];
+            }
+
+            content = Convert.FromBase64String(raw);
+        }
+        catch (FormatException)
+        {
+            return Error.Validation(MaguireErrors.ArgumentInvalid, MaguireMessages.ArgumentInvalid, MessageArguments.Of(("field", "base64Content")));
+        }
+
+        if (content.Length == 0 || content.Length > MaxDecodedBytes)
+        {
+            return Error.Validation(MaguireErrors.ArgumentInvalid, MaguireMessages.ArgumentInvalid, MessageArguments.Of(("field", "base64Content")));
+        }
+
+        var runtimeCode = request.RuntimeCode.Trim();
+        var fileName = Path.GetFileName(request.FileName.Trim());
+        if (string.IsNullOrWhiteSpace(fileName))
+        {
+            fileName = "package.spider";
+        }
+
+        var uploadPath = $"/v1/packages/uploads?activate={(request.Activate ? "true" : "false")}";
+        var owner = MaguireOwnership.OwnerOf(context);
+        var uploaded = await gateway.UploadMultipartAsync(runtimeCode, uploadPath, "file", fileName, content, ct, owner).ConfigureAwait(false);
+        if (!uploaded.TryGetValue(out var resp))
+        {
+            return uploaded.Error!;
+        }
+
+        var payload = resp.Payload;
+        var packageCode = MaguireJsonHelpers.ReadString(payload, "packageId", "packageCode", "spiderId")
+            ?? Path.GetFileNameWithoutExtension(fileName);
+        var version = MaguireJsonHelpers.ReadString(payload, "version") ?? "0.0.0";
+        var contentHash = MaguireJsonHelpers.ReadString(payload, "contentHash", "sha256")
+            ?? Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(content));
+        var entryAssembly = MaguireJsonHelpers.ReadString(payload, "entryAssembly") ?? $"{packageCode}.dll";
+        var sdkVersion = MaguireJsonHelpers.ReadString(payload, "sdkVersion") ?? "1.0.0";
+        var remoteState = MaguireJsonHelpers.ReadString(payload, "state")?.ToLowerInvariant()
+            ?? (request.Activate ? "active" : "registered");
+        var isDefaultActive = MaguireJsonHelpers.ReadBool(payload, "isDefaultActive") ?? request.Activate;
+        var spiderIdsJson = ExtractSpiderIdsJson(payload, packageCode);
+
+        var existing = await unitOfWork.ConnectionFor(typeof(MgSpiderPackage))
+            .Queryable<MgSpiderPackage>()
+            .Where(p => !p.IsDeleted && p.OwnerTenantId == owner && p.RuntimeCode == runtimeCode && p.PackageCode == packageCode && p.Version == version)
+            .FirstAsync(ct)
+            .ConfigureAwait(false);
+
+        MgSpiderPackage entity;
+        if (existing is not null)
+        {
+            existing.ContentHash = contentHash;
+            existing.SpiderIdsJson = spiderIdsJson;
+            existing.EntryAssembly = entryAssembly;
+            existing.SdkVersion = sdkVersion;
+            existing.LifecycleState = remoteState;
+            existing.IsDefaultActive = isDefaultActive;
+            existing.ArtifactPath = fileName;
+            var updated = await repository.UpdateAsync(existing, ct).ConfigureAwait(false);
+            if (updated.IsFailure)
+            {
+                return updated.Error!;
+            }
+
+            entity = existing;
+        }
+        else
+        {
+            entity = new MgSpiderPackage
+            {
+                Id = ids.NewId(),
+                OwnerTenantId = owner,
+                RuntimeCode = runtimeCode,
+                PackageCode = packageCode,
+                Version = version,
+                ContentHash = contentHash,
+                SpiderIdsJson = spiderIdsJson,
+                EntryAssembly = entryAssembly,
+                SdkVersion = sdkVersion,
+                LifecycleState = remoteState,
+                IsDefaultActive = isDefaultActive,
+                ArtifactPath = fileName,
+            };
+            var added = await repository.AddAsync(entity, ct).ConfigureAwait(false);
+            if (added.IsFailure)
+            {
+                return added.Error!;
+            }
+        }
+
+        // 若新上传版本已成为默认激活版，清理同运行时同包下其它版本的默认激活标记
+        if (isDefaultActive)
+        {
+            var others = await unitOfWork.ConnectionFor(typeof(MgSpiderPackage))
+                .Queryable<MgSpiderPackage>()
+                .Where(p => !p.IsDeleted && p.OwnerTenantId == owner && p.RuntimeCode == runtimeCode && p.PackageCode == packageCode && p.Id != entity.Id && p.IsDefaultActive)
+                .ToListAsync(ct)
+                .ConfigureAwait(false);
+            foreach (var other in others)
+            {
+                other.IsDefaultActive = false;
+                var res = await repository.UpdateAsync(other, ct).ConfigureAwait(false);
+                if (res.IsFailure)
+                {
+                    return res.Error!;
+                }
+            }
+        }
+
+        return new MgPackageActionResponse(MgSpiderPackageResponse.From(entity), resp.Coverage, payload, null);
+    }
+
+    /// <summary>
+    /// 从上传回执中提取爬虫标识数组 JSON
+    /// </summary>
+    /// <param name="payload">运行时上传回执 JSON</param>
+    /// <param name="fallbackPackageCode">回退包标识</param>
+    /// <returns>爬虫标识 JSON 数组字符串</returns>
+    private static string ExtractSpiderIdsJson(JsonElement? payload, string fallbackPackageCode)
+    {
+        if (payload is { ValueKind: JsonValueKind.Object } root)
+        {
+            foreach (var prop in root.EnumerateObject())
+            {
+                if (string.Equals(prop.Name, "spiderIds", StringComparison.OrdinalIgnoreCase) && prop.Value.ValueKind == JsonValueKind.Array)
+                {
+                    return prop.Value.GetRawText();
+                }
+            }
+
+            if (MaguireJsonHelpers.ReadString(root, "spiderId") is { Length: > 0 } singleId)
+            {
+                return new JsonArray(singleId).ToJsonString();
+            }
+        }
+
+        return new JsonArray(fallbackPackageCode).ToJsonString();
     }
 }

@@ -28,6 +28,12 @@ namespace XiHan.BasicApp.Maguire.Operations.MgCalls;
 /// <param name="ErrorCode">失败错误码</param>
 /// <param name="OccurredAtUtc">发生时间</param>
 /// <param name="CompletedAtUtc">完成时间</param>
+/// <param name="ClientCode">客户编码</param>
+/// <param name="ClientName">客户名称</param>
+/// <param name="AppCode">应用编码</param>
+/// <param name="AppName">应用名称</param>
+/// <param name="DisplayName">服务显示名称</param>
+/// <param name="ResponseBodyPreview">响应体预览（前 8 KiB）</param>
 public sealed record MgApiCallLogResponse(
     Guid Id,
     string RequestId,
@@ -46,16 +52,43 @@ public sealed record MgApiCallLogResponse(
     string StageTimingsJson,
     string? ErrorCode,
     DateTimeOffset OccurredAtUtc,
-    DateTimeOffset? CompletedAtUtc)
+    DateTimeOffset? CompletedAtUtc,
+    string? ClientCode = null,
+    string? ClientName = null,
+    string? AppCode = null,
+    string? AppName = null,
+    string? DisplayName = null,
+    string? ResponseBodyPreview = null)
 {
+    /// <summary>
+    /// 响应体预览最大字符数（8 KiB）
+    /// </summary>
+    public const int MaxResponsePreviewLength = 8192;
+
     /// <summary>
     /// 从实体投影调用日志响应
     /// </summary>
     /// <param name="entity">调用日志实体</param>
+    /// <param name="clientCode">客户编码</param>
+    /// <param name="clientName">客户名称</param>
+    /// <param name="appCode">应用编码</param>
+    /// <param name="appName">应用名称</param>
+    /// <param name="displayName">服务显示名称</param>
     /// <returns>调用日志响应</returns>
-    public static MgApiCallLogResponse From(MgApiCallLog entity)
+    public static MgApiCallLogResponse From(
+        MgApiCallLog entity,
+        string? clientCode = null,
+        string? clientName = null,
+        string? appCode = null,
+        string? appName = null,
+        string? displayName = null)
     {
         ArgumentNullException.ThrowIfNull(entity);
+        var preview = string.IsNullOrEmpty(entity.ResponseBodyJson)
+            ? null
+            : entity.ResponseBodyJson.Length <= MaxResponsePreviewLength
+                ? entity.ResponseBodyJson
+                : entity.ResponseBodyJson[..MaxResponsePreviewLength];
         return new MgApiCallLogResponse(
             entity.Id,
             entity.RequestId,
@@ -74,7 +107,13 @@ public sealed record MgApiCallLogResponse(
             entity.StageTimingsJson,
             entity.ErrorCode,
             entity.OccurredAtUtc,
-            entity.CompletedAtUtc);
+            entity.CompletedAtUtc,
+            clientCode,
+            clientName,
+            appCode,
+            appName,
+            displayName,
+            preview);
     }
 }
 
@@ -190,6 +229,12 @@ public sealed record MgQuotaReconciliationRequest(
 /// <param name="TotalRefunded">累计退款</param>
 /// <param name="Discrepancy">差异量（UsageTotal - LedgerNetTotal）</param>
 /// <param name="IsBalanced">是否账实相符</param>
+/// <param name="ClientCode">客户编码</param>
+/// <param name="ClientName">客户名称</param>
+/// <param name="AppCode">应用编码</param>
+/// <param name="AppName">应用名称</param>
+/// <param name="EndpointCode">服务端点编码</param>
+/// <param name="ServiceDisplayName">服务显示名称</param>
 public sealed record MgQuotaReconciliationItem(
     Guid GrantId,
     Guid AppId,
@@ -201,7 +246,13 @@ public sealed record MgQuotaReconciliationItem(
     long TotalCharged,
     long TotalRefunded,
     long Discrepancy,
-    bool IsBalanced);
+    bool IsBalanced,
+    string? ClientCode = null,
+    string? ClientName = null,
+    string? AppCode = null,
+    string? AppName = null,
+    string? EndpointCode = null,
+    string? ServiceDisplayName = null);
 
 /// <summary>
 /// 原子配额用量与流水对账响应

@@ -7418,6 +7418,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/mg-packages:upload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 爬虫包管理 - 上传制品
+         * @description 需要权限 maguire.mg-packages.manage（管理爬虫包管理）。
+         */
+        post: operations["mg-packages.upload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/mg-plans": {
         parameters: {
             query?: never;
@@ -7582,6 +7602,83 @@ export interface paths {
          * @description 需要权限 maguire.mg-results.read（查看采集结果）。
          */
         get: operations["mg-results.assets"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mg-results:dataset-dictionary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description 需要权限 maguire.mg-results.read（查看采集结果）。 */
+        get: operations["mg-results.dataset-dictionary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mg-results:dataset-export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 采集结果 - 导出数据集
+         * @description 需要权限 maguire.mg-results.read（查看采集结果）。
+         */
+        get: operations["mg-results.dataset-export"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mg-results:dataset-records": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 采集结果 - 数据集记录
+         * @description 需要权限 maguire.mg-results.read（查看采集结果）。
+         */
+        get: operations["mg-results.dataset-records"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mg-results:datasets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 采集结果 - 数据集目录
+         * @description 需要权限 maguire.mg-results.read（查看采集结果）。
+         */
+        get: operations["mg-results.datasets"];
         put?: never;
         post?: never;
         delete?: never;
@@ -7954,6 +8051,66 @@ export interface paths {
          * @description 需要权限 maguire.mg-spiders.read（查看爬虫目录）。
          */
         get: operations["mg-spiders.operations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mg-traces/{exchangeId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 抓包追踪 - 获取详情
+         * @description 需要权限 maguire.mg-traces.read（查看抓包追踪）。
+         */
+        get: operations["mg-traces.get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mg-traces:by-run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 抓包追踪 - 按运行查询
+         * @description 需要权限 maguire.mg-traces.read（查看抓包追踪）。
+         */
+        get: operations["mg-traces.by-run"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mg-traces:by-task": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 抓包追踪 - 按任务查询
+         * @description 需要权限 maguire.mg-traces.read（查看抓包追踪）。
+         */
+        get: operations["mg-traces.by-task"];
         put?: never;
         post?: never;
         delete?: never;
@@ -19283,6 +19440,18 @@ export interface components {
              * @description 完成时间
              */
             completedAtUtc?: string | null;
+            /** @description 客户编码 */
+            clientCode?: string | null;
+            /** @description 客户名称 */
+            clientName?: string | null;
+            /** @description 应用编码 */
+            appCode?: string | null;
+            /** @description 应用名称 */
+            appName?: string | null;
+            /** @description 服务显示名称 */
+            displayName?: string | null;
+            /** @description 响应体预览（前 8 KiB） */
+            responseBodyPreview?: string | null;
         };
         /** @description 开放服务客户响应 */
         MgApiClientResponse: {
@@ -19500,6 +19669,197 @@ export interface components {
              */
             modifiedAt?: string | null;
         };
+        /** @description 数据集物理数据库概览与存储统计 */
+        MgDatasetDatabaseInfoDto: {
+            /** @description 数据库引擎名称 */
+            engine: string;
+            /** @description 数据库名称 */
+            databaseName: string;
+            /** @description 数据集 Schema 名称 */
+            schemaName: string;
+            /** @description 可选服务端版本信息 */
+            serverVersion?: string | null;
+            /**
+             * Format: int64
+             * @description 数据库总占用字节数
+             */
+            databaseSizeBytes: number;
+            /**
+             * Format: int64
+             * @description 数据集表合计占用字节数
+             */
+            datasetsTotalSizeBytes: number;
+            /**
+             * Format: int32
+             * @description 数据集物理表数量
+             */
+            tableCount: number;
+            /**
+             * Format: int64
+             * @description 数据集表累计总行数
+             */
+            totalRowCount: number;
+        };
+        /** @description 数据集单条强类型记录 */
+        MgDatasetRecordItem: {
+            /** @description 结果记录标识 */
+            resultId: string;
+            /** @description 所属运行标识 */
+            runId?: string | null;
+            /** @description 所属任务标识 */
+            taskId?: string | null;
+            /**
+             * Format: int32
+             * @description 尝试代次
+             */
+            attemptEpoch?: number | null;
+            /** @description 关联抓包标识 */
+            exchangeId?: string | null;
+            /** @description 业务键 */
+            businessKey?: string | null;
+            /**
+             * Format: date-time
+             * @description 采集时间（UTC）
+             */
+            collectedAtUtc?: string | null;
+            /** @description 扁平化字段字典 */
+            fields: {
+                [key: string]: string | null;
+            };
+            /** @description 原始载荷 JSON 文本 */
+            rawPayloadJson: string;
+        };
+        /** @description 采集数据集摘要信息 */
+        MgDatasetSummaryDto: {
+            /** @description 数据集 Schema 标识 */
+            schemaId: string;
+            /** @description 物理表名 */
+            tableName: string;
+            /** @description 所属爬虫标识 */
+            spiderId?: string | null;
+            /** @description 显示名称 */
+            displayName?: string | null;
+            /** @description 字段列名列表 */
+            columns: string[];
+            /**
+             * Format: int64
+             * @description 累计记录数
+             */
+            rowCount: number;
+            /** @description 最近运行标识 */
+            latestRunId?: string | null;
+            /**
+             * Format: date-time
+             * @description 最近采集时间（UTC）
+             */
+            latestCollectedAtUtc?: string | null;
+            /** @description 所属制品包标识 */
+            packageId?: string | null;
+            /**
+             * Format: int64
+             * @description 表与索引总占用字节数
+             */
+            totalSizeBytes?: number;
+            /**
+             * Format: int64
+             * @description 数据表本体占用字节数
+             */
+            tableSizeBytes?: number;
+            /**
+             * Format: int64
+             * @description 索引占用字节数
+             */
+            indexSizeBytes?: number;
+            /**
+             * Format: int32
+             * @description 物理表列数量
+             */
+            columnCount?: number;
+        };
+        /** @description HTTP 请求响应抓包摘要条目 */
+        MgHttpExchangeSummaryDto: {
+            /** @description 交互唯一标识 */
+            exchangeId: string;
+            /** @description 所属运行标识 */
+            runId?: string | null;
+            /** @description 所属任务标识 */
+            taskId?: string | null;
+            /**
+             * Format: int32
+             * @description 尝试代次
+             */
+            attemptEpoch?: number | null;
+            /**
+             * Format: int32
+             * @description 重定向跳序号
+             */
+            hopIndex?: number | null;
+            /** @description 执行节点标识 */
+            workerId?: string | null;
+            /** @description 协议方案 */
+            scheme?: string | null;
+            /** @description HTTP 方法 */
+            method: string;
+            /** @description 请求地址 */
+            url: string;
+            /** @description 源主机名 */
+            originHost?: string | null;
+            /** @description 重定向后的最终地址 */
+            finalUrl?: string | null;
+            /**
+             * Format: int32
+             * @description HTTP 响应状态码
+             */
+            statusCode?: number | null;
+            /** @description 请求内容类型 */
+            requestContentType?: string | null;
+            /**
+             * Format: int64
+             * @description 请求字节数
+             */
+            requestBytes?: number | null;
+            /** @description 响应内容类型 */
+            responseContentType?: string | null;
+            /**
+             * Format: int64
+             * @description 响应字节数
+             */
+            responseBytes?: number | null;
+            /**
+             * Format: date-time
+             * @description 开始时间（UTC）
+             */
+            startedAtUtc?: string | null;
+            /**
+             * Format: date-time
+             * @description 完成时间（UTC）
+             */
+            completedAtUtc?: string | null;
+            /**
+             * Format: int64
+             * @description 准入等待毫秒
+             */
+            admissionWaitMs?: number | null;
+            /**
+             * Format: int64
+             * @description 连接与响应头耗时毫秒
+             */
+            connectHeadersMs?: number | null;
+            /**
+             * Format: int64
+             * @description 响应体读取耗时毫秒
+             */
+            bodyReadMs?: number | null;
+            /**
+             * Format: int64
+             * @description 总耗时毫秒
+             */
+            durationMs?: number | null;
+            /** @description 错误类别 */
+            errorCategory?: string | null;
+            /** @description 错误诊断信息 */
+            errorMessage?: string | null;
+        };
         /** @description 仪表盘趋势点位 */
         MgMetricPointResponse: {
             /** @description 运行时编码 */
@@ -19620,6 +19980,18 @@ export interface components {
             discrepancy: number;
             /** @description 是否账实相符 */
             isBalanced: boolean;
+            /** @description 客户编码 */
+            clientCode?: string | null;
+            /** @description 客户名称 */
+            clientName?: string | null;
+            /** @description 应用编码 */
+            appCode?: string | null;
+            /** @description 应用名称 */
+            appName?: string | null;
+            /** @description 服务端点编码 */
+            endpointCode?: string | null;
+            /** @description 服务显示名称 */
+            serviceDisplayName?: string | null;
         };
         /** @description 单个任务重放结果项 */
         MgReplayTaskOutcome: {
@@ -47341,6 +47713,58 @@ export interface operations {
             };
         };
     };
+    "mg-packages.upload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description 直接上传爬虫包制品请求 */
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description 目标运行时编码 */
+                    runtimeCode: string;
+                    /** @description 上传文件名（如 demo.spider） */
+                    fileName: string;
+                    /** @description 制品文件 Base64 编码内容 */
+                    base64Content: string;
+                    /** @description 上传完成后是否立即激活 */
+                    activate?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description 爬虫包生命周期操作响应 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description 更新后的爬虫包信息 */
+                        package: components["schemas"]["MgSpiderPackageResponse"];
+                        /** @description 运行时同步覆盖度 */
+                        runtimeCoverage: string;
+                        /** @description 运行时返回载荷 */
+                        runtimeResponse?: unknown;
+                        /** @description 运行时同步异常信息 */
+                        runtimeError?: string | null;
+                    };
+                };
+            };
+            /** @description 错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     "mg-plans.list": {
         parameters: {
             query?: {
@@ -47893,8 +48317,6 @@ export interface operations {
                 runId: string;
                 /** @description 可选运行时编码 */
                 runtimeCode?: string | null;
-                /** @description 保留字段（运行时不支持按数据类型服务端筛选） */
-                itemType?: string | null;
                 /** @description 游标分页令牌 */
                 cursor?: string | null;
                 /** @description 单页条数（1–200） */
@@ -47998,6 +48420,251 @@ export interface operations {
                         data?: unknown;
                         /** @description 失败诊断信息 */
                         errorMessage?: string | null;
+                    };
+                };
+            };
+            /** @description 错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "mg-results.dataset-dictionary": {
+        parameters: {
+            query?: {
+                /** @description 可选运行时编码 */
+                runtimeCode?: string | null;
+                /** @description 可选目标租户 */
+                targetTenantId?: string | null;
+                /** @description 可选爬虫标识过滤 */
+                spiderId?: string | null;
+                /** @description 可选制品包标识过滤 */
+                packageId?: string | null;
+                /** @description 可选数据集 Schema 标识过滤 */
+                schemaId?: string | null;
+                /** @description 导出格式（markdown、csv 或 json） */
+                format?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 数据集物理数据字典导出响应 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description 运行时编码 */
+                        runtimeCode: string;
+                        /** @description 数据覆盖度 */
+                        coverage: string;
+                        /** @description 导出格式（markdown、csv 或 json） */
+                        format: string;
+                        /** @description 文件 MIME 类型 */
+                        contentType: string;
+                        /** @description 建议导出文件名 */
+                        fileName: string;
+                        /** @description 导出的字典文本内容 */
+                        content: string;
+                        /** @description 失败诊断信息 */
+                        errorMessage?: string | null;
+                    };
+                };
+            };
+            /** @description 错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "mg-results.dataset-export": {
+        parameters: {
+            query: {
+                /** @description 目标数据集 Schema 标识 */
+                schemaId: string;
+                /** @description 导出格式（csv 或 jsonl） */
+                format?: string;
+                /** @description 可选运行时编码 */
+                runtimeCode?: string | null;
+                /** @description 可选运行标识过滤 */
+                runId?: string | null;
+                /** @description 是否仅导出最新记录 */
+                latestOnly?: boolean;
+                /** @description 可选关键字过滤 */
+                keyword?: string | null;
+                /** @description 可选目标租户 */
+                targetTenantId?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 数据集导出响应 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description 运行时编码 */
+                        runtimeCode: string;
+                        /** @description 数据集 Schema 标识 */
+                        schemaId: string;
+                        /** @description 数据覆盖度 */
+                        coverage: string;
+                        /** @description 建议导出文件名 */
+                        fileName: string;
+                        /** @description 文件 MIME 类型 */
+                        contentType: string;
+                        /** @description 导出的文本内容 */
+                        content: string;
+                        /** @description 失败诊断信息 */
+                        errorMessage?: string | null;
+                    };
+                };
+            };
+            /** @description 错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "mg-results.dataset-records": {
+        parameters: {
+            query: {
+                /** @description 目标数据集 Schema 标识 */
+                schemaId: string;
+                /** @description 可选运行时编码 */
+                runtimeCode?: string | null;
+                /** @description 可选运行标识过滤 */
+                runId?: string | null;
+                /** @description 可选业务键过滤 */
+                businessKey?: string | null;
+                /** @description 是否仅返回每个业务键的最新记录 */
+                latestOnly?: boolean;
+                /** @description 可选关键字过滤 */
+                keyword?: string | null;
+                /** @description 单页条数（1–500） */
+                limit?: number;
+                /** @description 跳过条数 */
+                offset?: number;
+                /** @description 可选目标租户 */
+                targetTenantId?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 数据集记录查询响应 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description 运行时编码 */
+                        runtimeCode: string;
+                        /** @description 数据集 Schema 标识 */
+                        schemaId: string;
+                        /** @description 物理表名 */
+                        tableName?: string | null;
+                        /** @description 所属爬虫标识 */
+                        spiderId?: string | null;
+                        /** @description 数据覆盖度 */
+                        coverage: string;
+                        /**
+                         * Format: date-time
+                         * @description 采样时间（UTC）
+                         */
+                        sampledAtUtc: string;
+                        /** @description 列清单 */
+                        columns: string[];
+                        /**
+                         * Format: int64
+                         * @description 记录总数
+                         */
+                        totalCount: number;
+                        /** @description 记录明细列表 */
+                        items: components["schemas"]["MgDatasetRecordItem"][];
+                        /** @description 失败诊断信息 */
+                        errorMessage?: string | null;
+                    };
+                };
+            };
+            /** @description 错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "mg-results.datasets": {
+        parameters: {
+            query?: {
+                /** @description 可选运行时编码 */
+                runtimeCode?: string | null;
+                /** @description 可选目标租户 */
+                targetTenantId?: string | null;
+                /** @description 可选爬虫标识过滤 */
+                spiderId?: string | null;
+                /** @description 可选制品包标识过滤 */
+                packageId?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 采集数据集目录响应 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description 运行时编码 */
+                        runtimeCode: string;
+                        /** @description 数据覆盖度 */
+                        coverage: string;
+                        /**
+                         * Format: date-time
+                         * @description 采样时间（UTC）
+                         */
+                        sampledAtUtc: string;
+                        /** @description 数据集列表 */
+                        items: components["schemas"]["MgDatasetSummaryDto"][];
+                        /** @description 失败诊断信息 */
+                        errorMessage?: string | null;
+                        /** @description 物理数据库概览与存储统计 */
+                        database?: components["schemas"]["MgDatasetDatabaseInfoDto"] | null;
                     };
                 };
             };
@@ -49511,6 +50178,293 @@ export interface operations {
                         /** @description 远端返回的操作列表 JSON */
                         data?: unknown;
                         /** @description 失败或不可达诊断 */
+                        errorMessage?: string | null;
+                    };
+                };
+            };
+            /** @description 错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "mg-traces.get": {
+        parameters: {
+            query?: {
+                /** @description 可选运行时编码 */
+                runtimeCode?: string | null;
+                /** @description 可选目标租户 */
+                targetTenantId?: string | null;
+            };
+            header?: never;
+            path: {
+                /** @description 抓包交互唯一标识 */
+                exchangeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description HTTP 抓包详情强类型响应 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description 运行时编码 */
+                        runtimeCode: string;
+                        /** @description 数据覆盖度 */
+                        coverage: string;
+                        /**
+                         * Format: date-time
+                         * @description 采样时间（UTC）
+                         */
+                        sampledAtUtc: string;
+                        /** @description 交互唯一标识 */
+                        exchangeId: string;
+                        /** @description 所属运行标识 */
+                        runId?: string | null;
+                        /** @description 所属任务标识 */
+                        taskId?: string | null;
+                        /**
+                         * Format: int32
+                         * @description 尝试代次
+                         */
+                        attemptEpoch?: number | null;
+                        /**
+                         * Format: int32
+                         * @description 重定向跳序号
+                         */
+                        hopIndex?: number | null;
+                        /** @description 执行节点标识 */
+                        workerId?: string | null;
+                        /** @description 节点进程代次 */
+                        workerIncarnation?: string | null;
+                        /** @description 节点主机名 */
+                        workerHost?: string | null;
+                        /** @description 节点 IP 地址 */
+                        workerIp?: string | null;
+                        /**
+                         * Format: int32
+                         * @description 分区编号
+                         */
+                        partitionId?: number | null;
+                        /** @description 协议方案 */
+                        scheme?: string | null;
+                        /** @description HTTP 方法 */
+                        method: string;
+                        /** @description 请求地址 */
+                        url: string;
+                        /** @description 源主机名 */
+                        originHost?: string | null;
+                        /** @description 最终响应地址 */
+                        finalUrl?: string | null;
+                        /** @description 远端服务端 IP */
+                        remoteIp?: string | null;
+                        /** @description HTTP 协议版本 */
+                        protocolVersion?: string | null;
+                        /** @description 请求头映射 */
+                        requestHeaders: {
+                            [key: string]: string;
+                        };
+                        /** @description 请求内容类型 */
+                        requestContentType?: string | null;
+                        /**
+                         * Format: int64
+                         * @description 请求字节数
+                         */
+                        requestBytes?: number | null;
+                        /** @description 请求体文本 */
+                        requestBody?: string | null;
+                        /** @description 请求体是否被截断 */
+                        requestBodyTruncated: boolean;
+                        /**
+                         * Format: int32
+                         * @description HTTP 状态码
+                         */
+                        statusCode?: number | null;
+                        /** @description 响应头映射 */
+                        responseHeaders: {
+                            [key: string]: string;
+                        };
+                        /** @description 响应内容类型 */
+                        responseContentType?: string | null;
+                        /**
+                         * Format: int64
+                         * @description 响应字节数
+                         */
+                        responseBytes?: number | null;
+                        /** @description 响应体文本 */
+                        responseBody?: string | null;
+                        /** @description 响应体是否被截断 */
+                        responseBodyTruncated: boolean;
+                        /**
+                         * Format: date-time
+                         * @description 开始时间（UTC）
+                         */
+                        startedAtUtc?: string | null;
+                        /**
+                         * Format: date-time
+                         * @description 完成时间（UTC）
+                         */
+                        completedAtUtc?: string | null;
+                        /**
+                         * Format: int64
+                         * @description 准入等待耗时毫秒
+                         */
+                        admissionWaitMs?: number | null;
+                        /**
+                         * Format: int64
+                         * @description 建连及收头耗时毫秒
+                         */
+                        connectHeadersMs?: number | null;
+                        /**
+                         * Format: int64
+                         * @description 读体耗时毫秒
+                         */
+                        bodyReadMs?: number | null;
+                        /**
+                         * Format: int64
+                         * @description 总耗时毫秒
+                         */
+                        durationMs?: number | null;
+                        /** @description 错误类别 */
+                        errorCategory?: string | null;
+                        /** @description 远端错误消息或网关诊断 */
+                        errorMessage?: string | null;
+                    };
+                };
+            };
+            /** @description 错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "mg-traces.by-run": {
+        parameters: {
+            query: {
+                /** @description 目标运行标识 */
+                runId: string;
+                /** @description 可选运行时编码 */
+                runtimeCode?: string | null;
+                /** @description 可选状态码分类（如 2xx、4xx、5xx、error） */
+                statusClass?: string | null;
+                /** @description 可选 HTTP 方法过滤 */
+                method?: string | null;
+                /** @description 可选执行节点标识 */
+                workerId?: string | null;
+                /** @description 可选任务标识过滤 */
+                taskId?: string | null;
+                /** @description 可选关键字过滤 */
+                keyword?: string | null;
+                /** @description 单页条数（1–500） */
+                limit?: number;
+                /** @description 跳过条数 */
+                offset?: number;
+                /** @description 可选目标租户 */
+                targetTenantId?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description HTTP 抓包列表强类型响应 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description 运行时编码 */
+                        runtimeCode: string;
+                        /** @description 所属运行标识 */
+                        runId?: string | null;
+                        /** @description 数据覆盖度 */
+                        coverage: string;
+                        /**
+                         * Format: date-time
+                         * @description 采样时间（UTC）
+                         */
+                        sampledAtUtc: string;
+                        /**
+                         * Format: int64
+                         * @description 符合条件的总条数
+                         */
+                        totalCount: number;
+                        /** @description 抓包摘要列表 */
+                        items: components["schemas"]["MgHttpExchangeSummaryDto"][];
+                        /** @description 失败诊断信息 */
+                        errorMessage?: string | null;
+                    };
+                };
+            };
+            /** @description 错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "mg-traces.by-task": {
+        parameters: {
+            query: {
+                /** @description 目标任务标识 */
+                taskId: string;
+                /** @description 可选运行时编码 */
+                runtimeCode?: string | null;
+                /** @description 可选目标租户 */
+                targetTenantId?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description HTTP 抓包列表强类型响应 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description 运行时编码 */
+                        runtimeCode: string;
+                        /** @description 所属运行标识 */
+                        runId?: string | null;
+                        /** @description 数据覆盖度 */
+                        coverage: string;
+                        /**
+                         * Format: date-time
+                         * @description 采样时间（UTC）
+                         */
+                        sampledAtUtc: string;
+                        /**
+                         * Format: int64
+                         * @description 符合条件的总条数
+                         */
+                        totalCount: number;
+                        /** @description 抓包摘要列表 */
+                        items: components["schemas"]["MgHttpExchangeSummaryDto"][];
+                        /** @description 失败诊断信息 */
                         errorMessage?: string | null;
                     };
                 };

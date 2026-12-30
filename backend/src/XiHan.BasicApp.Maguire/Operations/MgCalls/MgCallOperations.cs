@@ -82,7 +82,74 @@ public sealed class ListMgApiCalls(SqlSugarUnitOfWork unitOfWork) : IOperation<P
         query = query.OrderBy(c => c.OccurredAtUtc, OrderByType.Desc);
         var total = new RefAsync<int>();
         var rows = await query.ToStablePageAsync(request.Page, total, context.CancellationToken).ConfigureAwait(false);
-        return new PageResult<MgApiCallLogResponse>(rows.Select(MgApiCallLogResponse.From).ToList(), total.Value, request.Page);
+        var enriched = await EnrichCallLogsAsync(unitOfWork, rows, context.CancellationToken).ConfigureAwait(false);
+        return new PageResult<MgApiCallLogResponse>(enriched, total.Value, request.Page);
+    }
+
+    /// <summary>
+    /// 批量补全调用日志的客户、应用与服务名称
+    /// </summary>
+    /// <param name="unitOfWork">SqlSugar 工作单元</param>
+    /// <param name="rows">调用日志实体列表</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>包含可读名称与响应预览的日志响应列表</returns>
+    internal static async Task<List<MgApiCallLogResponse>> EnrichCallLogsAsync(
+        SqlSugarUnitOfWork unitOfWork,
+        IReadOnlyList<MgApiCallLog> rows,
+        CancellationToken cancellationToken)
+    {
+        if (rows.Count == 0)
+        {
+            return [];
+        }
+
+        var clientIds = rows.Where(static r => r.ClientId.HasValue).Select(static r => r.ClientId!.Value).Distinct().ToList();
+        var appIds = rows.Where(static r => r.AppId.HasValue).Select(static r => r.AppId!.Value).Distinct().ToList();
+        var bindingIds = rows.Where(static r => r.ServiceBindingId.HasValue).Select(static r => r.ServiceBindingId!.Value).Distinct().ToList();
+
+        var clients = clientIds.Count == 0
+            ? new Dictionary<Guid, (string Code, string Name)>()
+            : (await unitOfWork.ConnectionFor(typeof(MgApiClient))
+                .Queryable<MgApiClient>()
+                .Where(c => clientIds.Contains(c.Id))
+                .Select(c => new { c.Id, c.ClientCode, c.Name })
+                .ToListAsync(cancellationToken)
+                .ConfigureAwait(false))
+                .ToDictionary(static c => c.Id, static c => (Code: c.ClientCode, Name: c.Name));
+
+        var apps = appIds.Count == 0
+            ? new Dictionary<Guid, (string Code, string Name)>()
+            : (await unitOfWork.ConnectionFor(typeof(MgApiApplication))
+                .Queryable<MgApiApplication>()
+                .Where(a => appIds.Contains(a.Id))
+                .Select(a => new { a.Id, a.AppCode, a.Name })
+                .ToListAsync(cancellationToken)
+                .ConfigureAwait(false))
+                .ToDictionary(static a => a.Id, static a => (Code: a.AppCode, Name: a.Name));
+
+        var bindings = bindingIds.Count == 0
+            ? new Dictionary<Guid, string>()
+            : (await unitOfWork.ConnectionFor(typeof(MgServiceBinding))
+                .Queryable<MgServiceBinding>()
+                .Where(b => bindingIds.Contains(b.Id))
+                .Select(b => new { b.Id, b.DisplayName })
+                .ToListAsync(cancellationToken)
+                .ConfigureAwait(false))
+                .ToDictionary(static b => b.Id, static b => b.DisplayName);
+
+        return rows.Select(row =>
+        {
+            var clientInfo = row.ClientId.HasValue && clients.TryGetValue(row.ClientId.Value, out var ci) ? ci : default;
+            var appInfo = row.AppId.HasValue && apps.TryGetValue(row.AppId.Value, out var ai) ? ai : default;
+            var displayName = row.ServiceBindingId.HasValue && bindings.TryGetValue(row.ServiceBindingId.Value, out var bn) ? bn : null;
+            return MgApiCallLogResponse.From(
+                row,
+                clientInfo.Code,
+                clientInfo.Name,
+                appInfo.Code,
+                appInfo.Name,
+                displayName);
+        }).ToList();
     }
 }
 
@@ -217,7 +284,8 @@ public sealed class GetMgCallTimeline(SqlSugarUnitOfWork unitOfWork) : IOperatio
 
         var stages = ParseStages(log.StageTimingsJson);
         var entries = ledgers.Select(static l => new MgQuotaLedgerEntryResponse(l.Id, l.GrantId, l.Delta, l.Reason, l.OccurredAtUtc)).ToList();
-        return new MgCallTimelineResponse(MgApiCallLogResponse.From(log), stages, entries);
+        var enriched = (await ListMgApiCalls.EnrichCallLogsAsync(unitOfWork, [log], ct).ConfigureAwait(false))[0];
+        return new MgCallTimelineResponse(enriched, stages, entries);
     }
 
     /// <summary>
@@ -349,6 +417,41 @@ public sealed class GetMgQuotaReconciliation(SqlSugarUnitOfWork unitOfWork, Time
         var usageByGrant = usages.GroupBy(static u => u.GrantId).ToDictionary(static g => g.Key, static g => g.Sum(static u => u.UsedCount));
         var ledgerByGrant = ledgers.GroupBy(static l => l.GrantId).ToDictionary(static g => g.Key, static g => g.ToList());
 
+        // 批量加载关联应用、客户与服务元数据，避免逐条回查
+        var appIds = grants.Select(static g => g.AppId).Distinct().ToList();
+        var bindingIds = grants.Select(static g => g.ServiceBindingId).Distinct().ToList();
+
+        var apps = appIds.Count == 0
+            ? new Dictionary<Guid, (Guid ClientId, string AppCode, string AppName)>()
+            : (await unitOfWork.ConnectionFor(typeof(MgApiApplication))
+                .Queryable<MgApiApplication>()
+                .Where(a => appIds.Contains(a.Id))
+                .Select(a => new { a.Id, a.ClientId, a.AppCode, a.Name })
+                .ToListAsync(ct)
+                .ConfigureAwait(false))
+                .ToDictionary(static a => a.Id, static a => (ClientId: a.ClientId, AppCode: a.AppCode, AppName: a.Name));
+
+        var clientIds = apps.Values.Select(static a => a.ClientId).Distinct().ToList();
+        var clients = clientIds.Count == 0
+            ? new Dictionary<Guid, (string ClientCode, string ClientName)>()
+            : (await unitOfWork.ConnectionFor(typeof(MgApiClient))
+                .Queryable<MgApiClient>()
+                .Where(c => clientIds.Contains(c.Id))
+                .Select(c => new { c.Id, c.ClientCode, c.Name })
+                .ToListAsync(ct)
+                .ConfigureAwait(false))
+                .ToDictionary(static c => c.Id, static c => (ClientCode: c.ClientCode, ClientName: c.Name));
+
+        var bindings = bindingIds.Count == 0
+            ? new Dictionary<Guid, (string EndpointCode, string DisplayName)>()
+            : (await unitOfWork.ConnectionFor(typeof(MgServiceBinding))
+                .Queryable<MgServiceBinding>()
+                .Where(b => bindingIds.Contains(b.Id))
+                .Select(b => new { b.Id, b.EndpointCode, b.DisplayName })
+                .ToListAsync(ct)
+                .ConfigureAwait(false))
+                .ToDictionary(static b => b.Id, static b => (EndpointCode: b.EndpointCode, DisplayName: b.DisplayName));
+
         var items = new List<MgQuotaReconciliationItem>(grants.Count);
         var unbalanced = 0;
         foreach (var grant in grants)
@@ -365,6 +468,11 @@ public sealed class GetMgQuotaReconciliation(SqlSugarUnitOfWork unitOfWork, Time
                 unbalanced++;
             }
 
+            var hasApp = apps.TryGetValue(grant.AppId, out var appInfo);
+            var hasClient = hasApp && clients.TryGetValue(appInfo.ClientId, out var clientInfo);
+            var clientInfoSafe = hasClient ? clients[appInfo.ClientId] : default;
+            var hasBinding = bindings.TryGetValue(grant.ServiceBindingId, out var bindingInfo);
+
             items.Add(new MgQuotaReconciliationItem(
                 grant.Id,
                 grant.AppId,
@@ -376,7 +484,13 @@ public sealed class GetMgQuotaReconciliation(SqlSugarUnitOfWork unitOfWork, Time
                 charged,
                 refunded,
                 diff,
-                balanced));
+                balanced,
+                hasClient ? clientInfoSafe.ClientCode : null,
+                hasClient ? clientInfoSafe.ClientName : null,
+                hasApp ? appInfo.AppCode : null,
+                hasApp ? appInfo.AppName : null,
+                hasBinding ? bindingInfo.EndpointCode : null,
+                hasBinding ? bindingInfo.DisplayName : null));
         }
 
         return new MgQuotaReconciliationResponse(clock.GetUtcNow(), totalGrants, unbalanced, items, truncated);

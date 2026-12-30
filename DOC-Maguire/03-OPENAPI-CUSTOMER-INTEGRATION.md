@@ -2,7 +2,7 @@
 
 本文档面向 **外部 B2B 客户与集成研发**，说明如何通过 `Maguire.Platform` 的对外开放网关调用已发布的数据服务。所有路由、请求头、错误码与响应结构均与 [`MaguireOpenGatewayEndpoints.cs`](../backend/src/XiHan.BasicApp.Maguire/Infrastructure/MaguireOpenGatewayEndpoints.cs) 源码 100% 一致。
 
-> 开放网关独立于平台管理端 JWT 鉴权管道运行（通过 `PipelineBypassMetadata.BypassXiHanPipeline` 旁路），外部客户只需使用在「开放服务 → 客户与应用」页面签发的 `mgk_...` API Key，无需登录后台账号。
+> 开放网关独立于平台管理端 JWT 鉴权管道运行（通过 `PipelineBypassMetadata.BypassXiHanPipeline` 旁路），外部客户只需使用在 **开放服务 → 商户与密钥授权** 页面签发的 `mgk_...` API Key，无需登录后台账号。
 
 ---
 
@@ -153,7 +153,7 @@ curl -sS "http://127.0.0.1:9180/api/open/v1/jobs/gw_019..." \
 | `400` | `MAGUIRE_VALIDATION_003` | 非法 JSON 请求体 | 检查 `Content-Type` 与 JSON 语法 |
 | `401` | `MAGUIRE_AUTH_001` | 缺少/无效/已吊销/已过期 API Key，或客户/应用已停用 | 核对密钥或在后台轮换签发新密钥 |
 | `403` | `MAGUIRE_DENIED_001` | 目标服务绑定未启用 | 联系平台确认服务上线状态 |
-| `403` | `MAGUIRE_DENIED_003` | 应用未获授权或授权已停用 | 在「客户与应用 → 授权矩阵」开通 |
+| `403` | `MAGUIRE_DENIED_003` | 应用未获授权或授权已停用 | 在「开放服务 → 商户与密钥授权 → 配额授权」开通 |
 | `403` | `MAGUIRE_DENIED_004` | `X-Maguire-Tenant-Id` 不在 `allowedTenantsJson` 白名单内 | 修正请求头或扩大授权白名单 |
 | `404` | — | 服务端点或异步作业不存在（或作业不属于当前应用） | 核对 `endpointCode` 与 `requestId` |
 | `405` | — | 对非 `StoredQuery` 绑定使用了 `GET` | 改用 `POST` |

@@ -84,16 +84,17 @@ const { t } = useI18n()
 
 .mg-card__header {
   display: flex;
-  flex-wrap: wrap;
-  gap: var(--xh-space-2);
+  flex-wrap: nowrap;
+  gap: var(--xh-space-3);
   align-items: center;
   justify-content: space-between;
-  padding: var(--xh-space-3) var(--xh-space-4);
+  padding: var(--xh-space-2) var(--xh-space-3);
   border-block-end: 1px solid var(--xh-border-subtle);
 }
 
 .mg-card__title-group {
   display: flex;
+  flex: 1;
   gap: var(--xh-space-2);
   align-items: center;
   min-inline-size: 0;
@@ -126,17 +127,24 @@ const { t } = useI18n()
 
 .mg-card__extra {
   display: flex;
-  flex-wrap: wrap;
+  flex-shrink: 0;
+  flex-wrap: nowrap;
   gap: var(--xh-space-2);
   align-items: center;
+  white-space: nowrap;
 }
 
 .mg-card__body {
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: var(--xh-space-3);
-  padding: var(--xh-space-4);
+  gap: var(--xh-space-2);
+  padding: var(--xh-space-3);
   min-inline-size: 0;
+}
+
+.mg-card :deep([data-scope='table'][data-part='root']),
+.mg-card :deep(.xh-scope-table[data-part='root']) {
+  max-block-size: none;
 }
 </style>

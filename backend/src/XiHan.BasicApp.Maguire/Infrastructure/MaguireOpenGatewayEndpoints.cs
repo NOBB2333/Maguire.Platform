@@ -575,7 +575,7 @@ public static partial class MaguireOpenGatewayEndpoints
         CancellationToken ct)
     {
         var fulfillWatch = Stopwatch.StartNew();
-        var runsPath = MaguireJsonHelpers.BuildPathWithQuery("/v1/runs", ("spiderId", binding.SpiderId), ("limit", "1"));
+        var runsPath = MaguireJsonHelpers.BuildPathWithQuery("/v1/runs", ("spiderId", binding.SpiderId), ("limit", "10"));
         var runsResp = await gateway.GetAsync(runtime, runsPath, ct, targetTenant).ConfigureAwait(false);
         if (!runsResp.IsSuccess)
         {
@@ -594,7 +594,7 @@ public static partial class MaguireOpenGatewayEndpoints
                 Failed: true);
         }
 
-        var latestRunId = ExtractFirstRunId(runsResp.Payload);
+        var latestRunId = ExtractPreferredRunId(runsResp.Payload);
         if (string.IsNullOrWhiteSpace(latestRunId))
         {
             fulfillWatch.Stop();
@@ -1899,9 +1899,15 @@ public static partial class MaguireOpenGatewayEndpoints
             return false;
         }
 
+        // Maguire.Host 的结果记录将业务字段包在 payload 对象内，同时兼容顶层字段
+        var hasPayload = TryGetPropertyIgnoreCase(item, "payload", out var payloadObj)
+            && payloadObj.ValueKind == JsonValueKind.Object;
+
         foreach (var pair in scope)
         {
-            if (!TryGetPropertyIgnoreCase(item, pair.Key, out var actual))
+            var found = TryGetPropertyIgnoreCase(item, pair.Key, out var actual)
+                || (hasPayload && TryGetPropertyIgnoreCase(payloadObj, pair.Key, out actual));
+            if (!found)
             {
                 return false;
             }
@@ -1942,11 +1948,11 @@ public static partial class MaguireOpenGatewayEndpoints
     }
 
     /// <summary>
-    /// 从运行列表 JSON 中提取首个运行标识
+    /// 优先提取已成功的运行标识，否则回退至首条
     /// </summary>
     /// <param name="payload">运行列表响应 JSON</param>
     /// <returns>运行标识或空</returns>
-    private static string? ExtractFirstRunId(JsonElement? payload)
+    private static string? ExtractPreferredRunId(JsonElement? payload)
     {
         if (payload is not { } root)
         {
@@ -1975,13 +1981,28 @@ public static partial class MaguireOpenGatewayEndpoints
             return null;
         }
 
+        string? fallbackRunId = null;
         foreach (var item in array.EnumerateArray())
         {
-            return MaguireJsonHelpers.ReadNestedString(item, "run", "runId")
+            var runId = MaguireJsonHelpers.ReadNestedString(item, "run", "runId")
                 ?? MaguireJsonHelpers.ReadString(item, "runId", "id");
+            if (string.IsNullOrWhiteSpace(runId))
+            {
+                continue;
+            }
+
+            fallbackRunId ??= runId;
+            var state = MaguireJsonHelpers.ReadNestedString(item, "run", "state", "status")
+                ?? MaguireJsonHelpers.ReadString(item, "state", "status");
+            if (string.Equals(state, "Succeeded", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(state, "CompletedWithErrors", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(state, "Completed", StringComparison.OrdinalIgnoreCase))
+            {
+                return runId;
+            }
         }
 
-        return null;
+        return fallbackRunId;
     }
 
     /// <summary>

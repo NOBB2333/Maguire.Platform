@@ -4,6 +4,7 @@
  */
 
 import { registerModuleLocales } from '~/locales'
+import './styles/maguire-layout.css'
 
 /**
  * 登记 Maguire 模块十种区域文案

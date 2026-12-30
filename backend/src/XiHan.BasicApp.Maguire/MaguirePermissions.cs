@@ -9,7 +9,7 @@ namespace XiHan.BasicApp.Maguire;
 /// Maguire 模块的权限码定义
 /// </summary>
 /// <remarks>
-/// 覆盖 16 个控制平面与数据开放服务资源，读权限不进操作审计，管理写权限均标记审计
+/// 覆盖 17 个控制平面与数据开放服务资源，读权限不进操作审计，管理写权限均标记审计
 /// </remarks>
 public static class MaguirePermissions
 {
@@ -109,6 +109,11 @@ public static class MaguirePermissions
     public const string ResultsRead = "maguire.mg-results.read";
 
     /// <summary>
+    /// 查看 HTTP 抓包与请求追踪
+    /// </summary>
+    public const string TracesRead = "maguire.mg-traces.read";
+
+    /// <summary>
     /// 查看订阅与发件箱投递
     /// </summary>
     public const string DeliveriesRead = "maguire.mg-deliveries.read";
@@ -177,6 +182,7 @@ public static class MaguirePermissions
         new(DatasourcesRead, "Read data sources", PermissionScope.Both, description: "View data source domain allowlists, secret references and concurrency limits."),
         new(DatasourcesManage, "Manage data sources", PermissionScope.Both, audited: true, description: "Create, update and delete Maguire data source policies."),
         new(ResultsRead, "Read crawl results", PermissionScope.Both, description: "Browse committed crawl results and sanitized asset references."),
+        new(TracesRead, "Read HTTP traces", PermissionScope.Both, description: "Inspect recorded HTTP request and response exchanges for runs and tasks."),
         new(DeliveriesRead, "Read deliveries", PermissionScope.Both, description: "View delivery subscriptions and outbox delivery records."),
         new(DeliveriesManage, "Manage deliveries", PermissionScope.Both, audited: true, description: "Create or delete delivery subscriptions and replay outbox entries."),
         new(ServicesRead, "Read data services", PermissionScope.Both, description: "View OpenAPI service bindings and field projection definitions."),

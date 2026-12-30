@@ -6,14 +6,15 @@ using Maguire.Sdk;
 namespace Maguire.Spiders.Weather;
 
 /// <summary>
-/// Free public weather forecast spider backed by Open-Meteo (no API key required).
-/// Supports fan-out city batch crawling (<c>forecast.cities</c>) and single-city real-time lookup (<c>forecast.city</c>).
+/// 公共天气预报示例爬虫（数据源：Open-Meteo，免 API Key）。
+/// 支持按城市列表异步扇出批量采集（<c>forecast.cities</c>）与单城市实时预报查询（<c>forecast.city</c>）。
 /// </summary>
 [Spider("weather-forecast")]
 public sealed class WeatherForecastSpider : Spider
 {
     private const string DefaultOpenMeteoEndpoint = "https://api.open-meteo.com/v1/forecast";
 
+    // 未指定城市列表时使用的默认示例城市坐标
     private static readonly CityCoord[] _defaultCities =
     [
         new("Beijing", 39.9042, 116.4074, "Asia/Shanghai"),
@@ -26,7 +27,10 @@ public sealed class WeatherForecastSpider : Spider
         new("London", 51.5072, -0.1276, "Europe/London"),
     ];
 
-    [SpiderOperation("forecast.cities", IsOpenApi = true, IsRetryable = true, Description = "Fans out weather forecast collection tasks for configured or default global cities.")]
+    /// <summary>
+    /// 按传入或默认城市列表派发子任务，由 Runtime 异步并发调度采集。
+    /// </summary>
+    [SpiderOperation("forecast.cities", IsOpenApi = true, IsRetryable = true, Description = "按指定或默认全球城市列表异步扇出天气预报采集任务")]
     public async ValueTask<WeatherBatchSummaryDto> CrawlCitiesAsync(
         WeatherCitiesInput input,
         SpiderContext context,
@@ -59,7 +63,10 @@ public sealed class WeatherForecastSpider : Spider
         return summary;
     }
 
-    [SpiderOperation("forecast.city", IsOpenApi = true, IsRetryable = true, Description = "Fetches current weather and multi-day forecast for a single city from Open-Meteo.")]
+    /// <summary>
+    /// 采集单个城市的当前实况天气与未来多日最高/最低气温预报。
+    /// </summary>
+    [SpiderOperation("forecast.city", IsOpenApi = true, IsRetryable = true, Description = "从 Open-Meteo 获取单个城市的实时天气与多日预报")]
     public async ValueTask<WeatherForecastDto> FetchCityAsync(
         WeatherCityInput input,
         SpiderContext context,
@@ -128,6 +135,7 @@ public sealed class WeatherForecastSpider : Spider
         return result;
     }
 
+    /// <summary>将 WMO 天气编码映射为可读状态文案。</summary>
     private static string DescribeWmoCode(int code) => code switch
     {
         0 => "Clear sky",
@@ -142,16 +150,22 @@ public sealed class WeatherForecastSpider : Spider
     };
 }
 
+/// <summary>城市经纬度与时区配置。</summary>
 public sealed record CityCoord(string City, double Latitude, double Longitude, string TimeZone = "auto");
 
+/// <summary>多城市批量天气采集入参。</summary>
 public sealed record WeatherCitiesInput(int ForecastDays = 3, IReadOnlyList<CityCoord>? Cities = null, string? ApiBaseUrl = null);
 
+/// <summary>单城市天气预报采集入参。</summary>
 public sealed record WeatherCityInput(string City, double Latitude, double Longitude, string TimeZone = "auto", int ForecastDays = 3, string? ApiBaseUrl = null);
 
+/// <summary>批量天气派发汇总输出 DTO。</summary>
 public sealed record WeatherBatchSummaryDto(string BatchKey, int CityCount, int ForecastDays, string[] Cities);
 
+/// <summary>单日气温区间 DTO。</summary>
 public sealed record DailyRangeDto(string Date, double MinC, double MaxC);
 
+/// <summary>单城市天气实况与预报输出 DTO。</summary>
 public sealed record WeatherForecastDto(
     string City,
     double Latitude,

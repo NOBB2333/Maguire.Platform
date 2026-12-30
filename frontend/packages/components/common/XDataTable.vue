@@ -19,7 +19,7 @@ import {
   XhTableRowSelectTrigger,
   XhTableSelectAllTrigger,
 } from '@xihan-ui/vue'
-import { computed } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useIsMobile } from '~/composables'
 import SchemaPagination from '../schema/SchemaPagination.vue'
@@ -189,6 +189,83 @@ function cellContent(column: XDataTableColumn<T>, row: T, index: number): VNodeC
     ? column.render(row, index)
     : ((row as Record<string, unknown>)[column.key] as VNodeChild)
 }
+
+const tooltipRef = ref<HTMLElement | null>(null)
+const tooltipVisible = ref(false)
+const tooltipText = ref('')
+const tooltipPos = ref({ left: 0, top: 0 })
+let tooltipListenersBound = false
+
+/** 隐藏截断提示浮层并卸下全局监听 */
+function hideEllipsisTooltip(): void {
+  tooltipVisible.value = false
+  tooltipText.value = ''
+  unbindTooltipListeners()
+}
+
+/** 绑定滚动与点击监听：页面或表格滚动时立即收起提示 */
+function bindTooltipListeners(): void {
+  if (tooltipListenersBound || typeof window === 'undefined')
+    return
+  window.addEventListener('scroll', hideEllipsisTooltip, true)
+  window.addEventListener('pointerdown', hideEllipsisTooltip, true)
+  window.addEventListener('resize', hideEllipsisTooltip)
+  tooltipListenersBound = true
+}
+
+/** 移除全局滚动与点击监听 */
+function unbindTooltipListeners(): void {
+  if (!tooltipListenersBound || typeof window === 'undefined')
+    return
+  window.removeEventListener('scroll', hideEllipsisTooltip, true)
+  window.removeEventListener('pointerdown', hideEllipsisTooltip, true)
+  window.removeEventListener('resize', hideEllipsisTooltip)
+  tooltipListenersBound = false
+}
+
+/** 鼠标移入省略单元格：仅当真实溢出时弹出浮层并按视口夹取坐标 */
+async function onEllipsisEnter(event: MouseEvent): Promise<void> {
+  const el = event.currentTarget as HTMLElement | null
+  if (!el)
+    return
+  // 未发生水平截断时不弹出，避免短文本反复闪动
+  if (el.scrollWidth <= el.clientWidth + 1)
+    return
+  const text = el.textContent?.trim() ?? ''
+  if (!text)
+    return
+  const rect = el.getBoundingClientRect()
+  tooltipText.value = text
+  tooltipPos.value = { left: rect.left, top: rect.top }
+  tooltipVisible.value = true
+  bindTooltipListeners()
+  await nextTick()
+  const tip = tooltipRef.value
+  if (!tip || !tooltipVisible.value)
+    return
+  const margin = 8
+  const gap = 8
+  const tipWidth = tip.offsetWidth
+  const tipHeight = tip.offsetHeight
+  // 优先贴在单元格上方，顶部空间不足时改放下方
+  const top = rect.top - tipHeight - gap >= margin
+    ? rect.top - tipHeight - gap
+    : Math.min(window.innerHeight - tipHeight - margin, rect.bottom + gap)
+  const left = Math.max(margin, Math.min(rect.left, window.innerWidth - tipWidth - margin))
+  tooltipPos.value = {
+    left,
+    top: Math.max(margin, top),
+  }
+}
+
+/** 鼠标移出省略单元格时隐藏浮层 */
+function onEllipsisLeave(): void {
+  hideEllipsisTooltip()
+}
+
+onBeforeUnmount(() => {
+  unbindTooltipListeners()
+})
 </script>
 
 <template>
@@ -243,7 +320,12 @@ function cellContent(column: XDataTableColumn<T>, row: T, index: number): VNodeC
             :value="column.key"
           >
             <!-- 截断要落在单元格内部的行内块上：单元格自身是 flex 容器，text-overflow 在它上面不生效 -->
-            <span v-if="column.ellipsis" class="x-data-table__cell-text">
+            <span
+              v-if="column.ellipsis"
+              class="x-data-table__cell-text"
+              @mouseenter="onEllipsisEnter"
+              @mouseleave="onEllipsisLeave"
+            >
               <VNodeRender :content="cellContent(column, item.row, rowIndex)" />
             </span>
             <VNodeRender v-else :content="cellContent(column, item.row, rowIndex)" />
@@ -279,6 +361,23 @@ function cellContent(column: XDataTableColumn<T>, row: T, index: number): VNodeC
         @update:page-size="(value: number) => pagination?.onUpdatePageSize?.(value)"
       />
     </div>
+
+    <!-- 截断单元格浮层提示：仅在真实溢出时按需挂载，避免大量单元格预渲染 Tooltip 实例 -->
+    <Teleport to="body">
+      <div
+        v-if="tooltipVisible"
+        ref="tooltipRef"
+        role="tooltip"
+        data-part="ellipsis-tooltip"
+        class="x-data-table__ellipsis-tooltip"
+        :style="{
+          insetInlineStart: `${tooltipPos.left}px`,
+          insetBlockStart: `${tooltipPos.top}px`,
+        }"
+      >
+        {{ tooltipText }}
+      </div>
+    </Teleport>
   </div>
 </template>
 
@@ -337,5 +436,24 @@ function cellContent(column: XDataTableColumn<T>, row: T, index: number): VNodeC
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.x-data-table__ellipsis-tooltip {
+  position: fixed;
+  z-index: var(--xh-layer-tooltip);
+  max-inline-size: 32rem;
+  max-block-size: 16rem;
+  padding-block: var(--xh-space-1_5);
+  padding-inline: var(--xh-space-2);
+  overflow: hidden;
+  font-size: var(--xh-text-secondary-size);
+  line-height: 1.45;
+  color: var(--xh-fg-default);
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  background-color: var(--xh-bg-surface-raised);
+  border: 1px solid var(--xh-border-default);
+  border-radius: var(--xh-shape-overlay);
+  box-shadow: var(--xh-elevation-floating);
 }
 </style>

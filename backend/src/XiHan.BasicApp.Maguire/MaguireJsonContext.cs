@@ -20,6 +20,7 @@ using XiHan.BasicApp.Maguire.Operations.MgRuns;
 using XiHan.BasicApp.Maguire.Operations.MgRuntimes;
 using XiHan.BasicApp.Maguire.Operations.MgServices;
 using XiHan.BasicApp.Maguire.Operations.MgSpiders;
+using XiHan.BasicApp.Maguire.Operations.MgTraces;
 
 namespace XiHan.BasicApp.Maguire;
 
@@ -27,7 +28,7 @@ namespace XiHan.BasicApp.Maguire;
 /// Maguire 模块的 JSON 源生成上下文
 /// </summary>
 /// <remarks>
-/// 覆盖本包全部 16 个资源的请求与响应契约类型；枚举按字符串序列化
+/// 覆盖本包全部 17 个资源的请求与响应契约类型；枚举按字符串序列化
 /// </remarks>
 [JsonSourceGenerationOptions(
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
@@ -63,6 +64,7 @@ namespace XiHan.BasicApp.Maguire;
 [JsonSerializable(typeof(MgPackageMatrixRequest))]
 [JsonSerializable(typeof(MgPackageMatrixResponse))]
 [JsonSerializable(typeof(RegisterMgPackageRequest))]
+[JsonSerializable(typeof(UploadMgPackageRequest))]
 [JsonSerializable(typeof(MgPackageLifecycleRequest))]
 [JsonSerializable(typeof(MgPackageActionResponse))]
 // mg-runs
@@ -120,6 +122,24 @@ namespace XiHan.BasicApp.Maguire;
 [JsonSerializable(typeof(MgResultsListResponse))]
 [JsonSerializable(typeof(MgRunAssetsRequest))]
 [JsonSerializable(typeof(MgRunAssetsResponse))]
+[JsonSerializable(typeof(MgDatasetsListRequest))]
+[JsonSerializable(typeof(MgDatasetDatabaseInfoDto))]
+[JsonSerializable(typeof(MgDatasetSummaryDto))]
+[JsonSerializable(typeof(MgDatasetsListResponse))]
+[JsonSerializable(typeof(MgDatasetRecordsRequest))]
+[JsonSerializable(typeof(MgDatasetRecordItem))]
+[JsonSerializable(typeof(MgDatasetRecordsResponse))]
+[JsonSerializable(typeof(MgDatasetExportRequest))]
+[JsonSerializable(typeof(MgDatasetExportResponse))]
+[JsonSerializable(typeof(MgDatasetDictionaryRequest))]
+[JsonSerializable(typeof(MgDatasetDictionaryResponse))]
+// mg-traces
+[JsonSerializable(typeof(MgTracesByRunRequest))]
+[JsonSerializable(typeof(MgTracesByTaskRequest))]
+[JsonSerializable(typeof(MgTraceGetRequest))]
+[JsonSerializable(typeof(MgHttpExchangeSummaryDto))]
+[JsonSerializable(typeof(MgHttpExchangeListResponse))]
+[JsonSerializable(typeof(MgHttpExchangeDetailResponse))]
 // mg-deliveries
 [JsonSerializable(typeof(MgSubscriptionsListRequest))]
 [JsonSerializable(typeof(MgSubscriptionsListResponse))]

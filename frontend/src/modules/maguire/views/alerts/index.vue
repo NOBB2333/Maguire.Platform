@@ -4,23 +4,23 @@
 -->
 
 <script setup lang="ts">
-import type { XDataTableColumn } from '~/components'
+import type { ListFieldSchema, PageSchema, SchemaActionPayload, SchemaPageInstance, SchemaQueryParams, SchemaResource } from '~/components'
 import type { ResponseOf } from '~/contracts'
+import type { SelectOption } from '~/types'
 import { Icon } from '@iconify/vue'
 import {
   XhAlertContent,
   XhAlertDescription,
   XhAlertIndicator,
   XhAlertRoot,
-  XhButton,
-  XhButtonLabel,
-  XhButtonPrefix,
   XhDescriptionsItem,
   XhDescriptionsLabel,
   XhDescriptionsRoot,
   XhDescriptionsValue,
+  XhDrawerBody,
   XhDrawerCloseTrigger,
   XhDrawerContent,
+  XhDrawerHeader,
   XhDrawerRoot,
   XhDrawerTitle,
   XhFieldControl,
@@ -34,47 +34,450 @@ import {
   XhTabsRoot,
   XhTabsTrigger,
 } from '@xihan-ui/vue'
-import { computed, h, onMounted, reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { renderTag, XDataTable, XEditModal, XFieldLabel, XInput, XJsonBlock, XNumberInput, XPageShell, XSelect } from '~/components'
-import { confirmDanger, runWithToast, toastLoadFailed, useFieldErrors } from '~/composables'
-import { mgAlerts } from '~/contracts'
-import { useAuthStore } from '~/stores'
+import { renderTag, SchemaPage, XEditModal, XFieldLabel, XInput, XJsonBlock, XNumberInput, XSelect } from '~/components'
+import { runWithToast, useFieldErrors } from '~/composables'
+import { mgAlerts, toPageRequest, toSchemaPageResult } from '~/contracts'
 import { blankToNull, formatDate } from '~/utils'
 import MaguireContextBar from '../../components/MaguireContextBar.vue'
-import MaguirePageCard from '../../components/MaguirePageCard.vue'
 import {
-  createRequestGuard,
   severityTone,
   statusTone,
 } from '../../composables/maguire-helpers'
 import { useMaguireContext } from '../../composables/useMaguireContext'
+
+defineOptions({ name: 'MaguireAlertsView' })
 
 type RuleRow = ResponseOf<'mg-alerts.rules'>['items'][number]
 type IncidentRow = ResponseOf<'mg-alerts.incidents'>['items'][number]
 
 const { t } = useI18n()
 const ctx = useMaguireContext()
-const auth = useAuthStore()
-const reqGuard = createRequestGuard()
 
-const canManage = computed(() => auth.can('maguire.mg-alerts.manage'))
+const incidentsPageRef = ref<SchemaPageInstance | null>(null)
+const rulesPageRef = ref<SchemaPageInstance | null>(null)
 
-const loading = ref(false)
+const loadingIncidents = ref(false)
+const loadingRules = ref(false)
+const loading = computed(() => loadingIncidents.value || loadingRules.value)
+
 const activeTab = ref<'incidents' | 'rules'>('incidents')
-const incidentStatusFilter = ref('all')
-
-const incidents = ref<IncidentRow[]>([])
 const incidentTotal = ref(0)
-const incidentPage = ref(1)
-const incidentPageSize = ref(20)
-
-const rules = ref<RuleRow[]>([])
 const ruleTotal = ref(0)
-const rulePage = ref(1)
-const rulePageSize = ref(20)
 
-// 规则编辑弹窗
+/** 行类型在 SchemaPage 边界放宽成 object，这里按告警事件/规则行类型取用 */
+const asIncident = (row: object) => row as IncidentRow
+const asRule = (row: object) => row as RuleRow
+
+/** 刷新两张列表 */
+function reloadAll(): void {
+  void incidentsPageRef.value?.reload()
+  void rulesPageRef.value?.reload()
+}
+
+const severityOptions: SelectOption[] = [
+  { label: 'info', value: 'info' },
+  { label: 'warning', value: 'warning' },
+  { label: 'critical', value: 'critical' },
+]
+
+const ruleKindOptions: SelectOption[] = [
+  { label: 'FailureSpike', value: 'FailureSpike' },
+  { label: 'QueueBacklog', value: 'QueueBacklog' },
+  { label: 'WorkerOffline', value: 'WorkerOffline' },
+  { label: 'BrowserPoolSaturation', value: 'BrowserPoolSaturation' },
+  { label: 'ApiErrorRate', value: 'ApiErrorRate' },
+]
+
+const incidentStatusOptions: SelectOption[] = [
+  { label: 'open', value: 'open' },
+  { label: 'acked', value: 'acked' },
+  { label: 'resolved', value: 'resolved' },
+]
+
+const enabledOptions = computed<SelectOption[]>(() => [
+  {
+    label: t('maguire.common.enabled'),
+    value: 'true',
+  },
+  {
+    label: t('maguire.common.disabled'),
+    value: 'false',
+  },
+])
+
+/** 告警事件 SchemaPage 资源适配器 */
+const incidentsResource: SchemaResource<IncidentRow> = {
+  page: async (params: SchemaQueryParams) => {
+    loadingIncidents.value = true
+    try {
+      const req = toPageRequest(params, {
+        filters: {
+          runtimeCode: 'eq',
+          status: 'eq',
+          severity: 'eq',
+        },
+      })
+      req.sorts = []
+      if (ctx.runtimeCode && !req.filters.some(item => item.field === 'runtimeCode'))
+        req.filters.push({ field: 'runtimeCode', operator: 'eq', value: ctx.runtimeCode })
+      const resp = await mgAlerts.incidents(req)
+      incidentTotal.value = resp.total
+      return toSchemaPageResult(resp, params)
+    }
+    finally {
+      loadingIncidents.value = false
+    }
+  },
+}
+
+/** 告警规则 SchemaPage 资源适配器 */
+const rulesResource: SchemaResource<RuleRow> = {
+  page: async (params: SchemaQueryParams) => {
+    loadingRules.value = true
+    try {
+      const req = toPageRequest(params, {
+        filters: {
+          runtimeCode: 'eq',
+          ruleKind: 'eq',
+          severity: 'eq',
+          isEnabled: 'eq',
+        },
+      })
+      req.sorts = []
+      if (ctx.runtimeCode && !req.filters.some(item => item.field === 'runtimeCode'))
+        req.filters.push({ field: 'runtimeCode', operator: 'eq', value: ctx.runtimeCode })
+      const resp = await mgAlerts.rules(req)
+      ruleTotal.value = resp.total
+      return toSchemaPageResult(resp, params)
+    }
+    finally {
+      loadingRules.value = false
+    }
+  },
+  remove: async (id) => {
+    await mgAlerts.deleteRule({
+      id: String(id),
+    })
+  },
+}
+
+const incidentFields = computed<ListFieldSchema[]>(() => [
+  {
+    key: 'keyword',
+    title: t('maguire.alerts.target_key'),
+    dataType: 'string',
+    visible: false,
+    searchable: true,
+    searchPlaceholder: t('maguire.alerts.target_key'),
+    order: 0,
+  },
+  {
+    key: 'severity',
+    title: t('maguire.alerts.severity'),
+    dataType: 'enum',
+    searchable: true,
+    options: severityOptions,
+    searchPlaceholder: t('maguire.alerts.severity'),
+    width: 96,
+    exportable: true,
+    order: 1,
+    render: row => renderTag(asIncident(row).severity, severityTone(asIncident(row).severity)),
+  },
+  {
+    key: 'status',
+    title: t('maguire.common.status'),
+    dataType: 'enum',
+    searchable: true,
+    options: incidentStatusOptions,
+    searchPlaceholder: t('maguire.common.status'),
+    width: 100,
+    exportable: true,
+    order: 2,
+    render: row => renderTag(asIncident(row).status, statusTone(asIncident(row).status)),
+  },
+  {
+    key: 'runtimeCode',
+    title: t('maguire.common.runtime'),
+    dataType: 'string',
+    width: 116,
+    ellipsis: true,
+    exportable: true,
+    order: 3,
+  },
+  {
+    key: 'targetKey',
+    title: t('maguire.alerts.target_key'),
+    dataType: 'string',
+    minWidth: 160,
+    ellipsis: true,
+    exportable: true,
+    order: 4,
+  },
+  {
+    key: 'occurrenceCount',
+    title: t('maguire.alerts.occurrences'),
+    dataType: 'number',
+    width: 88,
+    exportable: true,
+    order: 5,
+  },
+  {
+    key: 'note',
+    title: t('maguire.alerts.disposal_note'),
+    dataType: 'string',
+    minWidth: 150,
+    ellipsis: true,
+    exportable: true,
+    order: 6,
+  },
+  {
+    key: 'lastOccurredAtUtc',
+    title: t('maguire.alerts.last_occurred'),
+    dataType: 'datetime',
+    minWidth: 160,
+    exportable: true,
+    order: 7,
+  },
+])
+
+const ruleFields = computed<ListFieldSchema[]>(() => [
+  {
+    key: 'keyword',
+    title: t('maguire.common.name'),
+    dataType: 'string',
+    visible: false,
+    searchable: true,
+    searchPlaceholder: t('maguire.common.name'),
+    order: 0,
+  },
+  {
+    key: 'name',
+    title: t('maguire.common.name'),
+    dataType: 'string',
+    minWidth: 150,
+    ellipsis: true,
+    exportable: true,
+    order: 1,
+  },
+  {
+    key: 'runtimeCode',
+    title: t('maguire.common.runtime'),
+    dataType: 'string',
+    width: 116,
+    ellipsis: true,
+    exportable: true,
+    order: 2,
+  },
+  {
+    key: 'ruleKind',
+    title: t('maguire.alerts.rule_kind'),
+    dataType: 'enum',
+    searchable: true,
+    options: ruleKindOptions,
+    searchPlaceholder: t('maguire.alerts.rule_kind'),
+    width: 160,
+    exportable: true,
+    order: 3,
+    render: row => renderTag(asRule(row).ruleKind, 'info'),
+  },
+  {
+    key: 'severity',
+    title: t('maguire.alerts.severity'),
+    dataType: 'enum',
+    searchable: true,
+    options: severityOptions,
+    searchPlaceholder: t('maguire.alerts.severity'),
+    width: 96,
+    exportable: true,
+    order: 4,
+    render: row => renderTag(asRule(row).severity, severityTone(asRule(row).severity)),
+  },
+  {
+    key: 'windowMinutes',
+    title: t('maguire.alerts.window_minutes'),
+    dataType: 'number',
+    width: 100,
+    exportable: true,
+    order: 5,
+  },
+  {
+    key: 'threshold',
+    title: t('maguire.alerts.threshold'),
+    dataType: 'number',
+    width: 92,
+    exportable: true,
+    order: 6,
+  },
+  {
+    key: 'notificationChannel',
+    title: t('maguire.alerts.channel'),
+    dataType: 'string',
+    width: 130,
+    ellipsis: true,
+    exportable: true,
+    order: 7,
+  },
+  {
+    key: 'isEnabled',
+    title: t('maguire.common.status'),
+    dataType: 'enum',
+    searchable: true,
+    options: enabledOptions.value,
+    searchPlaceholder: t('maguire.common.status'),
+    width: 96,
+    exportable: true,
+    order: 8,
+    render: row => renderTag(
+      asRule(row).isEnabled
+        ? t('maguire.common.enabled')
+        : t('maguire.common.disabled'),
+      asRule(row).isEnabled
+        ? 'success'
+        : 'neutral',
+    ),
+  },
+])
+
+const incidentsSchema = computed<PageSchema>(() => ({
+  pageCode: 'maguire.alerts.incidents',
+  pageName: t('maguire.alerts.tab_incidents'),
+  exportPermission: 'maguire.mg-alerts.read',
+  rowKey: 'id',
+  fields: incidentFields.value,
+  resource: incidentsResource as unknown as PageSchema['resource'],
+  actions: [
+    {
+      key: 'inspect',
+      title: t('maguire.common.inspect'),
+      scope: 'row',
+      icon: 'lucide:eye',
+    },
+    {
+      key: 'ack',
+      title: t('maguire.alerts.ack_btn'),
+      scope: 'row',
+      icon: 'lucide:check',
+      visible: row => asIncident(row).status === 'open',
+      permission: 'maguire.mg-alerts.manage',
+    },
+    {
+      key: 'resolve',
+      title: t('maguire.alerts.resolve_btn'),
+      scope: 'row',
+      icon: 'lucide:check-check',
+      tone: 'success',
+      visible: row => asIncident(row).status !== 'resolved',
+      permission: 'maguire.mg-alerts.manage',
+    },
+  ],
+}))
+
+const rulesSchema = computed<PageSchema>(() => ({
+  pageCode: 'maguire.alerts.rules',
+  pageName: t('maguire.alerts.tab_rules'),
+  exportPermission: 'maguire.mg-alerts.read',
+  batchRemovable: true,
+  removePermission: 'maguire.mg-alerts.manage',
+  rowKey: 'id',
+  fields: ruleFields.value,
+  resource: rulesResource as unknown as PageSchema['resource'],
+  actions: [
+    {
+      key: 'create',
+      title: t('maguire.alerts.create_rule_btn'),
+      scope: 'page',
+      tone: 'brand',
+      icon: 'lucide:plus',
+      permission: 'maguire.mg-alerts.manage',
+    },
+    {
+      key: 'edit',
+      title: t('maguire.common.edit'),
+      scope: 'row',
+      icon: 'lucide:pencil',
+      permission: 'maguire.mg-alerts.manage',
+    },
+    {
+      key: 'disable',
+      title: t('maguire.common.disable'),
+      scope: 'row',
+      icon: 'lucide:power',
+      confirm: true,
+      confirmText: row => `${t('maguire.common.disable')}: ${asRule(row).name}`,
+      visible: row => asRule(row).isEnabled,
+      permission: 'maguire.mg-alerts.manage',
+    },
+    {
+      key: 'enable',
+      title: t('maguire.common.enable'),
+      scope: 'row',
+      icon: 'lucide:power',
+      confirm: true,
+      confirmText: row => `${t('maguire.common.enable')}: ${asRule(row).name}`,
+      visible: row => !asRule(row).isEnabled,
+      permission: 'maguire.mg-alerts.manage',
+    },
+    {
+      key: 'delete',
+      title: t('maguire.common.delete'),
+      scope: 'row',
+      icon: 'lucide:trash-2',
+      tone: 'danger',
+      confirm: true,
+      confirmText: row => t('maguire.alerts.confirm_delete_rule_desc', { name: asRule(row).name }),
+      permission: 'maguire.mg-alerts.manage',
+    },
+  ],
+}))
+
+/** 分发告警事件页签操作 */
+function onIncidentAction(payload: SchemaActionPayload): void {
+  const row = payload.row
+    ? asIncident(payload.row)
+    : undefined
+  if (!row)
+    return
+  switch (payload.key) {
+    case 'inspect':
+      openDetail(row)
+      break
+    case 'ack':
+      openDisposeModal(row, 'ack')
+      break
+    case 'resolve':
+      openDisposeModal(row, 'resolve')
+      break
+  }
+}
+
+/** 分发告警规则页签操作；声明了 confirm 的操作已由 SchemaPage 完成确认 */
+function onRuleAction(payload: SchemaActionPayload): void {
+  const row = payload.row
+    ? asRule(payload.row)
+    : undefined
+  switch (payload.key) {
+    case 'create':
+      openRuleModal()
+      break
+    case 'edit':
+      if (row)
+        openRuleModal(row)
+      break
+    case 'disable':
+    case 'enable':
+      if (row)
+        void toggleRule(row)
+      break
+    case 'delete':
+      if (row)
+        void deleteRule(row)
+      break
+  }
+}
+
+// ── 规则编辑弹窗 ────────────────────────────────────────────────
 const ruleOpen = ref(false)
 const ruleSubmitting = ref(false)
 const editingRuleId = ref<string | null>(null)
@@ -103,86 +506,16 @@ const ruleErrors = useFieldErrors({
   }),
 })
 
-// 事件确认/恢复处置弹窗
+// ── 事件确认/解决处置弹窗 ───────────────────────────────────────
 const disposeOpen = ref(false)
 const disposeSubmitting = ref(false)
 const disposeAction = ref<'ack' | 'resolve'>('ack')
 const disposeIncident = ref<IncidentRow | null>(null)
 const disposeNote = ref('')
 
-// 事件载荷详情抽屉
+// ── 事件载荷详情抽屉 ────────────────────────────────────────────
 const detailOpen = ref(false)
 const detailIncident = ref<IncidentRow | null>(null)
-
-const severityOptions = [
-  { label: 'info', value: 'info' },
-  { label: 'warning', value: 'warning' },
-  { label: 'critical', value: 'critical' },
-]
-
-const ruleKindOptions = [
-  { label: 'FailureSpike', value: 'FailureSpike' },
-  { label: 'QueueBacklog', value: 'QueueBacklog' },
-  { label: 'WorkerOffline', value: 'WorkerOffline' },
-  { label: 'BrowserPoolSaturation', value: 'BrowserPoolSaturation' },
-  { label: 'ApiErrorRate', value: 'ApiErrorRate' },
-]
-
-const incidentStatusOptions = computed(() => [
-  {
-    label: t('maguire.common.all'),
-    value: 'all',
-  },
-  { label: 'open', value: 'open' },
-  { label: 'acked', value: 'acked' },
-  { label: 'resolved', value: 'resolved' },
-])
-
-/** 拉取告警事件与告警规则分页列表 */
-async function fetchAlerts(): Promise<void> {
-  const seq = reqGuard.next()
-  loading.value = true
-  try {
-    const incidentFilters: Array<{ field: string, operator: 'eq', value: string }> = []
-    const ruleFilters: Array<{ field: string, operator: 'eq', value: string }> = []
-    if (ctx.runtimeCode) {
-      incidentFilters.push({ field: 'runtimeCode', operator: 'eq', value: ctx.runtimeCode })
-      ruleFilters.push({ field: 'runtimeCode', operator: 'eq', value: ctx.runtimeCode })
-    }
-    if (incidentStatusFilter.value !== 'all')
-      incidentFilters.push({ field: 'status', operator: 'eq', value: incidentStatusFilter.value })
-
-    const [incResp, ruleResp] = await Promise.all([
-      mgAlerts.incidents({
-        page: { index: incidentPage.value, size: incidentPageSize.value },
-        filters: incidentFilters,
-        sorts: [],
-        keyword: null,
-      }),
-      mgAlerts.rules({
-        page: { index: rulePage.value, size: rulePageSize.value },
-        filters: ruleFilters,
-        sorts: [],
-        keyword: null,
-      }),
-    ])
-    if (!reqGuard.isLatest(seq))
-      return
-    incidents.value = incResp.items
-    incidentTotal.value = incResp.total
-    rules.value = ruleResp.items
-    ruleTotal.value = ruleResp.total
-  }
-  catch (error) {
-    if (!reqGuard.isLatest(seq))
-      return
-    toastLoadFailed(error)
-  }
-  finally {
-    if (reqGuard.isLatest(seq))
-      loading.value = false
-  }
-}
 
 /** 打开告警规则弹窗 */
 function openRuleModal(row?: RuleRow): void {
@@ -229,7 +562,7 @@ async function onRuleSubmit(): Promise<void> {
           isEnabled: ruleForm.isEnabled,
         }), () => {
       ruleOpen.value = false
-      void fetchAlerts()
+      void rulesPageRef.value?.reload()
     })
   }
   finally {
@@ -249,20 +582,14 @@ async function toggleRule(row: RuleRow): Promise<void> {
     notificationChannel: row.notificationChannel ?? null,
     isEnabled: !row.isEnabled,
   }), () => {
-    void fetchAlerts()
+    void rulesPageRef.value?.reload()
   })
 }
 
 /** 删除告警规则 */
 async function deleteRule(row: RuleRow): Promise<void> {
-  const confirmed = await confirmDanger({
-    title: t('maguire.alerts.confirm_delete_rule_title'),
-    content: t('maguire.alerts.confirm_delete_rule_desc', { name: row.name }),
-  })
-  if (!confirmed)
-    return
   await runWithToast('delete', () => mgAlerts.deleteRule({ id: row.id }), () => {
-    void fetchAlerts()
+    void rulesPageRef.value?.reload()
   })
 }
 
@@ -288,7 +615,7 @@ async function onDisposeSubmit(): Promise<void> {
       ? mgAlerts.ack(req)
       : mgAlerts.resolve(req), () => {
       disposeOpen.value = false
-      void fetchAlerts()
+      void incidentsPageRef.value?.reload()
     })
   }
   finally {
@@ -302,201 +629,31 @@ function openDetail(row: IncidentRow): void {
   detailOpen.value = true
 }
 
-const incidentColumns = computed<XDataTableColumn<IncidentRow>[]>(() => [
-  {
-    key: 'severity',
-    title: t('maguire.alerts.severity'),
-    width: 96,
-    render: row => renderTag(row.severity, severityTone(row.severity)),
-  },
-  {
-    key: 'status',
-    title: t('maguire.common.status'),
-    width: 100,
-    render: row => renderTag(row.status, statusTone(row.status)),
-  },
-  {
-    key: 'runtimeCode',
-    title: t('maguire.common.runtime'),
-    width: 116,
-  },
-  {
-    key: 'targetKey',
-    title: t('maguire.alerts.target_key'),
-    minWidth: 160,
-    ellipsis: true,
-  },
-  {
-    key: 'occurrenceCount',
-    title: t('maguire.alerts.occurrences'),
-    width: 88,
-    align: 'right',
-  },
-  {
-    key: 'note',
-    title: t('maguire.alerts.disposal_note'),
-    minWidth: 150,
-    ellipsis: true,
-  },
-  {
-    key: 'lastOccurredAtUtc',
-    title: t('maguire.alerts.last_occurred'),
-    width: 156,
-    render: row => formatDate(row.lastOccurredAtUtc),
-  },
-  {
-    key: 'actions',
-    title: t('maguire.common.actions'),
-    width: 240,
-    fixed: 'right',
-    render: row => h('div', { class: 'mg-row-actions' }, [
-      h(XhButton, {
-        size: 'sm',
-        variant: 'ghost',
-        onClick: () => openDetail(row),
-      }, () => t('maguire.common.inspect')),
-      ...(canManage.value && row.status !== 'resolved'
-        ? [
-            ...(row.status === 'open'
-              ? [
-                  h(XhButton, {
-                    size: 'sm',
-                    variant: 'outline',
-                    onClick: () => openDisposeModal(row, 'ack'),
-                  }, () => t('maguire.alerts.ack_btn')),
-                ]
-              : []),
-            h(XhButton, {
-              size: 'sm',
-              variant: 'subtle',
-              tone: 'success',
-              onClick: () => openDisposeModal(row, 'resolve'),
-            }, () => t('maguire.alerts.resolve_btn')),
-          ]
-        : []),
-    ]),
-  },
-])
-
-const ruleColumns = computed<XDataTableColumn<RuleRow>[]>(() => [
-  {
-    key: 'name',
-    title: t('maguire.common.name'),
-    minWidth: 150,
-    ellipsis: true,
-  },
-  {
-    key: 'runtimeCode',
-    title: t('maguire.common.runtime'),
-    width: 116,
-  },
-  {
-    key: 'ruleKind',
-    title: t('maguire.alerts.rule_kind'),
-    width: 160,
-    render: row => renderTag(row.ruleKind, 'info'),
-  },
-  {
-    key: 'severity',
-    title: t('maguire.alerts.severity'),
-    width: 96,
-    render: row => renderTag(row.severity, severityTone(row.severity)),
-  },
-  {
-    key: 'windowMinutes',
-    title: t('maguire.alerts.window_minutes'),
-    width: 100,
-    align: 'right',
-  },
-  {
-    key: 'threshold',
-    title: t('maguire.alerts.threshold'),
-    width: 92,
-    align: 'right',
-  },
-  {
-    key: 'notificationChannel',
-    title: t('maguire.alerts.channel'),
-    width: 130,
-    ellipsis: true,
-  },
-  {
-    key: 'isEnabled',
-    title: t('maguire.common.status'),
-    width: 96,
-    render: row => renderTag(row.isEnabled
-      ? t('maguire.common.enabled')
-      : t('maguire.common.disabled'), row.isEnabled ? 'success' : 'neutral'),
-  },
-  {
-    key: 'actions',
-    title: t('maguire.common.actions'),
-    width: 220,
-    fixed: 'right',
-    render: row => canManage.value
-      ? h('div', { class: 'mg-row-actions' }, [
-          h(XhButton, {
-            size: 'sm',
-            variant: 'ghost',
-            onClick: () => openRuleModal(row),
-          }, () => t('maguire.common.edit')),
-          h(XhButton, {
-            size: 'sm',
-            variant: 'ghost',
-            onClick: () => toggleRule(row),
-          }, () => row.isEnabled
-            ? t('maguire.common.disable')
-            : t('maguire.common.enable')),
-          h(XhButton, {
-            size: 'sm',
-            variant: 'ghost',
-            tone: 'danger',
-            onClick: () => deleteRule(row),
-          }, () => t('maguire.common.delete')),
-        ])
-      : '-',
-  },
-])
-
 watch(() => ctx.runtimeCode, () => {
   detailOpen.value = false
   detailIncident.value = null
   disposeOpen.value = false
   disposeIncident.value = null
-  void fetchAlerts()
+  reloadAll()
 })
 
 watch(() => ctx.refreshTick, () => {
-  void fetchAlerts()
-})
-
-onMounted(() => {
-  void fetchAlerts()
+  reloadAll()
 })
 </script>
 
 <template>
-  <XPageShell>
-    <template #header>
-      <MaguireContextBar
-        :title="t('maguire.alerts.title')"
-        :show-range="false"
-        :show-tenant="false"
-        :loading="loading"
-      >
-        <template #actions>
-          <XhButton v-if="canManage" size="sm" variant="solid" @click="openRuleModal()">
-            <XhButtonPrefix>
-              <Icon icon="lucide:plus" width="14" height="14" />
-            </XhButtonPrefix>
-            <XhButtonLabel>{{ t('maguire.alerts.create_rule_btn') }}</XhButtonLabel>
-          </XhButton>
-        </template>
-      </MaguireContextBar>
-    </template>
+  <div class="mg-schema-shell">
+    <MaguireContextBar
+      class="shrink-0"
+      :title="t('maguire.alerts.title')"
+      :show-range="false"
+      :show-tenant="false"
+      :loading="loading"
+    />
 
-    <div class="mg-page">
-      <XhAlertRoot tone="info" variant="subtle">
+    <div class="mg-schema-body">
+      <XhAlertRoot tone="info" variant="subtle" class="shrink-0">
         <XhAlertIndicator>
           <Icon icon="lucide:info" width="16" height="16" />
         </XhAlertIndicator>
@@ -505,64 +662,25 @@ onMounted(() => {
         </XhAlertContent>
       </XhAlertRoot>
 
-      <MaguirePageCard
-        icon="lucide:bell-ring"
-        :title="t('maguire.alerts.center_title')"
-        :loading="loading"
-      >
-        <XhTabsRoot v-model:value="activeTab" variant="line">
-          <XhTabsList>
-            <XhTabsTrigger value="incidents">
-              {{ t('maguire.alerts.tab_incidents') }} ({{ incidentTotal }})
-            </XhTabsTrigger>
-            <XhTabsTrigger value="rules">
-              {{ t('maguire.alerts.tab_rules') }} ({{ ruleTotal }})
-            </XhTabsTrigger>
-            <XhTabsIndicator />
-          </XhTabsList>
+      <XhTabsRoot v-model:value="activeTab" variant="line" class="mg-schema-tabs">
+        <XhTabsList>
+          <XhTabsTrigger value="incidents">
+            {{ t('maguire.alerts.tab_incidents') }} ({{ incidentTotal }})
+          </XhTabsTrigger>
+          <XhTabsTrigger value="rules">
+            {{ t('maguire.alerts.tab_rules') }} ({{ ruleTotal }})
+          </XhTabsTrigger>
+          <XhTabsIndicator />
+        </XhTabsList>
 
-          <XhTabsContent value="incidents" class="mg-tab-body">
-            <div class="mg-toolbar">
-              <XSelect
-                v-model:value="incidentStatusFilter"
-                :options="incidentStatusOptions"
-                class="mg-state-select"
-                :aria-label="t('maguire.common.status')"
-              />
-              <XhButton size="sm" variant="outline" @click="fetchAlerts">
-                <XhButtonLabel>{{ t('maguire.common.filter') }}</XhButtonLabel>
-              </XhButton>
-            </div>
-            <XDataTable
-              :columns="incidentColumns"
-              :data="incidents"
-              row-key="id"
-              :loading="loading"
-              :pagination="{
-                page: incidentPage,
-                pageSize: incidentPageSize,
-                itemCount: incidentTotal,
-                onUpdatePage: (next) => { incidentPage = next; void fetchAlerts() },
-              }"
-            />
-          </XhTabsContent>
+        <XhTabsContent value="incidents" class="mg-schema-tab-panel">
+          <SchemaPage ref="incidentsPageRef" :schema="incidentsSchema" @action="onIncidentAction" />
+        </XhTabsContent>
 
-          <XhTabsContent value="rules" class="mg-tab-body">
-            <XDataTable
-              :columns="ruleColumns"
-              :data="rules"
-              row-key="id"
-              :loading="loading"
-              :pagination="{
-                page: rulePage,
-                pageSize: rulePageSize,
-                itemCount: ruleTotal,
-                onUpdatePage: (next) => { rulePage = next; void fetchAlerts() },
-              }"
-            />
-          </XhTabsContent>
-        </XhTabsRoot>
-      </MaguirePageCard>
+        <XhTabsContent value="rules" class="mg-schema-tab-panel">
+          <SchemaPage ref="rulesPageRef" :schema="rulesSchema" @action="onRuleAction" />
+        </XhTabsContent>
+      </XhTabsRoot>
     </div>
 
     <!-- 告警规则 CRUD 弹窗 -->
@@ -658,73 +776,40 @@ onMounted(() => {
 
     <!-- 事件载荷详情抽屉 -->
     <XhDrawerRoot v-model:open="detailOpen" placement="right">
-      <XhDrawerContent class="w-4xl">
-        <XhDrawerTitle>{{ t('maguire.alerts.incident_detail_title') }}</XhDrawerTitle>
+      <XhDrawerContent class="w-4xl overflow-hidden">
+        <XhDrawerHeader>
+          <XhDrawerTitle>{{ t('maguire.alerts.incident_detail_title') }}</XhDrawerTitle>
+        </XhDrawerHeader>
         <XhDrawerCloseTrigger />
-        <div v-if="detailIncident" class="mg-drawer-stack">
-          <XhDescriptionsRoot :columns="2" variant="outline" size="sm">
-            <XhDescriptionsItem>
-              <XhDescriptionsLabel>{{ t('maguire.common.runtime') }}</XhDescriptionsLabel>
-              <XhDescriptionsValue>{{ detailIncident.runtimeCode }}</XhDescriptionsValue>
-            </XhDescriptionsItem>
-            <XhDescriptionsItem>
-              <XhDescriptionsLabel>{{ t('maguire.alerts.target_key') }}</XhDescriptionsLabel>
-              <XhDescriptionsValue>{{ detailIncident.targetKey }}</XhDescriptionsValue>
-            </XhDescriptionsItem>
-            <XhDescriptionsItem>
-              <XhDescriptionsLabel>{{ t('maguire.alerts.acked_by') }}</XhDescriptionsLabel>
-              <XhDescriptionsValue>{{ detailIncident.ackedBy ?? '-' }}</XhDescriptionsValue>
-            </XhDescriptionsItem>
-            <XhDescriptionsItem>
-              <XhDescriptionsLabel>{{ t('maguire.alerts.resolved_at') }}</XhDescriptionsLabel>
-              <XhDescriptionsValue>{{ formatDate(detailIncident.resolvedAtUtc) }}</XhDescriptionsValue>
-            </XhDescriptionsItem>
-            <XhDescriptionsItem :span="2">
-              <XhDescriptionsLabel>{{ t('maguire.alerts.disposal_note') }}</XhDescriptionsLabel>
-              <XhDescriptionsValue>{{ detailIncident.note ?? '-' }}</XhDescriptionsValue>
-            </XhDescriptionsItem>
-          </XhDescriptionsRoot>
+        <XhDrawerBody class="mg-drawer-body">
+          <div v-if="detailIncident" class="mg-drawer-stack">
+            <XhDescriptionsRoot :columns="2" variant="outline" size="sm">
+              <XhDescriptionsItem>
+                <XhDescriptionsLabel>{{ t('maguire.common.runtime') }}</XhDescriptionsLabel>
+                <XhDescriptionsValue>{{ detailIncident.runtimeCode }}</XhDescriptionsValue>
+              </XhDescriptionsItem>
+              <XhDescriptionsItem>
+                <XhDescriptionsLabel>{{ t('maguire.alerts.target_key') }}</XhDescriptionsLabel>
+                <XhDescriptionsValue>{{ detailIncident.targetKey }}</XhDescriptionsValue>
+              </XhDescriptionsItem>
+              <XhDescriptionsItem>
+                <XhDescriptionsLabel>{{ t('maguire.alerts.acked_by') }}</XhDescriptionsLabel>
+                <XhDescriptionsValue>{{ detailIncident.ackedBy ?? '-' }}</XhDescriptionsValue>
+              </XhDescriptionsItem>
+              <XhDescriptionsItem>
+                <XhDescriptionsLabel>{{ t('maguire.alerts.resolved_at') }}</XhDescriptionsLabel>
+                <XhDescriptionsValue>{{ formatDate(detailIncident.resolvedAtUtc) }}</XhDescriptionsValue>
+              </XhDescriptionsItem>
+              <XhDescriptionsItem :span="2">
+                <XhDescriptionsLabel>{{ t('maguire.alerts.disposal_note') }}</XhDescriptionsLabel>
+                <XhDescriptionsValue>{{ detailIncident.note ?? '-' }}</XhDescriptionsValue>
+              </XhDescriptionsItem>
+            </XhDescriptionsRoot>
 
-          <XJsonBlock :raw="detailIncident.payloadJson" :default-expanded-depth="2" max-height="24rem" />
-        </div>
+            <XJsonBlock :raw="detailIncident.payloadJson" :default-expanded-depth="2" max-height="24rem" />
+          </div>
+        </XhDrawerBody>
       </XhDrawerContent>
     </XhDrawerRoot>
-  </XPageShell>
+  </div>
 </template>
-
-<style scoped>
-.mg-page {
-  display: flex;
-  flex-direction: column;
-  gap: var(--xh-space-4);
-  padding: var(--xh-space-4);
-}
-
-.mg-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--xh-space-2);
-  align-items: center;
-  margin-block-end: var(--xh-space-3);
-}
-
-.mg-state-select {
-  inline-size: 10rem;
-}
-
-.mg-tab-body {
-  padding-block-start: var(--xh-space-3);
-}
-
-.mg-drawer-stack {
-  display: flex;
-  flex-direction: column;
-  gap: var(--xh-space-4);
-}
-
-:deep(.mg-row-actions) {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--xh-space-1);
-}
-</style>

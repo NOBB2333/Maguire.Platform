@@ -20,14 +20,20 @@ import {
   XhGraphChartRoot,
   XhHeatmapRoot,
   XhSpinner,
+  XhTabsContent,
+  XhTabsIndicator,
+  XhTabsList,
+  XhTabsRoot,
+  XhTabsTrigger,
   XhTagLabel,
   XhTagRoot,
 } from '@xihan-ui/vue'
 import { computed, h, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useRoute } from 'vue-router'
 import { renderTag, XDataTable, XEditModal, XFieldLabel, XInput, XJsonBlock, XPageShell } from '~/components'
 import { toast, toastLoadFailed } from '~/composables'
-import { mgCluster } from '~/contracts'
+import { mgCluster, mgPackages } from '~/contracts'
 import { useAuthStore } from '~/stores'
 import MaguireContextBar from '../../components/MaguireContextBar.vue'
 import MaguirePageCard from '../../components/MaguirePageCard.vue'
@@ -71,17 +77,49 @@ interface PartitionRow {
   phase: string
 }
 
+interface MatrixVersionSummary {
+  key: string
+  packageId: string
+  version: string
+  contentHash: string
+  authoritativeState: string
+  isDefaultActive: boolean
+  loadedWorkerCount: number
+  activeWorkerCount: number
+  failedWorkerCount: number
+  missingWorkerCount: number
+}
+
+interface DriftRow {
+  key: string
+  workerId: string
+  packageVersion: string
+  authoritativeState: string
+  pluginState: string
+  isStale: boolean
+  isTelemetryStale: boolean
+  sanitizedError: string
+  confirmedAtUtc: string
+}
+
 const BYTES_PER_MB = 1024 * 1024
 
 const { t, locale } = useI18n()
+const route = useRoute()
 const ctx = useMaguireContext()
 const auth = useAuthStore()
 const reqGuard = createRequestGuard()
+const matrixGuard = createRequestGuard()
 const drainPreviewGuard = createRequestGuard()
 
 const canManage = computed(() => auth.can('maguire.mg-cluster.manage'))
+const canReadPackages = computed(() => auth.can('maguire.mg-packages.read'))
 
+const activeTopTab = ref<'topology' | 'matrix'>('topology')
 const loading = ref(false)
+const matrixLoading = ref(false)
+const matrixCoverage = ref<string | null>(null)
+const rawMatrix = ref<unknown>(null)
 const topology = ref<TopologyResp | null>(null)
 const workers = ref<WorkerRow[]>([])
 const partitions = ref<PartitionRow[]>([])
@@ -472,12 +510,14 @@ const partitionColumns = computed<XDataTableColumn<PartitionRow>[]>(() => [
     key: 'partitionId',
     title: 'Partition',
     minWidth: 140,
+    ellipsis: true,
     render: row => h('span', { class: 'mg-mono' }, row.partitionId),
   },
   {
     key: 'ownerWorkerId',
     title: t('maguire.cluster.worker_id'),
     minWidth: 160,
+    ellipsis: true,
     render: row => h('span', { class: 'mg-mono' }, row.ownerWorkerId || '-'),
   },
   {
@@ -497,21 +537,263 @@ const partitionColumns = computed<XDataTableColumn<PartitionRow>[]>(() => [
   },
 ])
 
+/** 节点插件状态映射为热力图离散等级 */
+function stateToHeatLevel(pluginState: string, isStale: boolean, isTelemetryStale: boolean): number {
+  const normalized = pluginState.toLowerCase()
+  if ([
+    'unloadfailed',
+    'loadfailed',
+    'validationfailed',
+    'error',
+    'failed',
+  ].includes(normalized)) {
+    return 4
+  }
+  if (isStale || isTelemetryStale || normalized === 'drift' || normalized === 'mismatch')
+    return 3
+  if (normalized === 'draining')
+    return 2
+  if (['loaded', 'active', 'ready'].includes(normalized))
+    return 1
+  return 0
+}
+
+/** 拉取 Worker × 制品版本 2D 矩阵与漂移告警 */
+async function fetchMatrix(): Promise<void> {
+  if (!canReadPackages.value) {
+    rawMatrix.value = null
+    return
+  }
+  const seq = matrixGuard.next()
+  matrixLoading.value = true
+  try {
+    const resp = await mgPackages.matrix({ runtimeCode: ctx.runtimeCode })
+    if (!matrixGuard.isLatest(seq))
+      return
+    matrixCoverage.value = resp.coverage
+    rawMatrix.value = resp.matrix ?? null
+  }
+  catch (error) {
+    if (!matrixGuard.isLatest(seq))
+      return
+    toastLoadFailed(error)
+  }
+  finally {
+    if (matrixGuard.isLatest(seq))
+      matrixLoading.value = false
+  }
+}
+
+const matrixModel = computed(() => {
+  const workerSet = new Set<string>()
+  const artifactSet = new Set<string>()
+  const cells: HeatmapValue[] = []
+  const versionSummaries: MatrixVersionSummary[] = []
+  const drifts: DriftRow[] = []
+
+  const versionRows = extractRecordList(rawMatrix.value, ['versions'])
+  for (const ver of versionRows) {
+    const packageId = pickString(ver, ['packageId', 'packageCode'], 'pkg')
+    const version = pickString(ver, ['version'], 'unknown')
+    const contentHash = pickString(ver, ['contentHash'], '')
+    const authoritativeState = pickString(ver, ['authoritativeState', 'state'], 'Unknown')
+    const isDefaultActive = pickBoolean(ver, ['isDefaultActive'], false)
+    const loadedWorkerCount = pickNumber(ver, ['loadedWorkerCount'], 0) ?? 0
+    const activeWorkerCount = pickNumber(ver, ['activeWorkerCount'], 0) ?? 0
+    const failedWorkerCount = pickNumber(ver, ['failedWorkerCount'], 0) ?? 0
+    const missingWorkerCount = pickNumber(ver, ['missingWorkerCount'], 0) ?? 0
+    const artifact = `${packageId} (${version})`
+    artifactSet.add(artifact)
+    versionSummaries.push({
+      key: artifact,
+      packageId,
+      version,
+      contentHash,
+      authoritativeState,
+      isDefaultActive,
+      loadedWorkerCount,
+      activeWorkerCount,
+      failedWorkerCount,
+      missingWorkerCount,
+    })
+
+    const workerStates = extractRecordList(ver, ['workerStates'])
+    for (const cell of workerStates) {
+      const workerId = pickString(cell, ['workerId'], 'worker')
+      const pluginState = pickString(cell, ['pluginState', 'state'], 'Unknown')
+      const isStale = pickBoolean(cell, ['isStale'], false)
+      const isTelemetryStale = pickBoolean(cell, ['isTelemetryStale'], false)
+      const sanitizedError = pickString(cell, ['sanitizedError', 'errorMessage', 'error'], '')
+      const confirmedAtUtc = pickString(cell, ['confirmedAtUtc'], '')
+      workerSet.add(workerId)
+      cells.push({
+        row: workerId,
+        column: artifact,
+        value: stateToHeatLevel(pluginState, isStale, isTelemetryStale),
+      })
+
+      const isFailed = [
+        'unloadfailed',
+        'loadfailed',
+        'validationfailed',
+        'error',
+        'failed',
+        'missing',
+        'unknown',
+      ].includes(pluginState.toLowerCase())
+      if (isFailed || isStale || isTelemetryStale || sanitizedError) {
+        drifts.push({
+          key: `${workerId}:${artifact}`,
+          workerId,
+          packageVersion: artifact,
+          authoritativeState,
+          pluginState,
+          isStale,
+          isTelemetryStale,
+          sanitizedError,
+          confirmedAtUtc,
+        })
+      }
+    }
+  }
+
+  return {
+    workers: [...workerSet],
+    artifacts: [...artifactSet],
+    cells,
+    versionSummaries,
+    drifts,
+  }
+})
+
+const versionSummaryColumns = computed<XDataTableColumn<MatrixVersionSummary>[]>(() => [
+  {
+    key: 'packageId',
+    title: t('maguire.packages.package_code'),
+    minWidth: 140,
+    ellipsis: true,
+    render: row => h('span', { class: 'mg-mono' }, row.packageId),
+  },
+  {
+    key: 'version',
+    title: t('maguire.packages.version'),
+    width: 150,
+    render: row => h('div', { class: 'mg-cell-inline' }, [
+      h('span', { class: 'mg-mono' }, row.version),
+      ...(row.isDefaultActive
+        ? [
+            renderTag(t('maguire.packages.default_active'), 'success'),
+          ]
+        : []),
+    ]),
+  },
+  {
+    key: 'authoritativeState',
+    title: t('maguire.packages.authoritative_state'),
+    width: 130,
+    render: row => renderTag(row.authoritativeState, statusTone(row.authoritativeState)),
+  },
+  {
+    key: 'contentHash',
+    title: t('maguire.packages.content_hash'),
+    minWidth: 150,
+    ellipsis: true,
+    render: row => h('span', { class: 'mg-mono' }, row.contentHash || '-'),
+  },
+  {
+    key: 'missingWorkerCount',
+    title: t('maguire.packages.missing_workers'),
+    width: 100,
+    align: 'right',
+    render: row => row.missingWorkerCount > 0
+      ? renderTag(String(row.missingWorkerCount), 'danger')
+      : String(row.missingWorkerCount),
+  },
+  {
+    key: 'failedWorkerCount',
+    title: t('maguire.runs.stage_failed'),
+    width: 96,
+    align: 'right',
+    render: row => row.failedWorkerCount > 0
+      ? renderTag(String(row.failedWorkerCount), 'danger')
+      : String(row.failedWorkerCount),
+  },
+])
+
+const driftColumns = computed<XDataTableColumn<DriftRow>[]>(() => [
+  {
+    key: 'workerId',
+    title: t('maguire.cluster.worker_id'),
+    minWidth: 150,
+    ellipsis: true,
+  },
+  {
+    key: 'packageVersion',
+    title: t('maguire.packages.deployed_version'),
+    minWidth: 160,
+    ellipsis: true,
+  },
+  {
+    key: 'authoritativeState',
+    title: t('maguire.packages.authoritative_state'),
+    width: 124,
+    render: row => renderTag(row.authoritativeState, statusTone(row.authoritativeState)),
+  },
+  {
+    key: 'pluginState',
+    title: t('maguire.common.status'),
+    width: 180,
+    render: row => h('div', { class: 'mg-cell-inline' }, [
+      renderTag(row.pluginState, statusTone(row.pluginState)),
+      ...(row.isStale
+        ? [
+            renderTag(t('maguire.packages.worker_stale'), 'warning'),
+          ]
+        : []),
+      ...(row.isTelemetryStale
+        ? [
+            renderTag(t('maguire.packages.telemetry_stale'), 'warning'),
+          ]
+        : []),
+    ]),
+  },
+  {
+    key: 'sanitizedError',
+    title: t('maguire.common.detail'),
+    minWidth: 180,
+    ellipsis: true,
+  },
+])
+
 watch(() => ctx.runtimeCode, () => {
   drainPreviewGuard.invalidate()
   drainModalOpen.value = false
   drainTargetWorker.value = null
   drainPreview.value = null
   drainPreviewRuntime.value = null
+  rawMatrix.value = null
   void fetchCluster()
+  if (activeTopTab.value === 'matrix' || canReadPackages.value)
+    void fetchMatrix()
 })
 
 watch(() => ctx.refreshTick, () => {
   void fetchCluster()
+  if (activeTopTab.value === 'matrix')
+    void fetchMatrix()
+})
+
+watch(activeTopTab, (tab) => {
+  if (tab === 'matrix' && rawMatrix.value === null && !matrixLoading.value)
+    void fetchMatrix()
 })
 
 onMounted(() => {
+  if (route.query.tab === 'matrix' && canReadPackages.value)
+    activeTopTab.value = 'matrix'
   void fetchCluster()
+  if (canReadPackages.value && activeTopTab.value === 'matrix')
+    void fetchMatrix()
 })
 </script>
 
@@ -520,10 +802,10 @@ onMounted(() => {
     <template #header>
       <MaguireContextBar
         :title="t('maguire.cluster.title')"
-        :coverage="topology?.coverage ?? null"
+        :coverage="activeTopTab === 'matrix' ? matrixCoverage : (topology?.coverage ?? null)"
         :show-range="false"
         :show-tenant="false"
-        :loading="loading"
+        :loading="activeTopTab === 'matrix' ? matrixLoading : loading"
       />
     </template>
 
@@ -537,80 +819,150 @@ onMounted(() => {
         </XhAlertContent>
       </XhAlertRoot>
 
-      <!-- Spider <-> Run <-> Worker 交互力导向拓扑图 -->
-      <MaguirePageCard
-        icon="lucide:network"
-        :title="t('maguire.cluster.viz_topology_title')"
-        :subtitle="t('maguire.cluster.viz_topology_desc')"
-        :loading="loading"
-        :empty="!graphModel.nodes.length"
-      >
-        <template #extra>
-          <div class="mg-pills">
-            <XhTagRoot variant="subtle" size="sm" tone="info">
-              <XhTagLabel>{{ t('maguire.cluster.workers_count') }}: {{ topology?.workerCount ?? workers.length }}</XhTagLabel>
-            </XhTagRoot>
-            <XhTagRoot variant="subtle" size="sm" tone="brand">
-              <XhTagLabel>{{ t('maguire.cluster.partitions_count') }}: {{ topology?.partitionCount ?? partitions.length }}</XhTagLabel>
-            </XhTagRoot>
-          </div>
-        </template>
-        <div class="mg-graph-box">
-          <XhGraphChartRoot
-            :nodes="graphModel.nodes"
-            :links="graphModel.links"
-            layout="force"
-            directed
-            draggable-nodes
-            zoom
-            :locale="locale"
-            :aria-label="t('maguire.cluster.viz_topology_title')"
-          />
-        </div>
-      </MaguirePageCard>
+      <XhTabsRoot v-model:value="activeTopTab" variant="line">
+        <XhTabsList>
+          <XhTabsTrigger value="topology">
+            {{ t('maguire.cluster.tab_topology') }}
+          </XhTabsTrigger>
+          <XhTabsTrigger v-if="canReadPackages" value="matrix">
+            {{ t('maguire.cluster.tab_version_matrix') }}
+          </XhTabsTrigger>
+          <XhTabsIndicator />
+        </XhTabsList>
 
-      <!-- HRW 真实分区矩阵与明细表 -->
-      <MaguirePageCard
-        icon="lucide:grid-2x2"
-        :title="t('maguire.cluster.viz_partition_title')"
-        :subtitle="t('maguire.cluster.viz_partition_desc')"
-        :loading="loading"
-        :empty="!partitionMatrix.cells.length"
-      >
-        <div class="mg-heatmap-scroll">
-          <XhHeatmapRoot
-            variant="matrix"
-            :rows="partitionMatrix.rows"
-            :columns="partitionMatrix.columns"
-            :value="partitionMatrix.cells"
-            :levels="4"
-            palette="cyan"
-            :locale="locale"
-            :aria-label="t('maguire.cluster.viz_partition_title')"
-          />
-        </div>
-        <XDataTable
-          v-if="partitions.length"
-          :columns="partitionColumns"
-          :data="partitions"
-          row-key="partitionId"
-          size="sm"
-        />
-      </MaguirePageCard>
+        <XhTabsContent value="topology" class="mg-tab-body">
+          <!-- Spider <-> Run <-> Worker 交互力导向拓扑图 -->
+          <MaguirePageCard
+            icon="lucide:network"
+            :title="t('maguire.cluster.viz_topology_title')"
+            :subtitle="t('maguire.cluster.viz_topology_desc')"
+            :loading="loading"
+            :empty="!graphModel.nodes.length"
+          >
+            <template #extra>
+              <div class="mg-pills">
+                <XhTagRoot variant="subtle" size="sm" tone="info">
+                  <XhTagLabel>{{ t('maguire.cluster.workers_count') }}: {{ topology?.workerCount ?? workers.length }}</XhTagLabel>
+                </XhTagRoot>
+                <XhTagRoot variant="subtle" size="sm" tone="brand">
+                  <XhTagLabel>{{ t('maguire.cluster.partitions_count') }}: {{ topology?.partitionCount ?? partitions.length }}</XhTagLabel>
+                </XhTagRoot>
+              </div>
+            </template>
+            <div class="mg-graph-box">
+              <XhGraphChartRoot
+                :nodes="graphModel.nodes"
+                :links="graphModel.links"
+                layout="force"
+                directed
+                draggable-nodes
+                zoom
+                :locale="locale"
+                :aria-label="t('maguire.cluster.viz_topology_title')"
+              />
+            </div>
+          </MaguirePageCard>
 
-      <!-- 工作节点真实遥测表 -->
-      <MaguirePageCard
-        icon="lucide:cpu"
-        :title="t('maguire.cluster.workers_table_title')"
-        :loading="loading"
-      >
-        <XDataTable
-          :columns="workerColumns"
-          :data="workers"
-          row-key="workerId"
-          :loading="loading"
-        />
-      </MaguirePageCard>
+          <!-- HRW 真实分区矩阵与明细表 -->
+          <MaguirePageCard
+            icon="lucide:grid-2x2"
+            :title="t('maguire.cluster.viz_partition_title')"
+            :subtitle="t('maguire.cluster.viz_partition_desc')"
+            :loading="loading"
+            :empty="!partitionMatrix.cells.length"
+          >
+            <div class="mg-heatmap-scroll">
+              <XhHeatmapRoot
+                variant="matrix"
+                :rows="partitionMatrix.rows"
+                :columns="partitionMatrix.columns"
+                :value="partitionMatrix.cells"
+                :levels="4"
+                palette="cyan"
+                :locale="locale"
+                :aria-label="t('maguire.cluster.viz_partition_title')"
+              />
+            </div>
+            <XDataTable
+              v-if="partitions.length"
+              :columns="partitionColumns"
+              :data="partitions"
+              row-key="partitionId"
+            />
+          </MaguirePageCard>
+
+          <!-- 工作节点真实遥测表 -->
+          <MaguirePageCard
+            icon="lucide:cpu"
+            :title="t('maguire.cluster.workers_table_title')"
+            :loading="loading"
+          >
+            <XDataTable
+              :columns="workerColumns"
+              :data="workers"
+              row-key="workerId"
+              :loading="loading"
+            />
+          </MaguirePageCard>
+        </XhTabsContent>
+
+        <XhTabsContent v-if="canReadPackages" value="matrix" class="mg-tab-body">
+          <MaguirePageCard
+            icon="lucide:grid-3x3"
+            :title="t('maguire.packages.viz_matrix_title')"
+            :subtitle="t('maguire.packages.viz_matrix_desc')"
+            :loading="matrixLoading"
+            :empty="!matrixModel.cells.length"
+          >
+            <template #extra>
+              <div class="mg-toolbar">
+                <XhTagRoot variant="subtle" size="sm" tone="success">
+                  <XhTagLabel>1: {{ t('maguire.packages.state_loaded') }}</XhTagLabel>
+                </XhTagRoot>
+                <XhTagRoot variant="subtle" size="sm" tone="warning">
+                  <XhTagLabel>2: {{ t('maguire.packages.state_draining') }}</XhTagLabel>
+                </XhTagRoot>
+                <XhTagRoot variant="subtle" size="sm" tone="danger">
+                  <XhTagLabel>3-4: {{ t('maguire.packages.state_drift_error') }}</XhTagLabel>
+                </XhTagRoot>
+              </div>
+            </template>
+            <div class="mg-heatmap-scroll">
+              <XhHeatmapRoot
+                variant="matrix"
+                :rows="matrixModel.workers"
+                :columns="matrixModel.artifacts"
+                :value="matrixModel.cells"
+                :levels="5"
+                palette="amber"
+                :locale="locale"
+                :aria-label="t('maguire.packages.viz_matrix_title')"
+              />
+            </div>
+            <XDataTable
+              v-if="matrixModel.versionSummaries.length"
+              :columns="versionSummaryColumns"
+              :data="matrixModel.versionSummaries"
+              row-key="key"
+            />
+          </MaguirePageCard>
+
+          <MaguirePageCard
+            v-if="matrixModel.drifts.length"
+            icon="lucide:alert-octagon"
+            :title="t('maguire.packages.drift_title')"
+            :subtitle="t('maguire.packages.drift_desc')"
+            :loading="matrixLoading"
+          >
+            <XDataTable
+              :columns="driftColumns"
+              :data="matrixModel.drifts"
+              row-key="key"
+              :loading="matrixLoading"
+            />
+          </MaguirePageCard>
+        </XhTabsContent>
+      </XhTabsRoot>
     </div>
 
     <!-- 安全排空预览 + 键入节点名确认护栏弹窗 -->

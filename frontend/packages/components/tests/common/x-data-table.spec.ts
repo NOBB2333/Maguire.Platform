@@ -9,6 +9,7 @@ import type { TableColumnDef } from '@xihan-ui/headless'
 import { mount } from '@vue/test-utils'
 import { XhTableRoot } from '@xihan-ui/vue'
 import { describe, expect, it, vi } from 'vitest'
+import { nextTick } from 'vue'
 import XDataTable from '~/components/common/XDataTable.vue'
 import { i18n } from '~/locales'
 
@@ -121,5 +122,46 @@ describe('xDataTable 与列表页同一副样式', () => {
 
     expect(withoutSizeChange.find('.x-data-table__footer [data-scope="select"]').exists()).toBe(false)
     expect(withSizeChange.find('.x-data-table__footer [data-scope="select"]').exists()).toBe(true)
+  })
+
+  it('ellipsis 列真实溢出时弹出提示浮层，未溢出时不显示，离开后隐藏', async () => {
+    const longText = '这是一段很长的单元格文本用于验证溢出悬停提示是否正常弹出'
+    const wrapper = mountTable({
+      columns: [
+        { key: 'name', title: '名称', ellipsis: true },
+      ],
+      data: [
+        { basicId: '1', name: longText },
+        { basicId: '2', name: '短文本' },
+      ],
+      attachTo: document.body,
+    })
+
+    const spans = wrapper.findAll('.x-data-table__cell-text')
+    expect(spans).toHaveLength(2)
+
+    const overflowEl = spans[0]!.element as HTMLElement
+    Object.defineProperty(overflowEl, 'scrollWidth', { value: 320, configurable: true })
+    Object.defineProperty(overflowEl, 'clientWidth', { value: 120, configurable: true })
+    await spans[0]!.trigger('mouseenter')
+    await nextTick()
+
+    const tip = document.body.querySelector('[data-part="ellipsis-tooltip"]')
+    expect(tip).not.toBeNull()
+    expect(tip?.getAttribute('role')).toBe('tooltip')
+    expect(tip?.textContent?.trim()).toBe(longText)
+
+    await spans[0]!.trigger('mouseleave')
+    await nextTick()
+    expect(document.body.querySelector('[data-part="ellipsis-tooltip"]')).toBeNull()
+
+    const normalEl = spans[1]!.element as HTMLElement
+    Object.defineProperty(normalEl, 'scrollWidth', { value: 80, configurable: true })
+    Object.defineProperty(normalEl, 'clientWidth', { value: 120, configurable: true })
+    await spans[1]!.trigger('mouseenter')
+    await nextTick()
+    expect(document.body.querySelector('[data-part="ellipsis-tooltip"]')).toBeNull()
+
+    wrapper.unmount()
   })
 })
