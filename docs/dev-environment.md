@@ -8,7 +8,7 @@
 
 | 工具 | 要求 | 用途 |
 | --- | --- | --- |
-| .NET SDK | .NET 10（目标框架 `net10.0`） | 后端构建、测试与运行；仓库根的 `global.json` 只指定测试运行器，不锁 SDK 版本 |
+| .NET SDK | .NET 11（目标框架 `net11.0`，C# 15.0） | 后端构建、测试与运行；仓库根的 `global.json` 只指定测试运行器，不锁 SDK 版本 |
 | Node.js | 24+ | 前端与文档站 |
 | pnpm | 11+ | 前端包管理；`frontend/package.json` 的 `packageManager` 写了确切版本，pnpm 会自动切换。前端没有锁文件，安装一律带 `--no-frozen-lockfile` |
 | Git | 近期版本即可 | 检出 BasicApp；以源码联调框架时再检出 XiHan.Framework |

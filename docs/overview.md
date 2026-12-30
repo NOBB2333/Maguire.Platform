@@ -80,7 +80,7 @@
 
 | 项 | 选型 |
 | --- | --- |
-| 运行时 | .NET 10（`net10.0`；警告即错误、Nullable、代码风格在构建期执行） |
+| 运行时 | .NET 11（`net11.0` / C# 15.0；警告即错误、Nullable、代码风格在构建期执行） |
 | 框架 | XiHan.Framework（Full Profile，NuGet 包；联调时以源码引用锁定提交） |
 | 数据 | SqlSugar（框架 `Persistence.SqlSugar`），PostgreSQL 为缺省库 |
 | 认证 | 框架 `Security.Jwt` 校验 HS256；签发、刷新与会话由 Identity 负责 |
