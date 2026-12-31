@@ -30,6 +30,7 @@ import {
   createRequestGuard,
   extractRecordList,
   isActionableId,
+  parsePlanTriggerOutcome,
   pickBoolean,
   pickNumber,
   pickString,
@@ -405,18 +406,31 @@ async function toggleEnabled(row: PlanRow, next: boolean): Promise<void> {
   }), reload)
 }
 
-/** 立即触发计划 */
+/** 立即触发计划并按真实触发结果展示运行号或跳过原因 */
 async function triggerNow(row: PlanRow): Promise<void> {
   if (!ctx.hasExplicitRuntime) {
     toast.warning(t('maguire.context.explicit_runtime_required'))
     return
   }
   try {
-    await mgPlans.trigger({
+    const resp = await mgPlans.trigger({
       ...ctx.queryContext(),
       planId: row.planId,
     })
-    toast.success(t('maguire.plans.trigger_success'))
+    const outcome = parsePlanTriggerOutcome(resp.data)
+    // 生成真实运行号时反馈成功，否则以警告提示跳过状态与原因
+    if (outcome.kind === 'fired') {
+      toast.success(t('maguire.plans.trigger_fired_with_run', { runId: outcome.runId }))
+    }
+    else if (outcome.kind === 'skipped') {
+      toast.warning(t('maguire.plans.trigger_skipped', {
+        status: outcome.status,
+        reason: outcome.reason || '-',
+      }))
+    }
+    else {
+      toast.success(t('maguire.plans.trigger_success'))
+    }
     reload()
   }
   catch (error) {

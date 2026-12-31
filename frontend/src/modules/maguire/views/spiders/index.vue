@@ -37,6 +37,7 @@ import { mgPackages, mgRuns, mgSpiders, toSchemaPageResult } from '~/contracts'
 import { useAuthStore } from '~/stores'
 import { formatDate } from '~/utils'
 import MaguireContextBar from '../../components/MaguireContextBar.vue'
+import PackageDocsViewer from '../../components/PackageDocsViewer.vue'
 import PackageRegistryPanel from '../../components/PackageRegistryPanel.vue'
 import PlanListPanel from '../../components/PlanListPanel.vue'
 import {
@@ -117,7 +118,7 @@ const deploymentPackageIds = ref<Record<string, string>>({})
 const asRow = (row: object) => row as SpiderRow
 
 const drawerOpen = ref(false)
-const detailTab = ref<'contracts' | 'runs'>('contracts')
+const detailTab = ref<'contracts' | 'runs' | 'docs'>('contracts')
 const opsLoading = ref(false)
 const runsLoading = ref(false)
 const activeSpider = ref<SpiderRow | null>(null)
@@ -126,6 +127,16 @@ const operations = ref<SpiderOperationItem[]>([])
 const spiderRuns = ref<NormalizedRunItem[]>([])
 const runsPage = ref(1)
 const runsPageSize = ref(10)
+
+/** 当前选中版本对应的制品包编码（用于说明文档读取，兼容多包部署同 ID Spider） */
+const activeDocsPackageId = computed(() => {
+  const spider = activeSpider.value
+  if (!spider)
+    return ''
+  const targetVersion = selectedVersion.value || spider.defaultVersion
+  const deployment = spider.deployments.find(dep => dep.version === targetVersion)
+  return deployment?.packageId || spider.packageId
+})
 
 const pagedSpiderRuns = computed(() => {
   if (spiderRuns.value.length <= 10)
@@ -384,7 +395,7 @@ function onCatalogAction(payload: SchemaActionPayload): void {
 }
 
 /** 打开指定 Spider 的宽幅详情工作台抽屉 */
-async function openWorkbench(row: SpiderRow, initialTab: 'contracts' | 'runs' = 'contracts'): Promise<void> {
+async function openWorkbench(row: SpiderRow, initialTab: 'contracts' | 'runs' | 'docs' = 'contracts'): Promise<void> {
   activeSpider.value = row
   selectedVersion.value = row.defaultVersion
   detailTab.value = initialTab
@@ -931,6 +942,9 @@ onMounted(() => {
                 <XhTabsTrigger value="runs">
                   {{ t('maguire.spiders.tab_runs_plans') }} ({{ spiderRuns.length }})
                 </XhTabsTrigger>
+                <XhTabsTrigger value="docs">
+                  {{ t('maguire.spiders.tab_docs') }}
+                </XhTabsTrigger>
                 <XhTabsIndicator />
               </XhTabsList>
 
@@ -1047,6 +1061,16 @@ onMounted(() => {
                     compact
                   />
                 </section>
+              </XhTabsContent>
+
+              <XhTabsContent value="docs" class="mg-tab-body">
+                <PackageDocsViewer
+                  v-if="drawerOpen && activeDocsPackageId && (selectedVersion || activeSpider.defaultVersion)"
+                  :package-id="activeDocsPackageId"
+                  :version="selectedVersion || activeSpider.defaultVersion"
+                  :runtime-code="ctx.runtimeCode"
+                  :target-tenant-id="ctx.normalizedTenantId"
+                />
               </XhTabsContent>
             </XhTabsRoot>
           </div>

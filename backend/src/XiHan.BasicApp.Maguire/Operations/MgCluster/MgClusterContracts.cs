@@ -126,3 +126,23 @@ public sealed record MgWorkerDrainResponse(
     int HttpStatus,
     DateTimeOffset SampledAtUtc,
     JsonElement? Data);
+
+/// <summary>
+/// 集群分区 HRW 重均衡请求
+/// </summary>
+/// <param name="RuntimeCode">目标运行时编码（必填）</param>
+public sealed record MgClusterRebalanceRequest(
+    [Required, StringLength(64, MinimumLength = 1)] string RuntimeCode);
+
+/// <summary>
+/// 集群分区 HRW 重均衡响应
+/// </summary>
+/// <param name="RuntimeCode">运行时编码</param>
+/// <param name="HttpStatus">远端 HTTP 状态码</param>
+/// <param name="SampledAtUtc">执行时间（UTC）</param>
+/// <param name="Data">远端返回 JSON</param>
+public sealed record MgClusterRebalanceResponse(
+    string RuntimeCode,
+    int HttpStatus,
+    DateTimeOffset SampledAtUtc,
+    JsonElement? Data);

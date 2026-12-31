@@ -22,6 +22,13 @@
   overflow: hidden;
 }
 
+/* 中宽幅发起配置抽屉（如发起运行：带引导参数表单与并发策略覆写） */
+.mg-drawer-create {
+  inline-size: min(94vw, 48rem);
+  max-inline-size: min(94vw, 48rem);
+  overflow: hidden;
+}
+
 /* 抽屉滚动正文容器：独立纵向滚动并防止撑破外层抽屉 */
 .mg-drawer-body {
   flex: 1 1 0;

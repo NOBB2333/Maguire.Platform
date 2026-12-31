@@ -345,3 +345,38 @@ public sealed class DrainMgClusterWorker(MaguireRuntimeGateway gateway) : IOpera
         return new MgWorkerDrainResponse(data.RuntimeCode, workerId, data.HttpStatus, data.SampledAtUtc, data.Payload);
     }
 }
+
+/// <summary>
+/// 手动触发运行时集群 HRW 分片均衡
+/// </summary>
+/// <param name="gateway">运行时网关</param>
+[Operation(Id, Stability = Stability.Preview, Expose = Expose.Http, Permission = MaguirePermissions.ClusterManage)]
+public sealed class RebalanceMgCluster(MaguireRuntimeGateway gateway) : IOperation<MgClusterRebalanceRequest, MgClusterRebalanceResponse>
+{
+    /// <summary>
+    /// 操作 ID
+    /// </summary>
+    public const string Id = "mg-cluster.rebalance";
+
+    /// <inheritdoc />
+    public async ValueTask<Result<MgClusterRebalanceResponse>> HandleAsync(MgClusterRebalanceRequest request, InvocationContext context)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(context);
+
+        // 显式指定运行时编码并转发空对象体至重均衡端点
+        var resp = await gateway.MutateRuntimeAsync(
+            request.RuntimeCode,
+            HttpMethod.Post,
+            "/v1/cluster/rebalance",
+            "{}",
+            context.CancellationToken,
+            ownerTenantId: MaguireOwnership.OwnerOf(context)).ConfigureAwait(false);
+        if (!resp.TryGetValue(out var data))
+        {
+            return resp.Error!;
+        }
+
+        return new MgClusterRebalanceResponse(data.RuntimeCode, data.HttpStatus, data.SampledAtUtc, data.Payload);
+    }
+}

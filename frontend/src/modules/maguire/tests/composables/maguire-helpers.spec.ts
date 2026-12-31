@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  computeRunControlState,
   coverageTone,
   createRequestGuard,
   estimateEtaMs,
@@ -14,6 +15,8 @@ import {
   normalizeResourceScopes,
   normalizeRunItem,
   normalizeRunProgress,
+  parsePlanTriggerOutcome,
+  parseRunTasksPage,
   pickBoolean,
   pickNumber,
   pickString,
@@ -235,5 +238,127 @@ describe('maguire-helpers', () => {
     expect(statusTone('DeadLetter')).toBe('danger')
     expect(statusTone('Fired')).toBe('success')
     expect(severityTone('critical')).toBe('danger')
+  })
+
+  it('parses cursor-paginated run tasks payloads safely', () => {
+    const page1 = parseRunTasksPage({
+      items: [
+        { taskId: 't-1', state: 'Succeeded' },
+        { taskId: 't-2', state: 'Running' },
+      ],
+      nextCursor: 'cursor-50',
+      hasMore: true,
+    })
+    expect(page1.items).toHaveLength(2)
+    expect(page1.items[0]?._rowKey).toBe('t-1')
+    expect(page1.nextCursor).toBe('cursor-50')
+    expect(page1.hasMore).toBe(true)
+
+    const lastPage = parseRunTasksPage({
+      items: [
+        { taskId: 't-3', state: 'Dead' },
+      ],
+      nextCursor: null,
+      hasMore: false,
+    })
+    expect(lastPage.nextCursor).toBeNull()
+    expect(lastPage.hasMore).toBe(false)
+
+    // hasMore 为 true 但缺少游标时不允许继续翻页
+    const missingCursor = parseRunTasksPage({
+      items: [
+        { taskId: 't-4', state: 'Ready' },
+      ],
+      nextCursor: '   ',
+      hasMore: true,
+    })
+    expect(missingCursor.nextCursor).toBeNull()
+    expect(missingCursor.hasMore).toBe(false)
+
+    const fallbackArray = parseRunTasksPage([
+      { id: 't-5' },
+    ])
+    expect(fallbackArray.items[0]?._rowKey).toBe('t-5')
+    expect(fallbackArray.hasMore).toBe(false)
+  })
+
+  it('computes mutually exclusive run control flags from run state and seal status', () => {
+    const runningOpen = computeRunControlState('Running', false, true)
+    expect(runningOpen.isTerminalRun).toBe(false)
+    expect(runningOpen.canPauseRun).toBe(true)
+    expect(runningOpen.canResumeRun).toBe(false)
+    expect(runningOpen.canCancelRun).toBe(true)
+    expect(runningOpen.canAppendTask).toBe(true)
+    expect(runningOpen.canRerun).toBe(true)
+    expect(runningOpen.canShowAdvanced).toBe(true)
+
+    const pausedSealed = computeRunControlState('Paused', true, true)
+    expect(pausedSealed.canPauseRun).toBe(false)
+    expect(pausedSealed.canResumeRun).toBe(true)
+    expect(pausedSealed.canCancelRun).toBe(true)
+    expect(pausedSealed.canAppendTask).toBe(false)
+    expect(pausedSealed.canShowAdvanced).toBe(true)
+
+    const draining = computeRunControlState('Draining', false, true)
+    expect(draining.canResumeRun).toBe(true)
+    expect(draining.canPauseRun).toBe(false)
+
+    const terminal = computeRunControlState('CompletedWithErrors', false, true)
+    expect(terminal.isTerminalRun).toBe(true)
+    expect(terminal.canPauseRun).toBe(false)
+    expect(terminal.canResumeRun).toBe(false)
+    expect(terminal.canCancelRun).toBe(false)
+    expect(terminal.canAppendTask).toBe(false)
+    expect(terminal.canRerun).toBe(true)
+    expect(terminal.canShowAdvanced).toBe(false)
+
+    const noRuntime = computeRunControlState('Running', false, false)
+    expect(noRuntime.canPauseRun).toBe(false)
+    expect(noRuntime.canCancelRun).toBe(false)
+    expect(noRuntime.canAppendTask).toBe(false)
+    expect(noRuntime.canRerun).toBe(false)
+    expect(noRuntime.canShowAdvanced).toBe(true)
+  })
+
+  it('parses plan trigger outcomes for fired runs and skipped decisions', () => {
+    expect(parsePlanTriggerOutcome({
+      status: 'Fired',
+      runId: 1090,
+      reason: '',
+    })).toEqual({
+      kind: 'fired',
+      status: 'Fired',
+      reason: '',
+      runId: '1090',
+    })
+
+    expect(parsePlanTriggerOutcome({
+      status: 'SkippedPluginNotActive',
+      runId: null,
+      reason: 'PluginVersionNotActive',
+    })).toEqual({
+      kind: 'skipped',
+      status: 'SkippedPluginNotActive',
+      reason: 'PluginVersionNotActive',
+      runId: '',
+    })
+
+    expect(parsePlanTriggerOutcome({
+      status: 'OverlapActiveRun',
+      runId: '',
+      reason: 'ActiveRunInProgress',
+    })).toEqual({
+      kind: 'skipped',
+      status: 'OverlapActiveRun',
+      reason: 'ActiveRunInProgress',
+      runId: '',
+    })
+
+    expect(parsePlanTriggerOutcome(null)).toEqual({
+      kind: 'unknown',
+      status: '',
+      reason: '',
+      runId: '',
+    })
   })
 })

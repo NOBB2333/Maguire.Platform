@@ -42,6 +42,7 @@ import { mgPackages, toSchemaPageResult } from '~/contracts'
 import { blankToNull, formatDate, jsonTextProblem } from '~/utils'
 import { fileToBase64, statusTone } from '../composables/maguire-helpers'
 import { useMaguireContext } from '../composables/useMaguireContext'
+import PackageDocsViewer from './PackageDocsViewer.vue'
 
 type PackageRow = ResponseOf<'mg-packages.list'>['items'][number]
 
@@ -78,6 +79,8 @@ const asRow = (row: object) => row as PackageRow
 const uploadOpen = ref(false)
 const uploadMode = ref<'upload' | 'path'>('upload')
 const uploadSubmitting = ref(false)
+const docsDrawerOpen = ref(false)
+const docsTarget = ref<{ packageId: string, version: string, runtimeCode: string | null } | null>(null)
 const uploadFiles = ref<File[]>([])
 const selectedFile = computed<File | null>(() => uploadFiles.value[0] ?? null)
 const activateAfterUpload = ref(true)
@@ -249,6 +252,13 @@ const schema = computed<PageSchema>(() => ({
       icon: 'lucide:upload',
       disabled: () => !ctx.hasExplicitRuntime,
       permission: 'maguire.mg-packages.manage',
+    },
+    {
+      key: 'docs',
+      title: t('maguire.packages.action_docs'),
+      scope: 'row',
+      icon: 'lucide:book-open',
+      permission: 'maguire.mg-packages.read',
     },
     {
       key: 'activate',
@@ -429,6 +439,16 @@ async function triggerLifecycle(row: PackageRow, action: 'activate' | 'drain' | 
   }
 }
 
+/** 打开指定制品包版本的内嵌说明文档抽屉 */
+function openPackageDocs(row: PackageRow): void {
+  docsTarget.value = {
+    packageId: row.packageCode,
+    version: row.version,
+    runtimeCode: row.runtimeCode || ctx.runtimeCode,
+  }
+  docsDrawerOpen.value = true
+}
+
 /** 分发 SchemaPage 操作事件 */
 function onAction(payload: SchemaActionPayload): void {
   const row = payload.row
@@ -437,6 +457,10 @@ function onAction(payload: SchemaActionPayload): void {
   switch (payload.key) {
     case 'upload':
       openUpload('upload')
+      break
+    case 'docs':
+      if (row)
+        openPackageDocs(row)
       break
     case 'activate':
       if (row)
@@ -640,6 +664,29 @@ defineExpose({
       </XhTabsContent>
     </XhTabsRoot>
   </XEditModal>
+
+  <!-- 制品包内嵌说明文档宽幅只读抽屉 -->
+  <XhDrawerRoot v-model:open="docsDrawerOpen" placement="right">
+    <XhDrawerContent class="mg-drawer-wide">
+      <XhDrawerHeader>
+        <XhDrawerTitle>
+          {{ t('maguire.packages.docs_drawer_title') }}<template v-if="docsTarget">
+            · {{ docsTarget.packageId }}@{{ docsTarget.version }}
+          </template>
+        </XhDrawerTitle>
+      </XhDrawerHeader>
+      <XhDrawerCloseTrigger />
+      <XhDrawerBody class="mg-drawer-body">
+        <PackageDocsViewer
+          v-if="docsDrawerOpen && docsTarget"
+          :package-id="docsTarget.packageId"
+          :version="docsTarget.version"
+          :runtime-code="docsTarget.runtimeCode"
+          :target-tenant-id="ctx.normalizedTenantId"
+        />
+      </XhDrawerBody>
+    </XhDrawerContent>
+  </XhDrawerRoot>
 </template>
 
 <style scoped>

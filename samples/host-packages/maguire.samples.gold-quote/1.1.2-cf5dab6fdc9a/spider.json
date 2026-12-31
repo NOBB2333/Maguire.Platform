@@ -1,0 +1,41 @@
+{
+  "manifestVersion": 1,
+  "packageId": "maguire.samples.gold-quote",
+  "version": "1.1.2",
+  "sdkVersion": "1.1.0",
+  "runtime": "managed",
+  "entryAssembly": "Maguire.Spiders.GoldQuote.dll",
+  "entryType": "Maguire.Sdk.Generated.GeneratedSpiderPackageRegistration_Maguire_Spiders_GoldQuote",
+  "spiders": [
+    {
+      "id": "gold-quote",
+      "operations": [
+        "gold.snapshot",
+        "gold.symbol"
+      ]
+    }
+  ],
+  "capabilities": [
+    "http"
+  ],
+  "configurationSchema": "schemas/config.json",
+  "documentation": {
+    "root": "docs",
+    "entry": "docs/README.md"
+  },
+  "datasetSchema": "schemas/datasets.json",
+  "operationMetadata": [
+    {
+      "operationId": "gold.snapshot",
+      "isOpenApi": true,
+      "isRetryable": true,
+      "spiderId": "gold-quote"
+    },
+    {
+      "operationId": "gold.symbol",
+      "isOpenApi": true,
+      "isRetryable": true,
+      "spiderId": "gold-quote"
+    }
+  ]
+}

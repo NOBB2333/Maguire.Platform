@@ -11,6 +11,9 @@ import { createRequestGuard } from './maguire-helpers'
 
 export type MgRuntimeItem = ResponseOf<'mg-runtimes.list'>['items'][number]
 export type MaguireRangePreset = '1' | '6' | '24' | '72' | '168'
+export type MaguireRefreshIntervalSec = 1 | 5 | 10 | 30 | 60
+
+export const MAGUIRE_REFRESH_INTERVALS: readonly MaguireRefreshIntervalSec[] = [1, 5, 10, 30, 60]
 
 const STORAGE_KEY = 'xihan.maguire.context'
 
@@ -19,6 +22,15 @@ interface PersistedContext {
   targetTenantId: string
   rangeHours: MaguireRangePreset
   autoRefresh: boolean
+  refreshIntervalSec: MaguireRefreshIntervalSec
+}
+
+/** 校验持久化刷新间隔是否属于支持档位，异常时回落至默认 10 秒 */
+function normalizeRefreshInterval(raw: unknown): MaguireRefreshIntervalSec {
+  const num = Number(raw)
+  return MAGUIRE_REFRESH_INTERVALS.includes(num as MaguireRefreshIntervalSec)
+    ? (num as MaguireRefreshIntervalSec)
+    : 10
 }
 
 /** 从本地存储恢复上次选择的运行域与筛选条件 */
@@ -58,6 +70,7 @@ export const useMaguireContextStore = defineStore('maguire-context', () => {
   const targetTenantId = ref<string>(initial.targetTenantId ?? '')
   const rangeHours = ref<MaguireRangePreset>(initial.rangeHours ?? '24')
   const autoRefresh = ref<boolean>(initial.autoRefresh ?? false)
+  const refreshIntervalSec = ref<MaguireRefreshIntervalSec>(normalizeRefreshInterval(initial.refreshIntervalSec))
   const refreshTick = ref(0)
 
   /** 是否已显式选中单一运行域（全部运行域仅支持只读聚合，写操作需明确运行域） */
@@ -87,6 +100,7 @@ export const useMaguireContextStore = defineStore('maguire-context', () => {
       targetTenantId: targetTenantId.value,
       rangeHours: rangeHours.value,
       autoRefresh: autoRefresh.value,
+      refreshIntervalSec: refreshIntervalSec.value,
     })
   }
 
@@ -166,6 +180,12 @@ export const useMaguireContextStore = defineStore('maguire-context', () => {
     persist()
   }
 
+  /** 设置自动刷新频率（支持 1s / 5s / 10s / 30s / 60s） */
+  function setRefreshIntervalSec(seconds: MaguireRefreshIntervalSec): void {
+    refreshIntervalSec.value = normalizeRefreshInterval(seconds)
+    persist()
+  }
+
   /** 手动广播一次刷新信号，通知所有订阅页面拉取最新数据 */
   function triggerRefresh(): void {
     refreshTick.value += 1
@@ -191,6 +211,7 @@ export const useMaguireContextStore = defineStore('maguire-context', () => {
     rangeHours,
     hoursNumber,
     autoRefresh,
+    refreshIntervalSec,
     refreshTick,
     selectedRuntime,
     loadRuntimes,
@@ -198,6 +219,7 @@ export const useMaguireContextStore = defineStore('maguire-context', () => {
     setTargetTenantId,
     setRangeHours,
     setAutoRefresh,
+    setRefreshIntervalSec,
     triggerRefresh,
     queryContext,
   }

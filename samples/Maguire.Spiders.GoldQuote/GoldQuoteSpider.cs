@@ -27,19 +27,20 @@ public sealed class GoldQuoteSpider : Spider
         SpiderContext context,
         CancellationToken ct)
     {
-        IReadOnlyList<GoldQuoteDto> quotes = await FetchMergedQuotesAsync(context, input.ApiBaseUrl, ct).ConfigureAwait(false);
-        foreach (GoldQuoteDto quote in quotes)
+        IReadOnlyList<EnrichedGoldQuote> quotes = await FetchMergedQuotesAsync(context, input.ApiBaseUrl, ct).ConfigureAwait(false);
+        foreach (EnrichedGoldQuote entry in quotes)
         {
-            await context.EmitResultAsync(
-                quote,
-                businessKey: $"gold:{quote.Symbol.ToLowerInvariant()}",
+            await context.EmitSerializedResultAsync(
+                entry.PayloadUtf8Json,
+                schemaId: "Maguire.Spiders.GoldQuote.GoldQuoteDto",
+                businessKey: $"gold:{entry.Quote.Symbol.ToLowerInvariant()}",
                 cancellationToken: ct).ConfigureAwait(false);
         }
 
         GoldSnapshotDto snapshot = new(
             CollectedAtUtc: DateTimeOffset.UtcNow,
             Count: quotes.Count,
-            Quotes: quotes);
+            Quotes: quotes.Select(static q => q.Quote).ToArray());
 
         await context.EmitResultAsync(
             snapshot,
@@ -58,23 +59,26 @@ public sealed class GoldQuoteSpider : Spider
         CancellationToken ct)
     {
         string requested = string.IsNullOrWhiteSpace(input.Symbol) ? "XAU" : input.Symbol.Trim().ToUpperInvariant();
-        IReadOnlyList<GoldQuoteDto> quotes = await FetchMergedQuotesAsync(context, input.ApiBaseUrl, ct).ConfigureAwait(false);
-        GoldQuoteDto found = quotes.FirstOrDefault(q => string.Equals(q.Symbol, requested, StringComparison.OrdinalIgnoreCase))
+        IReadOnlyList<EnrichedGoldQuote> quotes = await FetchMergedQuotesAsync(context, input.ApiBaseUrl, ct).ConfigureAwait(false);
+        EnrichedGoldQuote found = quotes.FirstOrDefault(q => string.Equals(q.Quote.Symbol, requested, StringComparison.OrdinalIgnoreCase))
             ?? throw new InvalidOperationException($"Gold symbol '{requested}' was not returned by upstream quote providers.");
 
-        await context.EmitResultAsync(
-            found,
-            businessKey: $"gold:{found.Symbol.ToLowerInvariant()}",
+        await context.EmitSerializedResultAsync(
+            found.PayloadUtf8Json,
+            schemaId: "Maguire.Spiders.GoldQuote.GoldQuoteDto",
+            businessKey: $"gold:{found.Quote.Symbol.ToLowerInvariant()}",
             cancellationToken: ct).ConfigureAwait(false);
-        return found;
+        return found.Quote;
     }
 
-    private static async ValueTask<IReadOnlyList<GoldQuoteDto>> FetchMergedQuotesAsync(
+    private sealed record EnrichedGoldQuote(GoldQuoteDto Quote, byte[] PayloadUtf8Json);
+
+    private static async ValueTask<IReadOnlyList<EnrichedGoldQuote>> FetchMergedQuotesAsync(
         SpiderContext context,
         string? apiBaseUrl,
         CancellationToken ct)
     {
-        Dictionary<string, GoldQuoteDto> merged = new(StringComparer.OrdinalIgnoreCase);
+        Dictionary<string, EnrichedGoldQuote> merged = new(StringComparer.OrdinalIgnoreCase);
         string sinaUrl = string.IsNullOrWhiteSpace(apiBaseUrl) ? SinaQuoteUrl : $"{apiBaseUrl.TrimEnd('/')}/gold/sina";
         string eastmoneyUrl = string.IsNullOrWhiteSpace(apiBaseUrl) ? EastmoneyQuoteUrl : $"{apiBaseUrl.TrimEnd('/')}/gold/eastmoney";
 
@@ -99,11 +103,11 @@ public sealed class GoldQuoteSpider : Spider
             {
                 ReadOnlyMemory<byte> bytes = await sinaResp.ReadBytesAsync(cancellationToken: ct).ConfigureAwait(false);
                 string raw = Encoding.Latin1.GetString(bytes.Span);
-                foreach (GoldQuoteDto quote in ParseSinaQuotes(raw))
+                foreach (EnrichedGoldQuote entry in ParseSinaQuoteRecords(raw))
                 {
-                    if (quote.Price > 0m)
+                    if (entry.Quote.Price > 0m)
                     {
-                        merged[quote.Symbol] = quote;
+                        merged[entry.Quote.Symbol] = entry;
                     }
                 }
             }
@@ -135,17 +139,17 @@ public sealed class GoldQuoteSpider : Spider
             {
                 ReadOnlyMemory<byte> bytes = await emResp.ReadBytesAsync(cancellationToken: ct).ConfigureAwait(false);
                 string raw = Encoding.UTF8.GetString(bytes.Span);
-                foreach (GoldQuoteDto quote in ParseEastmoneyQuotes(raw))
+                foreach (EnrichedGoldQuote entry in ParseEastmoneyQuoteRecords(raw))
                 {
-                    if (quote.Price > 0m)
+                    if (entry.Quote.Price > 0m)
                     {
-                        merged.TryAdd(quote.Symbol, quote);
+                        merged.TryAdd(entry.Quote.Symbol, entry);
                     }
                 }
             }
         }
 
-        List<GoldQuoteDto> ordered = _symbolOrder
+        List<EnrichedGoldQuote> ordered = _symbolOrder
             .Where(merged.ContainsKey)
             .Select(symbol => merged[symbol])
             .ToList();
@@ -160,8 +164,11 @@ public sealed class GoldQuoteSpider : Spider
 
     /// <summary>解析新浪财经逗号分隔的行情文本。</summary>
     public static IReadOnlyList<GoldQuoteDto> ParseSinaQuotes(string raw)
+        => ParseSinaQuoteRecords(raw).Select(static r => r.Quote).ToList();
+
+    private static IReadOnlyList<EnrichedGoldQuote> ParseSinaQuoteRecords(string raw)
     {
-        List<GoldQuoteDto> list = [];
+        List<EnrichedGoldQuote> list = [];
         if (string.IsNullOrWhiteSpace(raw))
         {
             return list;
@@ -186,18 +193,52 @@ public sealed class GoldQuoteSpider : Spider
 
             decimal latest = ParseDecimal(fields[0]);
             decimal preClose = fields.Length > 7 ? ParseDecimal(fields[7]) : 0m;
+            decimal bid = fields.Length > 2 ? ParseDecimal(fields[2]) : 0m;
+            decimal ask = fields.Length > 3 ? ParseDecimal(fields[3]) : 0m;
+            decimal high = fields.Length > 4 ? ParseDecimal(fields[4]) : 0m;
+            decimal low = fields.Length > 5 ? ParseDecimal(fields[5]) : 0m;
+            string? quoteTime = fields.Length > 6 && !string.IsNullOrWhiteSpace(fields[6]) ? fields[6].Trim() : null;
+            decimal open = fields.Length > 8 ? ParseDecimal(fields[8]) : 0m;
+            string? volume = fields.Length > 9 && !string.IsNullOrWhiteSpace(fields[9]) ? fields[9].Trim() : null;
+            string? quoteDate = fields.Length > 12 && !string.IsNullOrWhiteSpace(fields[12]) ? fields[12].Trim() : null;
+
+            string? symbol = null;
+            string? name = null;
+            string? unit = null;
+            string? upstreamCode = null;
             if (line.Contains("gds_AUTD", StringComparison.Ordinal))
             {
-                list.Add(BuildQuote("AUTD", "上海金 Au(T+D)", "CNY/g", latest, preClose, "sina", now));
+                (symbol, name, unit, upstreamCode) = ("AUTD", "上海金 Au(T+D)", "CNY/g", "gds_AUTD");
             }
             else if (line.Contains("hf_GC", StringComparison.Ordinal))
             {
-                list.Add(BuildQuote("GC", "COMEX 黄金", "USD/oz", latest, preClose, "sina", now));
+                (symbol, name, unit, upstreamCode) = ("GC", "COMEX 黄金", "USD/oz", "hf_GC");
             }
             else if (line.Contains("hf_XAU", StringComparison.Ordinal))
             {
-                list.Add(BuildQuote("XAU", "伦敦现货黄金", "USD/oz", latest, preClose, "sina", now));
+                (symbol, name, unit, upstreamCode) = ("XAU", "伦敦现货黄金", "USD/oz", "hf_XAU");
             }
+
+            if (symbol is null || name is null || unit is null)
+            {
+                continue;
+            }
+
+            GoldQuoteDto quote = BuildQuote(symbol, name, unit, latest, preClose, "sina", now);
+            byte[] json = SerializeEnrichedQuote(quote, new Dictionary<string, object?>(StringComparer.Ordinal)
+            {
+                ["upstreamCode"] = upstreamCode,
+                ["open"] = open > 0m ? open : null,
+                ["high"] = high > 0m ? high : null,
+                ["low"] = low > 0m ? low : null,
+                ["bid"] = bid > 0m ? bid : null,
+                ["ask"] = ask > 0m ? ask : null,
+                ["volume"] = volume,
+                ["quoteDate"] = quoteDate,
+                ["quoteTime"] = quoteTime,
+                ["rawLine"] = payload,
+            });
+            list.Add(new EnrichedGoldQuote(quote, json));
         }
 
         return list;
@@ -205,8 +246,11 @@ public sealed class GoldQuoteSpider : Spider
 
     /// <summary>解析东方财富 push2 JSON 行情响应。</summary>
     public static IReadOnlyList<GoldQuoteDto> ParseEastmoneyQuotes(string raw)
+        => ParseEastmoneyQuoteRecords(raw).Select(static r => r.Quote).ToList();
+
+    private static IReadOnlyList<EnrichedGoldQuote> ParseEastmoneyQuoteRecords(string raw)
     {
-        List<GoldQuoteDto> list = [];
+        List<EnrichedGoldQuote> list = [];
         if (string.IsNullOrWhiteSpace(raw))
         {
             return list;
@@ -233,21 +277,87 @@ public sealed class GoldQuoteSpider : Spider
             decimal price = ReadJsonDecimal(item, "f2");
             decimal preClose = ReadJsonDecimal(item, "f18");
 
-            switch (code)
+            (string? symbol, string? name, string? unit) = code switch
             {
-                case "AUTD":
-                    list.Add(BuildQuote("AUTD", "上海金 Au(T+D)", "CNY/g", price, preClose, "eastmoney", now));
-                    break;
-                case "GC00Y":
-                    list.Add(BuildQuote("GC", "COMEX 黄金", "USD/oz", price, preClose, "eastmoney", now));
-                    break;
-                case "XAU":
-                    list.Add(BuildQuote("XAU", "伦敦现货黄金", "USD/oz", price, preClose, "eastmoney", now));
-                    break;
+                "AUTD" => ("AUTD", "上海金 Au(T+D)", "CNY/g"),
+                "GC00Y" => ("GC", "COMEX 黄金", "USD/oz"),
+                "XAU" => ("XAU", "伦敦现货黄金", "USD/oz"),
+                _ => (null, null, null),
+            };
+
+            if (symbol is null || name is null || unit is null)
+            {
+                continue;
             }
+
+            GoldQuoteDto quote = BuildQuote(symbol, name, unit, price, preClose, "eastmoney", now);
+            Dictionary<string, object?> extras = new(StringComparer.Ordinal)
+            {
+                ["upstreamCode"] = code,
+                ["marketCode"] = item.TryGetProperty("f13", out JsonElement f13) ? f13.GetRawText() : null,
+                ["upstreamName"] = item.TryGetProperty("f14", out JsonElement f14) && f14.ValueKind == JsonValueKind.String ? f14.GetString() : null,
+                ["rawChange"] = item.TryGetProperty("f4", out JsonElement f4) ? ReadJsonDecimal(item, "f4") : null,
+                ["rawChangePct"] = item.TryGetProperty("f3", out JsonElement f3) ? ReadJsonDecimal(item, "f3") : null,
+            };
+            byte[] json = SerializeEnrichedQuote(quote, extras, item);
+            list.Add(new EnrichedGoldQuote(quote, json));
         }
 
         return list;
+    }
+
+    private static byte[] SerializeEnrichedQuote(
+        GoldQuoteDto quote,
+        IReadOnlyDictionary<string, object?> extras,
+        JsonElement? rawUpstreamObject = null)
+    {
+        using MemoryStream ms = new();
+        using (Utf8JsonWriter writer = new(ms, new JsonWriterOptions { Indented = false }))
+        {
+            writer.WriteStartObject();
+            writer.WriteString("symbol", quote.Symbol);
+            writer.WriteString("name", quote.Name);
+            writer.WriteString("unit", quote.Unit);
+            writer.WriteNumber("price", quote.Price);
+            writer.WriteNumber("preClose", quote.PreClose);
+            writer.WriteNumber("change", quote.Change);
+            writer.WriteNumber("changePct", quote.ChangePct);
+            writer.WriteString("source", quote.Source);
+            writer.WriteString("collectedAtUtc", quote.CollectedAtUtc);
+
+            HashSet<string> written = new(StringComparer.OrdinalIgnoreCase)
+            {
+                "symbol", "name", "unit", "price", "preClose", "change", "changePct", "source", "collectedAtUtc",
+            };
+
+            foreach ((string key, object? val) in extras)
+            {
+                if (val is null || !written.Add(key))
+                {
+                    continue;
+                }
+
+                writer.WritePropertyName(key);
+                JsonSerializer.Serialize(writer, val);
+            }
+
+            if (rawUpstreamObject is { ValueKind: JsonValueKind.Object } obj)
+            {
+                foreach (JsonProperty prop in obj.EnumerateObject())
+                {
+                    if (!written.Add(prop.Name))
+                    {
+                        continue;
+                    }
+
+                    prop.WriteTo(writer);
+                }
+            }
+
+            writer.WriteEndObject();
+        }
+
+        return ms.ToArray();
     }
 
     private static GoldQuoteDto BuildQuote(string symbol, string name, string unit, decimal price, decimal preClose, string source, DateTimeOffset collectedAtUtc)

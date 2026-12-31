@@ -29,6 +29,8 @@ import { VNodeRender } from './VNodeRender'
 export interface XDataTableColumn<Row> {
   key: string
   title?: string
+  /** 列头原生悬停提示（用于长字段说明或中文映射详情） */
+  titleTooltip?: string
   width?: number | string
   minWidth?: number
   align?: 'left' | 'center' | 'right'
@@ -299,7 +301,9 @@ onBeforeUnmount(() => {
             :value="column.key"
           >
             <!-- 列名放进 column-label：列头是 flex 行，裸文本缩不下去；这一格超宽出省略号 -->
-            <XhTableColumnLabel>{{ column.title }}</XhTableColumnLabel>
+            <XhTableColumnLabel :title="column.titleTooltip">
+              {{ column.title }}
+            </XhTableColumnLabel>
           </XhTableColumnHeader>
         </XhTableRow>
       </XhTableHeader>

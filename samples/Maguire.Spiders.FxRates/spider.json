@@ -1,7 +1,7 @@
 {
   "manifestVersion": 1,
   "packageId": "maguire.samples.fx-rates",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "sdkVersion": "1.1.0",
   "runtime": "managed",
   "entryAssembly": "Maguire.Spiders.FxRates.dll",
@@ -18,5 +18,10 @@
   "capabilities": [
     "http"
   ],
-  "configurationSchema": "schemas/config.json"
+  "configurationSchema": "schemas/config.json",
+  "datasetSchema": "schemas/datasets.json",
+  "documentation": {
+    "root": "docs",
+    "entry": "docs/README.md"
+  }
 }

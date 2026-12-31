@@ -1,6 +1,6 @@
 # 04 — 架构、.NET 11 升级现状与模块化指南
 
-> 本文档按最新源码校准了 `.NET 11` / `C# 15` 升级现状、`@xihan-ui/viz` 原生图表引擎、`XiHan.BasicApp.Maguire` 资产清单（**17 组资源 / 92 个操作 / 29 个权限码 / 13 个页面**）、`SchemaPage` + `.agents/skills` 工作区工程规范以及 `MaguireOptions` 配置键名。上游 `docs/` 目录保持原样不删不改。
+> 本文档按最新源码校准了 `.NET 11` / `C# 15` 升级现状、`@xihan-ui/viz` 原生图表引擎、`XiHan.BasicApp.Maguire` 资产清单（**17 组资源 / 102 个 HTTP 操作 / 29 个权限码 / 15 张 `mg_` 表 / 11 个页面**）、分布式多机部署与任务热路由模型以及 `MaguireOptions` 配置键名。上游 `docs/` 目录保持原样不删不改。
 
 ---
 
@@ -60,21 +60,23 @@ Maguire-V7/
 └─ Maguire.Spiders.Gaokao/                                                     # 独立业务爬虫项目（maguire.gaokao，按需打包上传）
 ```
 
-### `XiHan.BasicApp.Maguire` 核心资产清单（核验自源码）
-- **14 张 `mg_` 前缀专属表**（不污染底座表）：
-  `mg_runtime_connection`、`mg_data_source`、`mg_spider_package`、`mg_service_binding`、`mg_api_client`、`mg_api_application`、`mg_api_key`、`mg_api_grant`、`mg_quota_usage`、`mg_quota_ledger`、`mg_api_call_log`、`mg_metric_bucket`、`mg_alert_rule`、`mg_alert_incident`
-- **17 组资源 / 92 个强类型操作（`mg-*`）**（含新增核心能力）：
-  - **抓包追踪（`MgTraces`）**：`mg-traces.by-run`、`mg-traces.by-task`、`mg-traces.get`（驱动运行记录、失败瀑布图与数据集抽屉内的 HTTP 抓包与一键复制 cURL / Python / C#）；
-  - **数据集与数据字典（`MgResults`）**：`mg-results.list`、`mg-results.assets`、**`mg-results.datasets`**、**`mg-results.dataset-records`**、**`mg-results.dataset-export`**、**`mg-results.dataset-dictionary`**；
-  - **制品包上传与同步（`MgPackages`）**：`mg-packages.upload`（支持拖拽直传 `.spider`）、台账自动同步 Runtime 已安装版本，以及 `register` / `activate` / `drain` / `unload` / `matrix`；
-  - 其余控制与交付资源组：`MgDashboard`、`MgRuntimes`、`MgSpiders`、`MgRuns`、`MgPlans`、`MgFailures`、`MgDatasources`、`MgServices`、`MgClients`、`MgCalls`、`MgCluster`、`MgResources`、`MgDeliveries`、`MgAlerts`。
-- **29 个细粒度权限码**（`maguire.mg-<resource>.read|manage`，读操作免审计、管理写操作均标记审计）。
-- **2 个周期后台作业**：`MaguireMetricSamplerJob`（分钟级指标采样）与 `MaguireAlertEvaluatorJob`（周期告警规则评估与恢复自动关闭）。
-- **13 个登记页面**（见 `MaguirePages.cs` 与 `MenuDirectories.cs`）：
-  - **顶层入口（`directory: null`）**：`运行总览 (/maguire/overview)`
-  - **`MaguireControl`（`custom.maguire-control`，数据采集，4 页）**：`爬虫管理` · `运行与失败` · `定时计划` · `采集数据集`
-  - **`MaguireDataApi`（`custom.maguire-data-api`，开放服务，3 页）**：`发布 API 服务` · `商户与密钥授权` · `调用日志与对账`
-  - **`MaguireOps`（`custom.maguire-ops`，集群运维，5 页）**：`节点与集群` · `配额与域名策略` · `事件投递` · `告警中心` · `运行域设置`
+### `XiHan.BasicApp.Maguire` 核心资产清单（核验自源码与 `openapi.json`）
+- **15 张 `mg_` 前缀专属表**（不污染底座表）：
+  `mg_runtime_connection`、`mg_data_source`、`mg_spider_package`、`mg_service_binding`、`mg_api_client`、`mg_api_application`、`mg_api_key`、`mg_api_grant`、`mg_quota_usage`、`mg_quota_ledger`、`mg_api_call_log`、`mg_metric_bucket`、`mg_alert_rule`、`mg_alert_incident`、**`mg_notification_channel`**
+- **17 组资源 / 102 个强类型 HTTP 操作（`mg-*`）**（含 `MgCluster.rebalance`、`MgRuns.update-routing`、`MgPackages` 内嵌文档 `docs`/`doc-file` 与上传 `upload`、`MgAlerts` 6 大通知通道 CRUD 与 `test-channel`、`MgTraces` 抓包查询、`MgResults` 数据集与字典导出等）。
+- **29 个细粒度权限码**（`maguire.mg-<resource>.read|manage`）。
+- **2 个周期后台作业**：`MaguireMetricSamplerJob`（分钟级指标采样）与 `MaguireAlertEvaluatorJob`（周期告警规则评估、19 变量模板渲染与恢复自动关闭）。
+- **11 个登记页面**（核验自 `MaguirePages.cs` 与 `MenuDirectories.cs`）：
+  - **顶层入口（`directory: null`，1 页）**：`运行总览 (/maguire/overview)`
+  - **`MaguireControl`（`custom.maguire-control`，数据采集，4 页）**：`爬虫管理` · `运行记录` · `调度计划` · `采集数据`
+  - **`MaguireDataApi`（`custom.maguire-data-api`，开放服务，3 页）**：`服务目录` · `客户管理` · `调用监控`
+  - **`MaguireOps`（`custom.maguire-ops`，系统运维，3 页）**：`集群节点`（服务器与分片 / 节点版本一致矩阵 / 多运行域接入） · `并发策略`（6 层 `02-quota` SVG 全景图 `QuotaFlowTree.vue` + 阻塞诊断与策略台账） · `告警中心`（异常预警 / 定时通知 / 发送通道 + `NotificationTemplateEditor.vue`）
+
+### 分布式生产部署拓扑（Platform 集中 1 套 + 远端纯 Worker）
+- **采集执行节点（远端 Worker 服务器 × N 台）**：**仅部署 `Maguire.Framework`（`Maguire.Host --role Worker`）**，通过 `--coordinator-grpc` 连接主节点，**不需要部署 `Maguire.Platform` 后端或前端**。
+- **控制调度主节点（Coordinator，1 台或双活）**：运行 `Maguire.Host --role Coordinator`（或 `--role All` 兼任 Worker），连接 PostgreSQL（默认状态库 + `datasets.tbl_*` + 180 天 `runtime.http_exchange` + 配额锁；超高并发可选 Redis/Garnet 互斥替代）。
+- **管理平台与开放网关（`Maguire.Platform`）**：全网仅集中部署 1 套，在「集群节点 → 多运行域接入」通过 HTTP/SSE 联邦纳管多个集群。
+- **空闲 CPU 自适应退避**：Worker `15ms → 500ms` 退避、Coordinator `50ms → 1000ms` 退避，配合 `RunCompletionNotifier` 0ms 即时唤醒。
 
 ---
 

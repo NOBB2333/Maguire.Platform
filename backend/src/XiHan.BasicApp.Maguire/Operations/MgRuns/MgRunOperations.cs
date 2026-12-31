@@ -191,6 +191,12 @@ public sealed class CreateMgRun(MaguireRuntimeGateway gateway) : IOperation<Crea
             body["sealInput"] = sealInput;
         }
 
+        // 原样透传分布式运行路由策略（strategy、targetZones、targetWorkerIds）
+        if (TryGetNode(source, "routingPolicy", out var routingPolicyNode) && routingPolicyNode is not null)
+        {
+            body["routingPolicy"] = routingPolicyNode.DeepClone();
+        }
+
         var tasksResult = BuildTasksArray(source, allowEmpty: true);
         if (!tasksResult.TryGetValue(out var tasks))
         {
@@ -661,6 +667,58 @@ public sealed class RerunMgRun(MaguireRuntimeGateway gateway) : IOperation<MgRun
 }
 
 /// <summary>
+/// 分页查询单次运行的任务列表
+/// </summary>
+/// <param name="gateway">运行时网关</param>
+[Operation(Id, Stability = Stability.Preview, ReadOnly = true, Expose = Expose.Http, Permission = MaguirePermissions.RunsRead)]
+public sealed class ListMgRunTasks(MaguireRuntimeGateway gateway) : IOperation<MgRunTasksRequest, MgRunTasksResponse>
+{
+    /// <summary>
+    /// 操作 ID
+    /// </summary>
+    public const string Id = "mg-runs.tasks";
+
+    /// <inheritdoc />
+    public async ValueTask<Result<MgRunTasksResponse>> HandleAsync(MgRunTasksRequest request, InvocationContext context)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(context);
+        var ct = context.CancellationToken;
+        var runId = request.RunId.Trim();
+
+        var resolved = await gateway.ResolveRuntimeAsync(request.RuntimeCode, ct, MaguireOwnership.OwnerOf(context)).ConfigureAwait(false);
+        if (!resolved.TryGetValue(out var runtime))
+        {
+            return new MgRunTasksResponse(
+                request.RuntimeCode?.Trim() ?? "none",
+                runId,
+                MaguireCoverage.Unreachable,
+                DateTimeOffset.UtcNow,
+                null,
+                resolved.Error?.Code ?? MaguireErrors.RuntimeNotFound);
+        }
+
+        var encoded = Uri.EscapeDataString(runId);
+        var clampedLimit = Math.Clamp(request.Limit, 1, 200);
+        var path = MaguireJsonHelpers.BuildPathWithQuery(
+            $"/v1/runs/{encoded}/tasks",
+            ("limit", clampedLimit.ToString(CultureInfo.InvariantCulture)),
+            ("cursor", request.Cursor),
+            ("state", request.State),
+            ("businessKey", request.BusinessKey));
+        var response = await gateway.GetAsync(runtime, path, ct, request.TargetTenantId).ConfigureAwait(false);
+
+        return new MgRunTasksResponse(
+            response.RuntimeCode,
+            runId,
+            response.Coverage,
+            response.SampledAtUtc,
+            response.Payload,
+            response.ErrorMessage);
+    }
+}
+
+/// <summary>
 /// 查询采集运行任务等待时长分布直方图
 /// </summary>
 /// <param name="gateway">运行时网关</param>
@@ -689,5 +747,122 @@ public sealed class GetMgRunWaitAge(MaguireRuntimeGateway gateway) : IOperation<
             response.SampledAtUtc,
             response.Payload,
             response.ErrorMessage);
+    }
+}
+
+/// <summary>
+/// 实时热调整运行分布式路由策略
+/// </summary>
+/// <param name="gateway">运行时网关</param>
+[Operation(Id, Stability = Stability.Preview, Expose = Expose.Http, Permission = MaguirePermissions.RunsManage)]
+public sealed class UpdateMgRunRouting(MaguireRuntimeGateway gateway) : IOperation<UpdateMgRunRoutingRequest, MgRunMutationResponse>
+{
+    /// <summary>
+    /// 操作 ID
+    /// </summary>
+    public const string Id = "mg-runs.update-routing";
+
+    /// <inheritdoc />
+    public async ValueTask<Result<MgRunMutationResponse>> HandleAsync(UpdateMgRunRoutingRequest request, InvocationContext context)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(context);
+
+        // 规范化路由策略名称并按策略类型校验必填目标集合
+        var canonicalStrategy = request.Strategy.Trim().ToLowerInvariant() switch
+        {
+            "autobalanced" => "AutoBalanced",
+            "zone" => "Zone",
+            "pinnedworkers" => "PinnedWorkers",
+            _ => null,
+        };
+        if (canonicalStrategy is null)
+        {
+            return Error.Validation(
+                MaguireErrors.ArgumentInvalid,
+                MaguireMessages.ArgumentInvalid,
+                MessageArguments.Of(("field", "strategy")));
+        }
+
+        var body = new JsonObject
+        {
+            ["strategy"] = canonicalStrategy,
+        };
+
+        if (canonicalStrategy == "Zone")
+        {
+            var zones = NormalizeTargets(request.TargetZones, StringComparer.OrdinalIgnoreCase);
+            if (zones.Length == 0)
+            {
+                return Error.Validation(
+                    MaguireErrors.ArgumentInvalid,
+                    MaguireMessages.ArgumentInvalid,
+                    MessageArguments.Of(("field", "targetZones")));
+            }
+
+            var zonesArray = new JsonArray();
+            foreach (var zone in zones)
+            {
+                zonesArray.Add(zone);
+            }
+
+            body["targetZones"] = zonesArray;
+        }
+        else if (canonicalStrategy == "PinnedWorkers")
+        {
+            var workers = NormalizeTargets(request.TargetWorkerIds, StringComparer.Ordinal);
+            if (workers.Length == 0)
+            {
+                return Error.Validation(
+                    MaguireErrors.ArgumentInvalid,
+                    MaguireMessages.ArgumentInvalid,
+                    MessageArguments.Of(("field", "targetWorkerIds")));
+            }
+
+            var workersArray = new JsonArray();
+            foreach (var worker in workers)
+            {
+                workersArray.Add(worker);
+            }
+
+            body["targetWorkerIds"] = workersArray;
+        }
+
+        // 调用运行时热更新接口并返回含新策略与重分配计数的载荷
+        var runId = request.RunId.Trim();
+        var path = $"/v1/runs/{Uri.EscapeDataString(runId)}/routing";
+        var resp = await gateway.MutateRuntimeAsync(
+            request.RuntimeCode,
+            HttpMethod.Patch,
+            path,
+            body.ToJsonString(),
+            context.CancellationToken,
+            ownerTenantId: MaguireOwnership.OwnerOf(context)).ConfigureAwait(false);
+        if (!resp.TryGetValue(out var data))
+        {
+            return resp.Error!;
+        }
+
+        return CreateMgRun.BuildRunMutationResponse(data, runId, "update-routing");
+    }
+
+    /// <summary>
+    /// 清洗并按指定比较器去重路由目标列表
+    /// </summary>
+    /// <param name="values">原始目标列表</param>
+    /// <param name="comparer">去重比较器</param>
+    /// <returns>去除空白并去重后的目标数组</returns>
+    private static string[] NormalizeTargets(IReadOnlyList<string>? values, StringComparer comparer)
+    {
+        if (values is null || values.Count == 0)
+        {
+            return [];
+        }
+
+        return values
+            .Where(static item => !string.IsNullOrWhiteSpace(item))
+            .Select(static item => item.Trim())
+            .Distinct(comparer)
+            .ToArray();
     }
 }

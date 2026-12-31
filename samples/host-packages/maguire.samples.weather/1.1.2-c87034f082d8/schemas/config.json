@@ -1,0 +1,10 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "forecastDays": { "type": "integer", "minimum": 1, "maximum": 7, "default": 3 },
+    "city": { "type": "string", "description": "城市名称（如 Beijing、Shanghai、Tokyo、London）" },
+    "latitude": { "type": "number" },
+    "longitude": { "type": "number" }
+  }
+}

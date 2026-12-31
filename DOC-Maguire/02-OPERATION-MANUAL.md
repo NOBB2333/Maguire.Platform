@@ -1,9 +1,9 @@
-# 02 — 企业级实操手册（13 页面全流程）
+# 02 — 企业级实操手册（11 页面全流程）
 
-本文档覆盖 **Maguire.Platform** 最终生产版菜单结构（顶层 **`运行总览`** + 3 个业务分组共 **13 个页面**，对齐 Crawlab / Apify 心智），包含完整的日常操作端到端 SOP 以及逐页字段、操作与安全护栏说明。所有口径均核对自 `MaguirePages.cs` 与 `locales/zh-CN.ts`。
+本文档覆盖 **Maguire.Platform** 最终生产版菜单结构（顶层 **`运行总览`** + 3 个业务分组共 **11 个精简页面**），包含完整的日常操作端到端 SOP 以及逐页字段、操作与安全护栏说明。所有口径均核对自 `MaguirePages.cs` 与 `locales/zh-CN.ts`。
 
 > **全局操作前提（顶部上下文栏 `MaguireContextBar`）**：
-> - 支持切换「当前运行域」（或选择「全部运行域」做只读聚合）、可选「目标租户」过滤以及「自动刷新」。
+> - 支持切换「当前运行域」（或选择「全部运行域」做只读聚合）、目标租户筛选、UTC 时间窗（`1h / 6h / 24h / 3d / 7d`），以及**可配置的自动刷新频率（`1 秒 / 5 秒 / 10 秒 / 30 秒 / 1 分钟`）**。
 > - **安全约束**：处于「全部运行域」时仅允许只读聚合，执行任何写操作前必须先选中具体的运行域。
 
 ---
@@ -59,47 +59,36 @@ bash Maguire.Platform/samples/start-local-stack.sh
 ## 三、数据采集（4 页，`MenuDirectories.MaguireControl`）
 
 ### 2. 爬虫管理（`/maguire/spiders`）
-- **页面形态**：单视图标准 `SchemaPage`，工具栏直接提供 **「上传制品包」**（`XhFileUploadDropzone` 拖拽上传 `.spider`）与 **「制品包台账」**（宽抽屉，打开时自动同步 Runtime 已安装版本）。
+- **页面形态**：单视图标准 `SchemaPage`，工具栏提供 **「上传制品包」**（`XhFileUploadDropzone` 拖拽上传 `.spider`）与 **「制品包台账」**（宽抽屉，打开时自动同步 Runtime 已安装版本）。
+- **包内文档阅读器（`PackageDocsViewer`）**：自动读取并安全渲染 `.spider` 包内 `docs/` 目录（Markdown + PNG/JPG/WebP/GIF 附图预览，禁止 `.svg`）。
 - **制品包台账关键字段**：包编码、版本、默认激活、生命周期状态、`SDK 版本`、入口程序集、SHA-256 内容哈希、制品路径、包含 Spider 列表。
 - **Spider 详情工作台（2 个 Tab）**：
   - **`契约与版本`**：展示每个 `[SpiderOperation]` 的输入/输出 Schema、`IsOpenApi`、`IsRetryable`（一键发起运行或创建计划），并直接支持该 Spider 关联制品版本的**原地激活 / 排空 / 卸载**（均为二次确认，卸载须先排空）。
   - **`运行与计划`**：集中查看关联的运行记录与内嵌 Cronos 调度计划，无需反复切页。
 
-### 3. 运行与失败（`/maguire/runs`）
-- **页面形态**：双 Tab 标准 `SchemaPage`，将实时运行与失败重放合二为一，减少排查跳转。
+### 3. 运行记录（`/maguire/runs`）
+- **页面形态**：双 Tab 标准 `SchemaPage`，将实时运行与失败重放合二为一。
 - **Tab 1 — 运行记录**：
-  - **发起运行**：支持选择 Spider 与 Operation、单条 JSON 或批量 JSONL、幂等键、**`提交后立即封口输入`（`sealInput`）**。
-  - **乐观锁控制栏**：携带 `expectedRevision` 执行暂停（优雅排空 `Drain` / 强制硬暂停 `HardPause`）、恢复、取消（终态不可逆），并记录审计原因；暂停排空收敛期间顶部显示 Pending 横幅。
-  - **详情视图**：Frontier 转化漏斗（未展开 / 就绪 / 排队 / 执行 / 完成 / 重试等待 / 死信 / 挂起 / 取消）、等待时长热力图、SSE 实时日志、Tasks / Workers 列表、**HTTP 抓包轨迹**（查看真实请求/响应头与载荷，并一键复制 **cURL / Python / C#** 代码）。
+  - **发起运行（宽抽屉引导式配置表单）**：按 `schemas/config.json` 自动渲染引导式表单，支持批量 JSONL 示例导入、幂等键、**`提交后立即封口输入`（`sealInput`）**。
+  - **乐观锁控制栏**：携带 `expectedRevision` 执行暂停（优雅排空 `Drain` / 强制硬暂停 `HardPause`）、恢复、取消（终态不可逆），并记录审计原因。
+  - **详情视图**：实时进度/漏斗、等待时长热力图、SSE 实时日志、Tasks/Workers 分页列表、**HTTP 抓包轨迹**（**cURL · Python · C# 代码生成 + URL 解码**）。
   - 支持未封口 Run **追加任务** 与 **脱敏重跑**。
 - **Tab 2 — 失败任务与受控重放**：
   - 支持在当前死信（`current`）与全部历史（`history`）间切换，按 Run ID、Spider ID、Business Key、Event Kind、错误分类过滤。
-  - **真实 `[startMs, endMs]` 阶梯瀑布图**：直观拆解单任务各阶段真实时间区间与并发重叠关系，严格区分未采集与 `0 ms`；同步内联关联 **HTTP 抓包** 详情。
-  - **底部批量浮条 + Dry-Run 预演屏障（强制两步法）**：
-    1. 点击 **1. 干跑预览影响**：锁定不可变预览集合与预计影响数（筛选条件或勾选变化时预览自动失效必须重算）。
-    2. 填写**审计原因（必填）**后，点击 **2. 执行受控重放**：执行集合严格等于预览集合。
+  - **真实 `[startMs, endMs]` 阶梯瀑布图**：直观拆解单任务各阶段真实时间区间与并发重叠关系；同步内联关联 **HTTP 抓包** 详情。
+  - **底部批量浮条 + Dry-Run 预演屏障（强制两步法）**：先 **1. 干跑预览影响** 锁定集合，填写审计原因后再 **2. 执行受控重放**。
 
-### 4. 定时计划（`/maguire/plans`）
+### 4. 调度计划（`/maguire/plans`）
 - **页面形态**：独立纯 `SchemaPage`——默认精简核心列（降低横向噪音），重叠/错失策略等次要策略列收进列设置与行速览，低频操作收进 **`更多 ▾`** 菜单。
 - **关键字段与能力**：目标 Operation、版本策略（跟随默认激活版本 / 锁定指定版本）、触发时封口输入（`sealInput`）、6 段 Cronos 表达式或固定间隔（ms）、时区、重叠策略（OverlapPolicy）、错失策略（MisfirePolicy）、最大补跑次数、默认 JSON 载荷。
 - **快捷操作**：**立即触发**、**启停**、**触发历史**（审计每次 `FireId`、计划/实际时刻、决策状态与关联 `RunId` / `ReplacedRunId`）。
 
-### 5. 采集数据集（`/maguire/results`）
+### 5. 采集数据（`/maguire/results`）
 - **页面形态**：DBeaver 风格左右分栏数据浏览器，顶栏可切换 **`CAS 附件资产`** 视图。
-- **顶部单行库概览条**：
-  - 实时展示：存储引擎与版本（PostgreSQL / SQLite）、库名 `maguire_runtime`、模式 `datasets`、库总大小、数据集表总大小、表数、总行数。
-  - 右侧 **`导出数据字典 ▾`**：支持按**当前筛选爬虫包**或**单表**导出 Markdown（`.md`）、Excel UTF-8 BOM CSV（`.csv`）或 JSON（`.json`）。
-- **左侧表目录**：
-  - **按爬虫/制品包筛选** + **实时搜表名**。
-  - 每张表直观展示**行数**与**物理空间大小**。
-- **右侧数据区**：
-  - 展示物理表名、总大小（表数据 / 索引拆解）。
-  - 工具栏：`导出 CSV / JSONL`、**`SQL 查库`** 弹窗、`显示列`、分页。
-  - 单元格超长自动截断并支持悬浮提示全文。
-  - 点击任意数据行打开单一抽屉 **`数据溯源与抓包`**：
-    - **Tab 1**：结构化字段与完整 JSON 载荷；
-    - **Tab 2**：内联 **HTTP 抓包** 轨迹 + 一键复制 **cURL / Python / C#**。
-- **`CAS 附件资产` 视图**：展示引用 ID、安全文件名、SHA-256 摘要、大小、可用性状态与去重节省空间，**零底层磁盘路径或 Bucket/Key 暴露**。
+- **顶部单行库概览条**：实时展示存储引擎与版本（PostgreSQL / SQLite）、库名 `maguire_runtime`、模式 `datasets`、库总大小、数据集表总大小、表数、总行数及 **`导出数据字典 ▾`**（Markdown `.md` / Excel UTF-8 BOM CSV `.csv` / JSON `.json`）。
+- **左侧表目录**：物理表目录 + **按爬虫/制品包筛选** + 实时搜表名，直观展示行数与物理大小。
+- **右侧数据区**：**列全选/搜索**、依据 `schemas/datasets.json` 自动展示**中文表头与 `valueMap` 字典翻译**、`导出 CSV / JSONL`、**`SQL 查库`** 弹窗；点击任意行打开 **`数据溯源与抓包`** 抽屉（字段 JSON + 内联 HTTP 抓包与代码复制）。
+- **`CAS 附件资产` 视图**：零底层磁盘路径或 Bucket/Key 暴露。
 
 ---
 
@@ -129,37 +118,27 @@ bash Maguire.Platform/samples/start-local-stack.sh
 
 ---
 
-## 五、集群运维（5 页，`MenuDirectories.MaguireOps`）
+## 五、系统运维（3 页，`MenuDirectories.MaguireOps`）
 
-### 9. 节点与集群（`/maguire/cluster`）
-- **Tab 1 — 节点遥测、HRW 分片拓扑与 Safe Drain**：
-  - **Spider - Run - Worker 实时拓扑力导图**（`XhGraphChart*` `force`，支持拖拽缩放）与 **HRW 一致性哈希分区归属矩阵**（`XhHeatmap*`）。
-  - **Worker 遥测表**：RSS / 子进程内存、GC Gen2、CPU、磁盘、遥测过期状态。
-  - **Safe Drain 安全排空护栏**：先实时拉取排空影响预览（预览失败或节点/运行域不匹配则禁止执行），再要求手动输入完整 Worker ID 与排空原因后方可下发。
-- **Tab 2 — 节点 × 制品版本 2D 矩阵与漂移告警**：
-  - 基于 `XhHeatmap*` 直观标注各节点已加载 / 排空中 / **版本漂移或卸载失败（`UnloadFailed`）**，并在下方列出异常节点清单（实际版本 vs 期望激活版本、失联/遥测过期标记）。
+### 9. 集群节点（`/maguire/cluster`）
+- **3 大清晰页签**：
+  1. **「服务器与分片」**：**4 核心 KPI** + **服务器实时运维卡片** + **一键安全排空（Safe Drain）**（先预览影响，再输入完整 Worker ID 与原因下发）+ **HRW 分片归属卡片** + **活跃时条件展示连线图**。
+  2. **「节点版本一致矩阵」**：基于 `XhHeatmap*` 直观标注各节点已加载 / 排空中 / 版本漂移或 `UnloadFailed`。
+  3. **「多运行域接入」**（原运行环境设置并入）：联邦纳管 1 个或多个 `Maguire.Host` 集群端点（BaseUrl、鉴权方式、只写加密凭证、连通性探测与能力协商）。
 
-### 10. 配额与域名策略（`/maguire/resources`）
-- **Tab 1 — 五阶段实时负载与九维并发配额治理**：
-  - 实时呈现 HTTP 并发、Playwright 浏览器池、文件下载并发、Worker 字节缓冲区、排队任务与等待耗时，以及按 Source / Domain / Spider / Worker / Global 的阻塞排行（标注 `primaryWaitCondition`）。
-  - 9 维非叠加配额严格遵循**最严约束生效（Min-Cap）**模型；下调上限不会强杀在途任务而是平滑排空收敛。修改策略建议携带 `expectedRevision` 防并发覆盖，未填字段保留服务端现有值。
-- **Tab 2 — 域名与并发策略 `SchemaPage`**：
-  - 集中维护目标源站的**授权域名白名单（JSON 字符串数组）**、**单域并发上限**以及 **`TenantSecretVault` 密钥引用（只写）**。
-  - **安全规范**：平台永不回显已存密钥明文；留空保持不变，填写新值则覆写轮换。
+### 10. 并发策略（`/maguire/resources`）
+- **实时执行实况条**：即时展示活跃运行、HTTP 并发、浏览器池、下载槽位与排队等待数。
+- **1:1 复刻 `02-quota` 的 6 层实时交互式 SVG 全景架构图（`QuotaFlowTree.vue`）**：
+  - **`Global` → 商户/租户 → `Spider` → 活跃 `Run` → `[外部目标与主机硬限制 ──同时满足──▶ DRR 公平调度 + ResourceGovernor]` → 各服务器 `Worker` 节点实时运行态**。
+  - 底部内置**动态超卖规则实时验算条**（当租户名义配额合计 > 全局硬上限时，直观提示处于动态超卖共享模式且峰值仍严格 ≤ 全局上限）。
+- **可视化策略调整弹窗（无裸 `{}`）**：点击节点或操作按钮即可用表单调整并发上限、RPS 与缓冲字节（不再要求手写原始 JSON）。
+- **阻塞诊断与域名/并发策略台账**：集中查看 `primaryWaitCondition` 阻塞排行，以及目标源站白名单、单域并发上限与 `TenantSecretVault` 密钥引用。
 
-### 11. 事件投递（`/maguire/deliveries`）
-- **页面形态**：双 Tab 标准 `SchemaPage`。
-- **事件订阅**：配置 Webhook / MQ 通道、目标地址或 Topic、订阅事件类型、签名密钥引用与高级投递配置 JSON。
-- **Outbox 投递记录**：展示事件 ID、处理纪元（`Claim Epoch` / `Processing Epoch`）、可投递时间与状态；支持按**单条 Event ID** 重放死信或重试等待条目。
-
-### 12. 告警中心（`/maguire/alerts`）
-- **页面形态**：双 Tab 标准 `SchemaPage`。
-- **告警事件**：按严重级别、归并目标键、触发次数、最近触发时间展示，支持 **确认（Ack）** 与 **解决（Resolve）** 弹窗记录根因与缓解措施。
-- **告警规则**：规则类型、窗口（分钟）、阈值、通知渠道增删改。
-- **自动评估器（`MaguireAlertEvaluatorJob`）**：后台周期任务（默认每分钟执行，配置键 `BasicApp:Maguire:AlertEvaluatorCron`），自动评估 `failure_rate`、`queue_wait`、`worker_offline`、`quota_exhaustion`、`runtime_unreachable`，按 `(RuleId, RuntimeCode)` 去重并在指标恢复后自动关闭 `open` 告警事件。
-
-### 13. 运行域设置（`/maguire/runtimes`）
-- **页面形态**：多运行域联邦连接 `SchemaPage`。
-- **核心能力**：维护多个 `Maguire.Host` 端点连接（编码、名称、BaseUrl、鉴权方式、只写加密凭证）。
-- **安全机制**：凭证加密托管永不回显（清空需打开「清除已存凭证」开关）；若修改 BaseUrl 源站或鉴权方式而未重填凭证，服务端自动清空旧凭证防泄露。
-- **连通性探测与能力协商**：探测抽屉展示健康状态、往返耗时（ms）、存储引擎、Schema 版本与协商到的能力集合。
+### 11. 告警中心（`/maguire/alerts`）
+- **3 大清晰页签**：
+  1. **「异常预警」**：异常告警事件（确认 Ack / 解决 Resolve）与 5 类异常规则（`runtime_unreachable`、`failure_rate`、`queue_wait`、`worker_offline`、`quota_exhaustion`）。
+  2. **「定时通知」**：`periodic_status_report` 定时状态汇报规则（按周期汇总并推送至选定通道）。
+  3. **「发送通道」**：
+     - **默认自带 6 大通道**：**站内通知（默认）**、**飞书机器人（Webhook）**、**钉钉机器人（Webhook）**、**企业微信群机器人（Webhook）**、**PushPlus 推送加（微信公众号）**、**邮件 SMTP**。
+     - **内置模板编辑器（`NotificationTemplateEditor.vue`）**：提供 **19 个标准 `{{变量}}` 胶囊一键插入**、**5 套平台卡片预设**（`plain_text`、`feishu_card`、`dingtalk_markdown`、`wecom_markdown`、`pushplus_markdown`）与实时渲染 JSON 校验预览，并支持一键测试发送。
+     - 同时内置事件投递 Outbox 管理入口，方便单条死信重放。

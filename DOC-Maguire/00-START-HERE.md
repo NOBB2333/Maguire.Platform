@@ -41,25 +41,33 @@ bash Maguire.Platform/samples/start-local-stack.sh
 
 ---
 
-## 二、打开网页后，左侧菜单怎么认？（共 13 页）
+## 二、生产分布式部署怎么装？（非常重要！）
 
-菜单对齐 Crawlab / Apify 的极简心智：**1 个顶层入口 + 3 个清晰分组，共 13 个页面**，没有多余套壳目录：
+- **远端采集服务器（Worker × N 台）**：**只需要部署 `Maguire.Framework`（单进程 `Maguire.Host --role Worker`）**，通过 `--coordinator-grpc` 连主节点即可横向扩容，**不需要部署 `Maguire.Platform` 的后端或前端**！
+- **控制调度主节点（Coordinator，1 台或双活）**：运行 `Maguire.Host --role Coordinator`（或 `--role All` 兼任 Worker），连接 PostgreSQL（默认一库搞定状态/数据集/180 天抓包/配额锁；超高并发可选 Redis/Garnet 互斥替代）。
+- **管理平台与开放网关（`Maguire.Platform`）**：全网**只需集中部署 1 套**，在 **系统运维 → 集群节点 → 多运行域接入** 里纳管 1 个或多个 Maguire 集群。
+
+> 空载省 CPU：Worker 空闲轮询 `15ms → 500ms` 指数退避、Coordinator 扫库 `50ms → 1000ms` 退避，有新任务立即 **0ms 唤醒**。
+
+---
+
+## 三、打开网页后，左侧菜单怎么认？（共 11 页）
+
+菜单精简收敛为 **1 个顶层入口 + 3 个清晰分组，共 11 个页面**，顶部全局上下文栏支持运行域切换、目标租户筛选、UTC 时间窗及 **1 秒 / 5 秒 / 10 秒 / 30 秒 / 1 分钟** 自动刷新：
 
 | 分组 | 页面 | 你什么时候点它？ |
 | --- | --- | --- |
 | **顶层入口** | **运行总览**（`/maguire/overview`） | 一眼看整体健不健康：在线节点、活动运行、近期失败、未处理告警、产出汇总、24h API 调用 |
-| **数据采集（4 页）** | **爬虫管理**（`/maguire/spiders`） | 直接**拖拽上传 `.spider` 制品包**、查看「制品包台账」（自动同步 Runtime 版本）；点进 Spider 切「契约与版本」原地激活/排空/卸载，切「运行与计划」看历史与计划 |
-| | **运行与失败**（`/maguire/runs`） | Tab 1 看运行漏斗、SSE 实时日志、Tasks/Workers、**HTTP 抓包轨迹（一键复制 cURL / Python / C#）**；Tab 2 排查失败任务（真实 `[startMs, endMs]` 阶梯瀑布图 + HTTP 抓包 + Dry-Run 批量重放） |
-| | **定时计划**（`/maguire/plans`） | 给爬虫设 Cron / 固定间隔定时任务，支持立即触发、启停与查看触发历史 |
-| | **采集数据集**（`/maguire/results`） | **像 DBeaver 一样查库**：顶部看库概览与 **`导出数据字典 ▾`**，左侧按爬虫包筛选表并看行数与物理大小，右侧导出 CSV/JSONL 或开 `SQL 查库` 弹窗；点任意行开 **`数据溯源与抓包`** 抽屉（字段 JSON + 内联 HTTP 抓包与代码复制）；顶栏可切 `CAS 附件资产` |
-| **开放服务（3 页）** | **发布 API 服务**（`/maguire/services`） | 把采集能力发布成对外 `/api/open/v1/{code}` 接口，并用 TryIt 沙箱实测（含违禁字段拦截） |
-| | **商户与密钥授权**（`/maguire/clients`） | 给外部客户建商户/应用、签发一次性明文 API Key、配日/月配额与快速接入片段 |
-| | **调用日志与对账**（`/maguire/calls`） | 查外部 API 调用日志、6 阶段履约时间轴、异步作业与月度配额对账 |
-| **集群运维（5 页）** | **节点与集群**（`/maguire/cluster`） | 看节点遥测、HRW 分片拓扑与安全排空（Safe Drain），以及「节点 × 制品版本」2D 矩阵与漂移告警 |
-| | **配额与域名策略**（`/maguire/resources`） | 看五阶段实时负载与九维并发配额，维护域名白名单、单域并发上限与 `TenantSecretVault` 密钥引用 |
-| | **事件投递**（`/maguire/deliveries`） | 管 Webhook/MQ 事件订阅与 Outbox 投递重放 |
-| | **告警中心**（`/maguire/alerts`） | 配告警规则，确认/解决告警事件 |
-| | **运行域设置**（`/maguire/runtimes`） | 接入并探测多个联邦 `Maguire.Host` 运行域（连通性探测与能力协商） |
+| **数据采集（4 页）** | **爬虫管理**（`/maguire/spiders`） | 拖拽上传 `.spider` 制品包、查看制品包台账与**内嵌说明文档/附图**（Markdown + PNG/JPG/WebP，禁 `.svg`）；点进 Spider 激活/排空/卸载 |
+| | **运行记录**（`/maguire/runs`） | 宽抽屉引导式配置表单 + 批量 JSONL 示例；看实时进度/任务分页/**HTTP 抓包（cURL·Python·C# 代码生成 + URL 解码）**；以及失败任务阶梯瀑布图与 Dry-Run 批量重放 |
+| | **调度计划**（`/maguire/plans`） | 给爬虫设 Cron / 固定间隔定时任务，支持立即触发、启停与查看触发历史 |
+| | **采集数据**（`/maguire/results`） | 左侧物理表目录 + 爬虫包筛选 + 数据字典导出 + 列全选/搜索 + **中文表头与 `valueMap` 字典翻译**；点行开溯源与抓包抽屉；顶栏切 `CAS 附件资产` |
+| **开放服务（3 页）** | **服务目录**（`/maguire/services`） | 把采集能力发布成对外 `/api/open/v1/{code}` 接口，并用 TryIt 沙箱实测 |
+| | **客户管理**（`/maguire/clients`） | 给外部客户建商户/应用、签发一次性明文 API Key、配日/月配额 |
+| | **调用监控**（`/maguire/calls`） | 查外部 API 调用日志、6 阶段履约时间轴、异步作业与月度配额对账 |
+| **系统运维（3 页）** | **集群节点**（`/maguire/cluster`） | **3 页签**：「服务器与分片」（4 核心 KPI + 服务器实时运维卡片 + 一键安全排空 + HRW 分片归属）、「节点版本一致矩阵」、「多运行域接入」 |
+| | **并发策略**（`/maguire/resources`） | 实时执行实况条 + **6 层 `02-quota` 实时交互式 SVG 全景架构图**（含动态超卖验算）+ 可视化策略调整弹窗（无裸 `{}`）+ 阻塞诊断与策略台账 |
+| | **告警中心**（`/maguire/alerts`） | **3 页签**：「异常预警」、「定时通知」、「发送通道」（默认自带 6 大通道：站内/飞书/钉钉/企微/PushPlus/邮件 SMTP，内置 19 个 `{{变量}}` 与 5 套平台卡片预设） |
 
 ---
 
@@ -80,18 +88,19 @@ bash Maguire.Platform/samples/start-local-stack.sh
 
 为了保持平台仓库干净通用，**演示示例**与**业务爬虫**严格分离：
 
-- **通用演示示例（在 `Maguire.Platform/samples/`）**：仅包含 3 个通用示例爬虫（均含中文注释，包版本 `1.1.1`）：
-  - `weather-forecast`（`maguire.samples.weather`）— 天气预报
-  - `gold-quote`（`maguire.samples.gold-quote`）— 黄金报价
-  - `fx-rates`（`maguire.samples.fx-rates`）— 汇率行情
+- **通用演示示例（在 `Maguire.Platform/samples/`）**：包含 3 个基础示例（包版本 **`1.1.2`**）+ 1 个 1 分钟实时监控演示包 **`global-pulse@1.0.1`**：
+  - `weather-forecast@1.1.2`（`maguire.samples.weather`）— 天气预报
+  - `gold-quote@1.1.2`（`maguire.samples.gold-quote`）— 黄金报价
+  - `fx-rates@1.1.2`（`maguire.samples.fx-rates`）— 汇率行情
+  - `global-pulse@1.0.1`（`maguire.samples.global-pulse`）— 24 城实时监控演示（配合 `Spider:global-pulse` `maxConcurrency=2, maxRequestsPerSecond=0.4` 实现平滑约 60 秒可观测执行）
 - **掌上高考独立业务包（在仓库外侧同级目录 `../Maguire.Spiders.Gaokao/`）**：
-  - 统一包 ID：**`maguire.gaokao`**（版本 `1.0.0`，基于 `Maguire.Sdk 1.1.1`），包含 3 个全异步扇出爬虫：`gaokao-schools`（`schools.crawl` / `schools.detail`）、`gaokao-scores`（`scores.crawl`）、`gaokao-majors`（`majors.crawl`）。
+  - 统一包 ID：**`maguire.gaokao`**（当前版本 **`1.1.1`**，基于 `Maguire.Sdk 1.1.1`，含 140 详情字段 + 46 摘要字段全量审计入库与内嵌 `docs/`）。
   - 打包方式：
     ```bash
     bash Maguire.Spiders.Gaokao/pack.sh
-    # 生成：Maguire.Spiders.Gaokao/dist/maguire.gaokao-1.0.0.spider
+    # 生成：Maguire.Spiders.Gaokao/dist/maguire.gaokao-1.1.1.spider
     ```
-  - 上传方式：打开 **数据采集 → 爬虫管理 → 上传制品包**，将 `dist/maguire.gaokao-1.0.0.spider` 拖拽上传并激活即可，无需把业务代码放进平台 `samples/` 目录。
+  - 上传方式：打开 **数据采集 → 爬虫管理 → 上传制品包**，将 `dist/maguire.gaokao-1.1.1.spider` 拖拽上传并激活即可，无需把业务代码放进平台 `samples/` 目录。
 
 ### 触发一次高考采集（JSON 入参示例）
 

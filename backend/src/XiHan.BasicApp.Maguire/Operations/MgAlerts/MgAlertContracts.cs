@@ -3,6 +3,7 @@
 
 using System.ComponentModel.DataAnnotations;
 using XiHan.BasicApp.Maguire.Domain.Entities;
+using XiHan.BasicApp.Maguire.Jobs;
 
 namespace XiHan.BasicApp.Maguire.Operations.MgAlerts;
 
@@ -18,6 +19,8 @@ namespace XiHan.BasicApp.Maguire.Operations.MgAlerts;
 /// <param name="Threshold">告警阈值</param>
 /// <param name="NotificationChannel">通知渠道</param>
 /// <param name="IsEnabled">是否启用</param>
+/// <param name="ChannelIds">绑定的发送通道 ID 列表</param>
+/// <param name="TemplateContent">规则级自定义通知模板</param>
 /// <param name="ConcurrencyStamp">并发戳</param>
 /// <param name="CreatedAt">创建时间</param>
 /// <param name="ModifiedAt">修改时间</param>
@@ -31,6 +34,8 @@ public sealed record MgAlertRuleResponse(
     double Threshold,
     string? NotificationChannel,
     bool IsEnabled,
+    IReadOnlyList<Guid> ChannelIds,
+    string? TemplateContent,
     string ConcurrencyStamp,
     DateTimeOffset CreatedAt,
     DateTimeOffset? ModifiedAt)
@@ -53,6 +58,8 @@ public sealed record MgAlertRuleResponse(
             entity.Threshold,
             entity.NotificationChannel,
             entity.IsEnabled,
+            MaguireAlertEvaluatorJob.ParseChannelIds(entity.ChannelIdsJson),
+            entity.TemplateContent,
             entity.ConcurrencyStamp,
             entity.CreatedAt,
             entity.ModifiedAt);
@@ -70,6 +77,8 @@ public sealed record MgAlertRuleResponse(
 /// <param name="Threshold">触发阈值</param>
 /// <param name="NotificationChannel">通知渠道</param>
 /// <param name="IsEnabled">是否启用</param>
+/// <param name="ChannelIds">绑定的发送通道 ID 列表</param>
+/// <param name="TemplateContent">规则级自定义通知模板</param>
 public sealed record CreateMgAlertRuleRequest(
     [Required, StringLength(64, MinimumLength = 1)] string RuntimeCode,
     [Required, StringLength(128, MinimumLength = 1)] string Name,
@@ -77,8 +86,10 @@ public sealed record CreateMgAlertRuleRequest(
     [StringLength(32)] string Severity = "warning",
     [Range(1, 1440)] int WindowMinutes = 5,
     double Threshold = 0.1,
-    [StringLength(128)] string? NotificationChannel = null,
-    bool IsEnabled = true);
+    [StringLength(1024)] string? NotificationChannel = null,
+    bool IsEnabled = true,
+    IReadOnlyList<Guid>? ChannelIds = null,
+    [StringLength(16000)] string? TemplateContent = null);
 
 /// <summary>
 /// 更新告警规则请求
@@ -91,6 +102,8 @@ public sealed record CreateMgAlertRuleRequest(
 /// <param name="Threshold">触发阈值</param>
 /// <param name="NotificationChannel">通知渠道</param>
 /// <param name="IsEnabled">是否启用</param>
+/// <param name="ChannelIds">绑定的发送通道 ID 列表</param>
+/// <param name="TemplateContent">规则级自定义通知模板</param>
 public sealed record UpdateMgAlertRuleRequest(
     Guid Id,
     [Required, StringLength(128, MinimumLength = 1)] string Name,
@@ -98,8 +111,10 @@ public sealed record UpdateMgAlertRuleRequest(
     [StringLength(32)] string Severity = "warning",
     [Range(1, 1440)] int WindowMinutes = 5,
     double Threshold = 0.1,
-    [StringLength(128)] string? NotificationChannel = null,
-    bool IsEnabled = true);
+    [StringLength(1024)] string? NotificationChannel = null,
+    bool IsEnabled = true,
+    IReadOnlyList<Guid>? ChannelIds = null,
+    [StringLength(16000)] string? TemplateContent = null);
 
 /// <summary>
 /// 告警规则主键请求
@@ -113,6 +128,128 @@ public sealed record MgAlertRuleIdRequest(Guid Id);
 /// <param name="Id">已删除规则主键</param>
 /// <param name="Deleted">是否成功删除</param>
 public sealed record MgAlertRuleDeleteResponse(Guid Id, bool Deleted);
+
+/// <summary>
+/// 通知发送通道响应
+/// </summary>
+/// <param name="Id">通道主键</param>
+/// <param name="Name">通道名称</param>
+/// <param name="ChannelKind">通道类型（in_app、email、webhook）</param>
+/// <param name="Target">通道目标地址</param>
+/// <param name="DefaultTemplate">默认内容或卡片模板</param>
+/// <param name="Description">通道说明</param>
+/// <param name="IsEnabled">是否启用</param>
+/// <param name="ConcurrencyStamp">并发戳</param>
+/// <param name="CreatedAt">创建时间</param>
+/// <param name="ModifiedAt">修改时间</param>
+public sealed record MgNotificationChannelResponse(
+    Guid Id,
+    string Name,
+    string ChannelKind,
+    string? Target,
+    string? DefaultTemplate,
+    string? Description,
+    bool IsEnabled,
+    string ConcurrencyStamp,
+    DateTimeOffset CreatedAt,
+    DateTimeOffset? ModifiedAt)
+{
+    /// <summary>
+    /// 从实体投影通知发送通道响应
+    /// </summary>
+    /// <param name="entity">发送通道实体</param>
+    /// <returns>发送通道响应</returns>
+    public static MgNotificationChannelResponse From(MgNotificationChannel entity)
+    {
+        ArgumentNullException.ThrowIfNull(entity);
+        return new MgNotificationChannelResponse(
+            entity.Id,
+            entity.Name,
+            entity.ChannelKind,
+            entity.Target,
+            entity.DefaultTemplate,
+            entity.Description,
+            entity.IsEnabled,
+            entity.ConcurrencyStamp,
+            entity.CreatedAt,
+            entity.ModifiedAt);
+    }
+}
+
+/// <summary>
+/// 新建通知发送通道请求
+/// </summary>
+/// <param name="Name">通道名称</param>
+/// <param name="ChannelKind">通道类型（in_app、email、webhook）</param>
+/// <param name="Target">通道目标地址</param>
+/// <param name="DefaultTemplate">默认内容或卡片模板</param>
+/// <param name="Description">通道说明</param>
+/// <param name="IsEnabled">是否启用</param>
+public sealed record CreateMgNotificationChannelRequest(
+    [Required, StringLength(128, MinimumLength = 1)] string Name,
+    [Required, StringLength(32, MinimumLength = 1)] string ChannelKind,
+    [StringLength(1024)] string? Target = null,
+    [StringLength(16000)] string? DefaultTemplate = null,
+    [StringLength(512)] string? Description = null,
+    bool IsEnabled = true);
+
+/// <summary>
+/// 更新通知发送通道请求
+/// </summary>
+/// <param name="Id">通道主键</param>
+/// <param name="Name">通道名称</param>
+/// <param name="ChannelKind">通道类型（in_app、email、webhook）</param>
+/// <param name="Target">通道目标地址</param>
+/// <param name="DefaultTemplate">默认内容或卡片模板</param>
+/// <param name="Description">通道说明</param>
+/// <param name="IsEnabled">是否启用</param>
+public sealed record UpdateMgNotificationChannelRequest(
+    Guid Id,
+    [Required, StringLength(128, MinimumLength = 1)] string Name,
+    [Required, StringLength(32, MinimumLength = 1)] string ChannelKind,
+    [StringLength(1024)] string? Target = null,
+    [StringLength(16000)] string? DefaultTemplate = null,
+    [StringLength(512)] string? Description = null,
+    bool IsEnabled = true);
+
+/// <summary>
+/// 通知发送通道主键请求
+/// </summary>
+/// <param name="Id">通道主键</param>
+public sealed record MgNotificationChannelIdRequest(Guid Id);
+
+/// <summary>
+/// 通知发送通道删除响应
+/// </summary>
+/// <param name="Id">已删除通道主键</param>
+/// <param name="Deleted">是否成功删除</param>
+public sealed record MgNotificationChannelDeleteResponse(Guid Id, bool Deleted);
+
+/// <summary>
+/// 测试通知发送通道请求
+/// </summary>
+/// <param name="Id">通道主键</param>
+/// <param name="TemplateOverride">可选的临时模板覆盖</param>
+public sealed record TestMgNotificationChannelRequest(
+    Guid Id,
+    [StringLength(16000)] string? TemplateOverride = null);
+
+/// <summary>
+/// 测试通知发送通道响应
+/// </summary>
+/// <param name="Id">通道主键</param>
+/// <param name="ChannelKind">通道类型</param>
+/// <param name="Succeeded">测试发送是否成功</param>
+/// <param name="Status">发送结果状态</param>
+/// <param name="RenderedPreview">渲染后的消息预览</param>
+/// <param name="Detail">附加诊断信息</param>
+public sealed record MgNotificationChannelTestResponse(
+    Guid Id,
+    string ChannelKind,
+    bool Succeeded,
+    string Status,
+    string RenderedPreview,
+    string? Detail);
 
 /// <summary>
 /// 告警事件响应

@@ -1,6 +1,7 @@
 // Copyright (c) 2021-Present XiHanFun and contributors.
 // Licensed under the MIT License. See LICENSE in the project root for license information.
 
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
@@ -849,5 +850,254 @@ public sealed class UploadMgPackage(
         }
 
         return new JsonArray(fallbackPackageCode).ToJsonString();
+    }
+}
+
+/// <summary>
+/// 查询爬虫包版本的内嵌文档索引（默认同时返回入口 Markdown 内容）
+/// </summary>
+/// <param name="gateway">运行时网关</param>
+/// <param name="clock">时间源</param>
+[Operation(Id, Stability = Stability.Preview, ReadOnly = true, Expose = Expose.Http, Permission = MaguirePermissions.PackagesRead)]
+public sealed class GetMgPackageDocs(MaguireRuntimeGateway gateway, TimeProvider clock) : IOperation<MgPackageDocsRequest, MgPackageDocsResponse>
+{
+    /// <summary>
+    /// 操作 ID
+    /// </summary>
+    public const string Id = "mg-packages.docs";
+
+    /// <inheritdoc />
+    public async ValueTask<Result<MgPackageDocsResponse>> HandleAsync(MgPackageDocsRequest request, InvocationContext context)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(context);
+        var ct = context.CancellationToken;
+        var packageId = request.PackageId.Trim();
+        var version = request.Version.Trim();
+        var requestedPath = string.IsNullOrWhiteSpace(request.Path) ? null : request.Path.Trim();
+
+        var resolved = await gateway.ResolveRuntimeAsync(request.RuntimeCode, ct, MaguireOwnership.OwnerOf(context)).ConfigureAwait(false);
+        if (!resolved.TryGetValue(out var runtime))
+        {
+            return new MgPackageDocsResponse(
+                request.RuntimeCode?.Trim() ?? "none",
+                MaguireCoverage.Unreachable,
+                clock.GetUtcNow(),
+                packageId,
+                version,
+                false,
+                "docs",
+                null,
+                null,
+                null,
+                [],
+                resolved.Error?.Code ?? MaguireErrors.RuntimeNotFound);
+        }
+
+        var indexResp = await gateway.GetPackageDocsAsync(runtime, packageId, version, ct, request.TargetTenantId).ConfigureAwait(false);
+        if (!indexResp.IsSuccess || indexResp.Payload is not { } root)
+        {
+            return new MgPackageDocsResponse(
+                indexResp.RuntimeCode,
+                indexResp.Coverage,
+                indexResp.SampledAtUtc,
+                packageId,
+                version,
+                false,
+                "docs",
+                null,
+                null,
+                null,
+                [],
+                indexResp.ErrorMessage);
+        }
+
+        var hasDocumentation = MaguireJsonHelpers.ReadBool(root, "hasDocumentation") ?? false;
+        var docRoot = MaguireJsonHelpers.ReadString(root, "root") ?? "docs";
+        var entry = MaguireJsonHelpers.ReadString(root, "entry");
+        var files = ReadDocFiles(root);
+        if (!hasDocumentation && files.Count > 0)
+        {
+            hasDocumentation = true;
+        }
+
+        var targetPath = requestedPath ?? (hasDocumentation && !string.IsNullOrWhiteSpace(entry) ? entry : null);
+        string? activePath = null;
+        string? activeContent = null;
+        var coverage = indexResp.Coverage;
+        var errorMessage = indexResp.ErrorMessage;
+
+        if (!string.IsNullOrWhiteSpace(targetPath))
+        {
+            var matched = files.FirstOrDefault(f => string.Equals(f.Path, targetPath, StringComparison.OrdinalIgnoreCase));
+            activePath = matched?.Path ?? targetPath;
+
+            var shouldFetchText = matched is null
+                || string.Equals(matched.Kind, "markdown", StringComparison.OrdinalIgnoreCase)
+                || matched.ContentType.StartsWith("text/", StringComparison.OrdinalIgnoreCase)
+                || activePath.EndsWith(".md", StringComparison.OrdinalIgnoreCase)
+                || activePath.EndsWith(".markdown", StringComparison.OrdinalIgnoreCase);
+
+            if (shouldFetchText)
+            {
+                var fileResp = await gateway.GetPackageDocFileAsync(runtime, packageId, version, activePath, ct, request.TargetTenantId).ConfigureAwait(false);
+                if (fileResp.IsSuccess)
+                {
+                    if (fileResp.ContentType.StartsWith("text/", StringComparison.OrdinalIgnoreCase)
+                        || activePath.EndsWith(".md", StringComparison.OrdinalIgnoreCase)
+                        || activePath.EndsWith(".markdown", StringComparison.OrdinalIgnoreCase))
+                    {
+                        activeContent = DecodeUtf8Text(fileResp.Content);
+                    }
+                }
+                else
+                {
+                    coverage = fileResp.Coverage;
+                    errorMessage = fileResp.ErrorMessage;
+                }
+            }
+        }
+
+        return new MgPackageDocsResponse(
+            indexResp.RuntimeCode,
+            coverage,
+            indexResp.SampledAtUtc,
+            MaguireJsonHelpers.ReadString(root, "packageId") ?? packageId,
+            MaguireJsonHelpers.ReadString(root, "version") ?? version,
+            hasDocumentation,
+            docRoot,
+            entry,
+            activePath,
+            activeContent,
+            files,
+            errorMessage);
+    }
+
+    private static List<MgPackageDocFileItem> ReadDocFiles(JsonElement root)
+    {
+        var result = new List<MgPackageDocFileItem>();
+        if (root.ValueKind != JsonValueKind.Object)
+        {
+            return result;
+        }
+
+        foreach (var prop in root.EnumerateObject())
+        {
+            if (!string.Equals(prop.Name, "files", StringComparison.OrdinalIgnoreCase) || prop.Value.ValueKind != JsonValueKind.Array)
+            {
+                continue;
+            }
+
+            foreach (var item in prop.Value.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Object)
+                {
+                    continue;
+                }
+
+                var path = MaguireJsonHelpers.ReadString(item, "path");
+                if (string.IsNullOrWhiteSpace(path))
+                {
+                    continue;
+                }
+
+                var title = MaguireJsonHelpers.ReadString(item, "title") ?? Path.GetFileName(path);
+                var kind = MaguireJsonHelpers.ReadString(item, "kind") ?? "markdown";
+                var contentType = MaguireJsonHelpers.ReadString(item, "contentType") ?? "application/octet-stream";
+                var sizeBytes = MaguireJsonHelpers.ReadInt64(item, "sizeBytes") ?? 0;
+                result.Add(new MgPackageDocFileItem(path, title, kind, contentType, sizeBytes));
+            }
+
+            break;
+        }
+
+        return result;
+    }
+
+    internal static string DecodeUtf8Text(byte[] bytes)
+    {
+        if (bytes.Length == 0)
+        {
+            return string.Empty;
+        }
+
+        var text = Encoding.UTF8.GetString(bytes);
+        return text.Length > 0 && text[0] == '\uFEFF' ? text[1..] : text;
+    }
+}
+
+/// <summary>
+/// 读取爬虫包版本的单个内嵌文档文件（Markdown 文本或 Base64 二进制资产）
+/// </summary>
+/// <param name="gateway">运行时网关</param>
+/// <param name="clock">时间源</param>
+[Operation(Id, Stability = Stability.Preview, ReadOnly = true, Expose = Expose.Http, Permission = MaguirePermissions.PackagesRead)]
+public sealed class GetMgPackageDocFile(MaguireRuntimeGateway gateway, TimeProvider clock) : IOperation<MgPackageDocFileRequest, MgPackageDocFileResponse>
+{
+    /// <summary>
+    /// 操作 ID
+    /// </summary>
+    public const string Id = "mg-packages.doc-file";
+
+    /// <inheritdoc />
+    public async ValueTask<Result<MgPackageDocFileResponse>> HandleAsync(MgPackageDocFileRequest request, InvocationContext context)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(context);
+        var ct = context.CancellationToken;
+        var packageId = request.PackageId.Trim();
+        var version = request.Version.Trim();
+        var docPath = request.Path.Trim();
+
+        var resolved = await gateway.ResolveRuntimeAsync(request.RuntimeCode, ct, MaguireOwnership.OwnerOf(context)).ConfigureAwait(false);
+        if (!resolved.TryGetValue(out var runtime))
+        {
+            return new MgPackageDocFileResponse(
+                request.RuntimeCode?.Trim() ?? "none",
+                MaguireCoverage.Unreachable,
+                clock.GetUtcNow(),
+                packageId,
+                version,
+                docPath,
+                "application/octet-stream",
+                false,
+                null,
+                null,
+                0,
+                resolved.Error?.Code ?? MaguireErrors.RuntimeNotFound);
+        }
+
+        var fileResp = await gateway.GetPackageDocFileAsync(runtime, packageId, version, docPath, ct, request.TargetTenantId).ConfigureAwait(false);
+        if (!fileResp.IsSuccess)
+        {
+            return new MgPackageDocFileResponse(
+                fileResp.RuntimeCode,
+                fileResp.Coverage,
+                fileResp.SampledAtUtc,
+                packageId,
+                version,
+                docPath,
+                fileResp.ContentType,
+                false,
+                null,
+                null,
+                0,
+                fileResp.ErrorMessage);
+        }
+
+        var isText = fileResp.ContentType.StartsWith("text/", StringComparison.OrdinalIgnoreCase);
+        return new MgPackageDocFileResponse(
+            fileResp.RuntimeCode,
+            fileResp.Coverage,
+            fileResp.SampledAtUtc,
+            packageId,
+            version,
+            docPath,
+            fileResp.ContentType,
+            !isText,
+            isText ? GetMgPackageDocs.DecodeUtf8Text(fileResp.Content) : null,
+            isText ? null : Convert.ToBase64String(fileResp.Content),
+            fileResp.Content.LongLength,
+            null);
     }
 }

@@ -1,0 +1,115 @@
+{
+  "schemaVersion": 1,
+  "packageId": "maguire.samples.fx-rates",
+  "datasets": {
+    "Maguire.Spiders.FxRates.FxRateRowDto": {
+      "displayName": "外汇参考汇率明细",
+      "description": "来自 Frankfurter / 欧洲央行（ECB）公共免 Key 接口（api.frankfurter.dev/v1/latest）的单货币对参考汇率。",
+      "fields": {
+        "base_currency": {
+          "label": "基准货币",
+          "description": "ISO-4217 基准货币代码（1 单位基准货币可兑换的目标货币数）。",
+          "valueMap": {
+            "USD": "美元 (USD)",
+            "CNY": "人民币 (CNY)",
+            "EUR": "欧元 (EUR)",
+            "JPY": "日元 (JPY)",
+            "GBP": "英镑 (GBP)",
+            "HKD": "港元 (HKD)",
+            "SGD": "新加坡元 (SGD)",
+            "AUD": "澳大利亚元 (AUD)",
+            "CAD": "加拿大元 (CAD)",
+            "CHF": "瑞士法郎 (CHF)",
+            "NZD": "新西兰元 (NZD)",
+            "KRW": "韩元 (KRW)"
+          }
+        },
+        "quote_currency": {
+          "label": "目标货币",
+          "description": "ISO-4217 计价/目标货币代码。",
+          "valueMap": {
+            "USD": "美元 (USD)",
+            "CNY": "人民币 (CNY)",
+            "EUR": "欧元 (EUR)",
+            "JPY": "日元 (JPY)",
+            "GBP": "英镑 (GBP)",
+            "HKD": "港元 (HKD)",
+            "SGD": "新加坡元 (SGD)",
+            "AUD": "澳大利亚元 (AUD)",
+            "CAD": "加拿大元 (CAD)",
+            "CHF": "瑞士法郎 (CHF)",
+            "NZD": "新西兰元 (NZD)",
+            "KRW": "韩元 (KRW)"
+          }
+        },
+        "rate": {
+          "label": "参考汇率",
+          "description": "1 单位基准货币对应的目标货币兑换比率。"
+        },
+        "rate_date": {
+          "label": "汇率发布日期",
+          "description": "欧洲央行（ECB）公布该参考汇率的交易日（yyyy-MM-dd，周末及假日沿用上一工作日）。"
+        },
+        "source": {
+          "label": "数据源",
+          "description": "上游接口来源标识。",
+          "valueMap": {
+            "frankfurter.dev (ECB)": "Frankfurter（欧洲央行 ECB 官方参考价）"
+          }
+        },
+        "f_collected_at_utc": {
+          "label": "采集时间（UTC）",
+          "description": "爬虫写入该条汇率记录的 UTC 时间戳。"
+        },
+        "collected_at_utc": {
+          "label": "入库时间（UTC）",
+          "description": "Maguire 管道记录的 UTC 入库时间。"
+        }
+      }
+    },
+    "Maguire.Spiders.FxRates.FxBatchDto": {
+      "displayName": "外汇汇率批次汇总",
+      "description": "每次执行 rates.latest 批量拉取目标货币汇率时生成的汇总记录。",
+      "fields": {
+        "base_currency": {
+          "label": "基准货币",
+          "description": "本批次查询使用的 ISO-4217 基准货币代码。",
+          "valueMap": {
+            "USD": "美元 (USD)",
+            "CNY": "人民币 (CNY)",
+            "EUR": "欧元 (EUR)",
+            "JPY": "日元 (JPY)",
+            "GBP": "英镑 (GBP)",
+            "HKD": "港元 (HKD)",
+            "SGD": "新加坡元 (SGD)",
+            "AUD": "澳大利亚元 (AUD)",
+            "CAD": "加拿大元 (CAD)",
+            "CHF": "瑞士法郎 (CHF)",
+            "NZD": "新西兰元 (NZD)",
+            "KRW": "韩元 (KRW)"
+          }
+        },
+        "rate_date": {
+          "label": "汇率发布日期",
+          "description": "本批次 ECB 参考汇率对应的交易日期（yyyy-MM-dd）。"
+        },
+        "count": {
+          "label": "货币对数量",
+          "description": "本批次成功返回的目标货币数量。"
+        },
+        "rates": {
+          "label": "汇率明细数组",
+          "description": "包含全部目标货币 FxRateRowDto 的数组。"
+        },
+        "f_collected_at_utc": {
+          "label": "采集时间（UTC）",
+          "description": "批次采集完成的 UTC 时间戳。"
+        },
+        "collected_at_utc": {
+          "label": "入库时间（UTC）",
+          "description": "Maguire 管道记录的 UTC 入库时间。"
+        }
+      }
+    }
+  }
+}

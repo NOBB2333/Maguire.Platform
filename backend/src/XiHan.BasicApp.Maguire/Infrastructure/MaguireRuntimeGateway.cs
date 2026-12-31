@@ -90,6 +90,35 @@ public sealed record RuntimeGatewayTextResponse(
 }
 
 /// <summary>
+/// 单次运行时二进制响应的包装
+/// </summary>
+/// <param name="RuntimeCode">目标运行时编码</param>
+/// <param name="Coverage">数据覆盖度（complete、partial、unreachable）</param>
+/// <param name="HttpStatus">远端 HTTP 状态码（不可达时为 0）</param>
+/// <param name="DurationMs">调用耗时毫秒</param>
+/// <param name="SampledAtUtc">采样时间（UTC）</param>
+/// <param name="ContentType">响应内容类型</param>
+/// <param name="FileName">建议下载文件名</param>
+/// <param name="Content">二进制响应内容</param>
+/// <param name="ErrorMessage">失败或不可达时的诊断信息</param>
+public sealed record RuntimeGatewayBinaryResponse(
+    string RuntimeCode,
+    string Coverage,
+    int HttpStatus,
+    long DurationMs,
+    DateTimeOffset SampledAtUtc,
+    string ContentType,
+    string? FileName,
+    byte[] Content,
+    string? ErrorMessage)
+{
+    /// <summary>
+    /// 远端是否返回 2xx 成功状态
+    /// </summary>
+    public bool IsSuccess => HttpStatus is >= 200 and < 300;
+}
+
+/// <summary>
 /// Maguire.Host 运行时 HTTP 网关
 /// </summary>
 /// <remarks>
@@ -431,6 +460,130 @@ public sealed partial class MaguireRuntimeGateway(
             watch.Stop();
             LogRuntimeFailed(logger, exception, runtime.RuntimeCode, path);
             return new RuntimeGatewayTextResponse(runtime.RuntimeCode, MaguireCoverage.Unreachable, 0, watch.ElapsedMilliseconds, sampledAt, "text/plain", null, string.Empty, exception.Message);
+        }
+    }
+
+    /// <summary>
+    /// 获取指定爬虫包版本的内嵌文档索引
+    /// </summary>
+    /// <param name="runtime">运行时连接实体</param>
+    /// <param name="packageId">爬虫包编码</param>
+    /// <param name="version">爬虫包版本号</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <param name="targetTenantId">可选目标租户查询参数</param>
+    /// <returns>携带覆盖度的文档索引 JSON 响应</returns>
+    public Task<RuntimeGatewayResponse> GetPackageDocsAsync(
+        MgRuntimeConnection runtime,
+        string packageId,
+        string version,
+        CancellationToken cancellationToken,
+        string? targetTenantId = null)
+    {
+        var path = $"/v1/spiders/{Uri.EscapeDataString(packageId)}/versions/{Uri.EscapeDataString(version)}/docs";
+        return GetAsync(runtime, path, cancellationToken, targetTenantId);
+    }
+
+    /// <summary>
+    /// 获取指定爬虫包版本的单个内嵌文档文件字节流
+    /// </summary>
+    /// <param name="runtime">运行时连接实体</param>
+    /// <param name="packageId">爬虫包编码</param>
+    /// <param name="version">爬虫包版本号</param>
+    /// <param name="docPath">文档目录内相对路径</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <param name="targetTenantId">可选目标租户查询参数</param>
+    /// <returns>携带覆盖度的二进制响应</returns>
+    public Task<RuntimeGatewayBinaryResponse> GetPackageDocFileAsync(
+        MgRuntimeConnection runtime,
+        string packageId,
+        string version,
+        string docPath,
+        CancellationToken cancellationToken,
+        string? targetTenantId = null)
+    {
+        var path = $"/v1/spiders/{Uri.EscapeDataString(packageId)}/versions/{Uri.EscapeDataString(version)}/docs/file?path={Uri.EscapeDataString(docPath)}";
+        return GetBinaryAsync(runtime, path, "*/*", cancellationToken, targetTenantId);
+    }
+
+    /// <summary>
+    /// 向指定运行时发送二进制 GET 请求
+    /// </summary>
+    /// <param name="runtime">运行时连接实体</param>
+    /// <param name="relativePath">相对路径</param>
+    /// <param name="accept">期望的 Accept 头</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <param name="targetTenantId">可选目标租户查询参数</param>
+    /// <returns>二进制响应包装</returns>
+    public async Task<RuntimeGatewayBinaryResponse> GetBinaryAsync(
+        MgRuntimeConnection runtime,
+        string relativePath,
+        string? accept,
+        CancellationToken cancellationToken,
+        string? targetTenantId = null)
+    {
+        var sampledAt = clock.GetUtcNow();
+        var validated = ValidateBaseUrl(runtime.BaseUrl);
+        if (!validated.TryGetValue(out var baseUrl))
+        {
+            return new RuntimeGatewayBinaryResponse(runtime.RuntimeCode, MaguireCoverage.Unreachable, 0, 0, sampledAt, "application/octet-stream", null, [], "invalid_base_url");
+        }
+
+        var path = relativePath.StartsWith('/') ? relativePath : "/" + relativePath;
+        path = AppendTenantQuery(path, targetTenantId);
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, baseUrl + path);
+        if (!string.IsNullOrWhiteSpace(accept))
+        {
+            request.Headers.Accept.ParseAdd(accept);
+        }
+
+        if (!AttachAuthHeader(runtime, request, out var authError))
+        {
+            return new RuntimeGatewayBinaryResponse(runtime.RuntimeCode, MaguireCoverage.Unreachable, 0, 0, sampledAt, "application/octet-stream", null, [], authError);
+        }
+
+        var timeout = TimeSpan.FromSeconds(Math.Max(options.RuntimeTimeoutSeconds, 30));
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        linked.CancelAfter(timeout);
+
+        var watch = Stopwatch.StartNew();
+        try
+        {
+            using var response = await httpClientFactory.CreateClient(HttpClientName)
+                .SendAsync(request, HttpCompletionOption.ResponseContentRead, linked.Token)
+                .ConfigureAwait(false);
+            watch.Stop();
+
+            var status = (int)response.StatusCode;
+            var contentType = response.Content.Headers.ContentType?.MediaType ?? "application/octet-stream";
+            var fileName = response.Content.Headers.ContentDisposition?.FileNameStar
+                ?? response.Content.Headers.ContentDisposition?.FileName?.Trim('"');
+            var coverage = response.IsSuccessStatusCode
+                ? MaguireCoverage.Complete
+                : status is 404 or 405 or 501
+                    ? MaguireCoverage.Partial
+                    : MaguireCoverage.Unreachable;
+
+            if (!response.IsSuccessStatusCode)
+            {
+                var errorBody = await response.Content.ReadAsStringAsync(linked.Token).ConfigureAwait(false);
+                return new RuntimeGatewayBinaryResponse(runtime.RuntimeCode, coverage, status, watch.ElapsedMilliseconds, sampledAt, contentType, fileName, [], $"HTTP {status}: {ClipText(errorBody, 256)}");
+            }
+
+            var bytes = await response.Content.ReadAsByteArrayAsync(linked.Token).ConfigureAwait(false);
+            return new RuntimeGatewayBinaryResponse(runtime.RuntimeCode, coverage, status, watch.ElapsedMilliseconds, sampledAt, contentType, fileName, bytes, null);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            watch.Stop();
+            LogRuntimeTimeout(logger, runtime.RuntimeCode, path, (int)timeout.TotalMilliseconds);
+            return new RuntimeGatewayBinaryResponse(runtime.RuntimeCode, MaguireCoverage.Unreachable, 0, watch.ElapsedMilliseconds, sampledAt, "application/octet-stream", null, [], $"Timeout after {(int)timeout.TotalMilliseconds}ms");
+        }
+        catch (HttpRequestException exception)
+        {
+            watch.Stop();
+            LogRuntimeFailed(logger, exception, runtime.RuntimeCode, path);
+            return new RuntimeGatewayBinaryResponse(runtime.RuntimeCode, MaguireCoverage.Unreachable, 0, watch.ElapsedMilliseconds, sampledAt, "application/octet-stream", null, [], exception.Message);
         }
     }
 

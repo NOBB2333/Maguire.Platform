@@ -145,6 +145,42 @@ public sealed record MgRunMutationResponse(
     bool? IsBarrierCompleted = null);
 
 /// <summary>
+/// 运行任务分页查询请求
+/// </summary>
+/// <param name="RunId">运行唯一标识</param>
+/// <param name="RuntimeCode">可选运行时编码</param>
+/// <param name="TargetTenantId">可选租户标识</param>
+/// <param name="State">可选任务状态过滤</param>
+/// <param name="BusinessKey">可选业务键过滤</param>
+/// <param name="Cursor">游标分页令牌</param>
+/// <param name="Limit">单页条数（1–200）</param>
+public sealed record MgRunTasksRequest(
+    [Required, StringLength(128, MinimumLength = 1)] string RunId,
+    [StringLength(64)] string? RuntimeCode = null,
+    [StringLength(64)] string? TargetTenantId = null,
+    [StringLength(32)] string? State = null,
+    [StringLength(256)] string? BusinessKey = null,
+    [StringLength(256)] string? Cursor = null,
+    [Range(1, 200)] int Limit = 50);
+
+/// <summary>
+/// 运行任务分页查询响应
+/// </summary>
+/// <param name="RuntimeCode">运行时编码</param>
+/// <param name="RunId">运行标识</param>
+/// <param name="Coverage">数据覆盖度</param>
+/// <param name="SampledAtUtc">采样时间（UTC）</param>
+/// <param name="Data">远端分页任务列表 JSON（含 items、nextCursor、hasMore）</param>
+/// <param name="ErrorMessage">失败诊断信息</param>
+public sealed record MgRunTasksResponse(
+    string RuntimeCode,
+    string RunId,
+    string Coverage,
+    DateTimeOffset SampledAtUtc,
+    JsonElement? Data,
+    string? ErrorMessage);
+
+/// <summary>
 /// 运行任务排队等待时长直方图响应
 /// </summary>
 /// <param name="RuntimeCode">运行时编码</param>
@@ -162,3 +198,20 @@ public sealed record MgRunWaitAgeResponse(
     DateTimeOffset SampledAtUtc,
     JsonElement? Histogram,
     string? ErrorMessage);
+
+/// <summary>
+/// 实时热调整运行分布式路由策略请求
+/// </summary>
+/// <param name="RuntimeCode">目标运行时编码（必填）</param>
+/// <param name="TargetTenantId">可选目标租户</param>
+/// <param name="RunId">目标运行标识（必填）</param>
+/// <param name="Strategy">路由策略（AutoBalanced、Zone 或 PinnedWorkers）</param>
+/// <param name="TargetZones">Zone 策略下的目标可用区列表</param>
+/// <param name="TargetWorkerIds">PinnedWorkers 策略下的目标工作节点标识列表</param>
+public sealed record UpdateMgRunRoutingRequest(
+    [Required, StringLength(64, MinimumLength = 1)] string RuntimeCode,
+    [StringLength(64)] string? TargetTenantId,
+    [Required, StringLength(128, MinimumLength = 1)] string RunId,
+    [Required, StringLength(32, MinimumLength = 1)] string Strategy,
+    IReadOnlyList<string>? TargetZones = null,
+    IReadOnlyList<string>? TargetWorkerIds = null);

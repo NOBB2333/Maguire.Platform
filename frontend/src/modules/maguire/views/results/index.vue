@@ -4,6 +4,7 @@
 -->
 
 <script setup lang="ts">
+import type { DatasetColumnMeta } from '../../composables/dataset-metadata'
 import type { JsonRecord } from '../../composables/maguire-helpers'
 import type { XDataTableColumn } from '~/components'
 import type { ResponseOf } from '~/contracts'
@@ -53,6 +54,15 @@ import { copyToClipboard, formatDate, formatFileSize } from '~/utils'
 import HttpTraceInspector from '../../components/HttpTraceInspector.vue'
 import MaguireContextBar from '../../components/MaguireContextBar.vue'
 import {
+  buildColumnMetaMap,
+  filterDatasetColumns,
+  formatColumnLabel,
+  formatColumnTooltip,
+  formatDatasetCellValue,
+  lookupColumnMeta,
+  resolveValueMapLabel,
+} from '../../composables/dataset-metadata'
+import {
   buildSqlPreview,
   createRequestGuard,
   extractRecordList,
@@ -90,6 +100,14 @@ interface CasAssetRow {
   availabilityState: string
 }
 
+interface ProvenanceFieldRow {
+  key: string
+  label: string
+  rawValue: string
+  mappedLabel: string
+  description: string
+}
+
 const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
@@ -112,8 +130,11 @@ const selectedScopeKey = ref<string>('')
 const catalogSearch = ref('')
 const selectedSchemaId = ref<string>('')
 const datasetColumns = ref<string[]>([])
+const columnMetadata = ref<DatasetColumnMeta[]>([])
 const visibleColumns = ref<string[]>([])
 const columnPickerOpen = ref(false)
+const columnSearch = ref('')
+const showSemanticLabels = ref(true)
 const records = ref<DatasetRecord[]>([])
 const totalCount = ref(0)
 const page = ref(1)
@@ -143,6 +164,16 @@ const modeOptions = computed<Array<{ label: string, value: 'datasets' | 'assets'
 
 const selectedDataset = computed<DatasetSummary | null>(() =>
   datasets.value.find(item => item.schemaId === selectedSchemaId.value) ?? null,
+)
+
+const columnMetaMap = computed(() =>
+  buildColumnMetaMap(columnMetadata.value.length > 0
+    ? columnMetadata.value
+    : selectedDataset.value?.columnMetadata),
+)
+
+const filteredPickerColumns = computed(() =>
+  filterDatasetColumns(datasetColumns.value, columnMetaMap.value, columnSearch.value),
 )
 
 const hasDatasets = computed(() => datasets.value.length > 0)
@@ -309,8 +340,20 @@ const sqlModalOpen = ref(false)
 
 const provenanceOpen = ref(false)
 const provenanceTab = ref<'fields' | 'trace'>('fields')
+const fieldsViewMode = ref<'table' | 'json'>('table')
 const activeRecord = ref<DatasetRecord | null>(null)
 const activeFallback = ref<FallbackResultRow | null>(null)
+
+const fieldsViewOptions = computed<Array<{ label: string, value: 'table' | 'json' }>>(() => [
+  {
+    value: 'table',
+    label: t('maguire.results.fields_view_table'),
+  },
+  {
+    value: 'json',
+    label: t('maguire.results.fields_view_json'),
+  },
+])
 
 const sqlPreviewText = computed(() =>
   buildSqlPreview(selectedDataset.value?.tableName, datasetColumns.value),
@@ -386,6 +429,7 @@ async function fetchDatasetRecords(): Promise<void> {
     const cols = resp.columns.length > 0
       ? resp.columns
       : (selectedDataset.value?.columns ?? [])
+    columnMetadata.value = resp.columnMetadata ?? selectedDataset.value?.columnMetadata ?? []
     const changed = cols.join('|') !== datasetColumns.value.join('|')
     datasetColumns.value = cols
     if (changed || visibleColumns.value.length === 0)
@@ -516,6 +560,8 @@ function handleScopeChange(value: string | number | Array<string | number> | nul
     selectedSchemaId.value = candidates[0]!.schemaId
     page.value = 1
     visibleColumns.value = []
+    columnMetadata.value = []
+    columnSearch.value = ''
     columnPickerOpen.value = false
     void fetchDatasetRecords()
   }
@@ -562,6 +608,14 @@ async function exportDictionary(action: string): Promise<void> {
   }
 }
 
+/** 去除左侧表目录中冗余的 datasets. 模式前缀，悬停提示与右侧详情仍保留完整限定表名 */
+function shortDatasetTableName(tableName: string): string {
+  // 仅剥离前导 datasets. 前缀，避免误伤包含同名片段的表名
+  return tableName.startsWith('datasets.')
+    ? tableName.slice('datasets.'.length)
+    : tableName
+}
+
 /** 切换选中的数据集表并重置分页与列选择 */
 function selectDataset(schemaId: string): void {
   if (!schemaId || schemaId === selectedSchemaId.value)
@@ -569,6 +623,8 @@ function selectDataset(schemaId: string): void {
   selectedSchemaId.value = schemaId
   page.value = 1
   visibleColumns.value = []
+  columnMetadata.value = []
+  columnSearch.value = ''
   columnPickerOpen.value = false
   void fetchDatasetRecords()
 }
@@ -590,6 +646,22 @@ function toggleColumnVisibility(column: string, checked: boolean): void {
   else if (visibleColumns.value.length > 1) {
     visibleColumns.value = visibleColumns.value.filter(item => item !== column)
   }
+}
+
+/** 一键全选当前数据集的所有列 */
+function selectAllColumns(): void {
+  visibleColumns.value = [...datasetColumns.value]
+}
+
+/** 仅显示前 8 个核心业务列 */
+function selectCoreColumns(): void {
+  visibleColumns.value = datasetColumns.value.slice(0, 8)
+}
+
+/** 重置列选择为默认前 8 列并清空搜索词 */
+function resetDefaultColumns(): void {
+  columnSearch.value = ''
+  visibleColumns.value = datasetColumns.value.slice(0, 8)
 }
 
 /** 导出当前数据集为 CSV 或 JSONL */
@@ -638,6 +710,7 @@ function openProvenance(row: DatasetRecord): void {
   activeRecord.value = row
   activeFallback.value = null
   provenanceTab.value = 'fields'
+  fieldsViewMode.value = 'table'
   provenanceOpen.value = true
 }
 
@@ -681,13 +754,17 @@ const dynamicColumns = computed<XDataTableColumn<DatasetRecord>[]>(() => {
     ? datasetColumns.value.filter(col => visibleColumns.value.includes(col))
     : datasetColumns.value.slice(0, 8)
 
-  const cols: XDataTableColumn<DatasetRecord>[] = activeCols.map(col => ({
-    key: `f:${col}`,
-    title: col,
-    minWidth: 150,
-    ellipsis: true,
-    render: row => row.fields?.[col] ?? '-',
-  }))
+  const cols: XDataTableColumn<DatasetRecord>[] = activeCols.map((col) => {
+    const meta = lookupColumnMeta(columnMetaMap.value, col)
+    return {
+      key: `f:${col}`,
+      title: formatColumnLabel(col, meta, showSemanticLabels.value),
+      titleTooltip: formatColumnTooltip(col, meta, t('maguire.results.enum_label')),
+      minWidth: 150,
+      ellipsis: true,
+      render: row => formatDatasetCellValue(row.fields?.[col], meta, showSemanticLabels.value),
+    }
+  })
 
   cols.push(
     {
@@ -797,6 +874,61 @@ const activeFieldEntries = computed(() =>
   Object.entries(activeRecord.value?.fields ?? {}),
 )
 
+const activeFieldRows = computed<ProvenanceFieldRow[]>(() =>
+  activeFieldEntries.value.map(([key, val]) => {
+    const meta = lookupColumnMeta(columnMetaMap.value, key)
+    const rawValue = val === null || val === undefined || val === ''
+      ? '-'
+      : String(val)
+    const mapped = resolveValueMapLabel(val, meta)
+    return {
+      key,
+      label: meta?.label?.trim() || '',
+      rawValue,
+      mappedLabel: mapped ?? '',
+      description: meta?.description?.trim() || '',
+    }
+  }),
+)
+
+const provenanceFieldColumns = computed<XDataTableColumn<ProvenanceFieldRow>[]>(() => [
+  {
+    key: 'key',
+    title: t('maguire.results.field_col_name'),
+    minWidth: 180,
+    ellipsis: true,
+    render: row => row.label
+      ? h('div', { class: 'mg-field-name-cell' }, [
+          h('span', { class: 'mg-field-name-cell__label' }, row.label),
+          h('span', { class: 'mg-mono mg-field-name-cell__code' }, row.key),
+        ])
+      : h('span', { class: 'mg-mono' }, row.key),
+  },
+  {
+    key: 'rawValue',
+    title: t('maguire.results.field_col_raw'),
+    minWidth: 140,
+    ellipsis: true,
+    render: row => h('span', { class: 'mg-mono' }, row.rawValue),
+  },
+  {
+    key: 'mappedLabel',
+    title: t('maguire.results.field_col_meaning'),
+    minWidth: 130,
+    ellipsis: true,
+    render: row => row.mappedLabel
+      ? renderTag(row.mappedLabel, 'info')
+      : '-',
+  },
+  {
+    key: 'description',
+    title: t('maguire.results.field_col_desc'),
+    minWidth: 200,
+    ellipsis: true,
+    render: row => row.description || '-',
+  },
+])
+
 // 切换到附件资产视图时按需加载当前运行域 CAS 资产
 watch(activeTab, (tab) => {
   if (tab === 'assets')
@@ -810,6 +942,11 @@ watch(() => ctx.runtimeCode, () => {
   catalogSearch.value = ''
   databaseInfo.value = null
   datasets.value = []
+  datasetColumns.value = []
+  columnMetadata.value = []
+  visibleColumns.value = []
+  columnSearch.value = ''
+  columnPickerOpen.value = false
   records.value = []
   fallbackRecords.value = []
   fallbackPage.value = 1
@@ -947,8 +1084,8 @@ onMounted(() => {
               <span class="mg-catalog-item__title">{{ ds.displayName || ds.tableName }}</span>
               <span class="mg-catalog-item__count">{{ t('maguire.results.dataset_rows_label', { count: formatCount(ds.rowCount) }) }}</span>
             </span>
-            <span class="mg-catalog-item__table mg-mono">
-              {{ ds.tableName }}<template v-if="(ds.totalSizeBytes ?? 0) > 0"> · {{ formatFileSize(ds.totalSizeBytes ?? 0) }}</template>
+            <span class="mg-catalog-item__table mg-mono" :title="ds.tableName">
+              {{ shortDatasetTableName(ds.tableName) }}<template v-if="(ds.totalSizeBytes ?? 0) > 0"> · {{ formatFileSize(ds.totalSizeBytes ?? 0) }}</template>
             </span>
           </button>
           <div v-if="filteredDatasets.length === 0" class="mg-empty-hint">
@@ -962,6 +1099,9 @@ onMounted(() => {
           <div class="mg-results-pane__identity">
             <strong class="mg-mono mg-results-pane__table">{{ selectedDataset.tableName }}</strong>
             <span class="mg-results-pane__meta">{{ selectedDatasetMeta }}</span>
+            <p v-if="selectedDataset.description" class="mg-results-pane__desc">
+              {{ selectedDataset.description }}
+            </p>
           </div>
           <div class="mg-results-pane__actions">
             <XhButton
@@ -997,9 +1137,10 @@ onMounted(() => {
               <XhButtonLabel>{{ t('maguire.results.sql_guide_btn') }}</XhButtonLabel>
             </XhButton>
             <XhButton
-              v-if="datasetColumns.length > 8"
+              v-if="datasetColumns.length > 0"
               size="sm"
               variant="ghost"
+              class="mg-col-picker-toggle"
               @click="columnPickerOpen = !columnPickerOpen"
             >
               <XhButtonPrefix>
@@ -1018,6 +1159,13 @@ onMounted(() => {
               @update:checked="applyFilters"
             />
             <span>{{ t('maguire.results.latest_only') }}</span>
+          </label>
+          <label v-if="hasDatasets" class="mg-switch-inline mg-semantic-switch">
+            <XhSwitch
+              v-model:checked="showSemanticLabels"
+              size="sm"
+            />
+            <span>{{ t('maguire.results.semantic_labels_switch') }}</span>
           </label>
           <XInput
             v-model:value="runIdFilter"
@@ -1038,15 +1186,47 @@ onMounted(() => {
           </XhButton>
         </div>
 
-        <div v-if="columnPickerOpen && datasetColumns.length > 8" class="mg-col-picker shrink-0">
-          <XhCheckbox
-            v-for="col in datasetColumns"
-            :key="col"
-            :checked="visibleColumns.includes(col)"
-            @update:checked="checked => toggleColumnVisibility(col, Boolean(checked))"
-          >
-            <span class="mg-mono">{{ col }}</span>
-          </XhCheckbox>
+        <div v-if="columnPickerOpen && datasetColumns.length > 0" class="mg-col-picker shrink-0">
+          <div class="mg-col-picker__toolbar">
+            <div class="mg-col-picker__actions">
+              <XhButton size="sm" variant="subtle" @click="selectAllColumns">
+                <XhButtonLabel>{{ t('maguire.results.columns_select_all') }}</XhButtonLabel>
+              </XhButton>
+              <XhButton size="sm" variant="ghost" @click="selectCoreColumns">
+                <XhButtonLabel>{{ t('maguire.results.columns_core_eight') }}</XhButtonLabel>
+              </XhButton>
+              <XhButton size="sm" variant="ghost" @click="resetDefaultColumns">
+                <XhButtonLabel>{{ t('maguire.results.columns_reset_default') }}</XhButtonLabel>
+              </XhButton>
+            </div>
+            <XInput
+              v-model:value="columnSearch"
+              clearable
+              class="mg-col-picker__search"
+              :placeholder="t('maguire.results.columns_search_placeholder')"
+              :aria-label="t('maguire.results.columns_search_placeholder')"
+            />
+          </div>
+          <div v-if="filteredPickerColumns.length > 0" class="mg-col-picker__grid">
+            <XhCheckbox
+              v-for="col in filteredPickerColumns"
+              :key="col"
+              :checked="visibleColumns.includes(col)"
+              :title="formatColumnTooltip(col, lookupColumnMeta(columnMetaMap, col), t('maguire.results.enum_label'))"
+              @update:checked="checked => toggleColumnVisibility(col, Boolean(checked))"
+            >
+              <span class="mg-col-picker__label">
+                <template v-if="lookupColumnMeta(columnMetaMap, col)?.label">
+                  <span>{{ lookupColumnMeta(columnMetaMap, col)?.label }}</span>
+                  <span class="mg-mono mg-col-picker__code">({{ col }})</span>
+                </template>
+                <span v-else class="mg-mono">{{ col }}</span>
+              </span>
+            </XhCheckbox>
+          </div>
+          <div v-else class="mg-col-picker__empty">
+            {{ t('maguire.results.columns_no_match') }}
+          </div>
         </div>
 
         <XDataTable
@@ -1180,20 +1360,23 @@ onMounted(() => {
               </XhTabsList>
 
               <XhTabsContent value="fields" class="mg-tab-body">
-                <XhDescriptionsRoot v-if="activeFieldEntries.length > 0" :columns="2" variant="outline" size="sm">
-                  <XhDescriptionsItem v-for="[key, val] in activeFieldEntries" :key="key">
-                    <XhDescriptionsLabel class="mg-mono">
-                      {{ key }}
-                    </XhDescriptionsLabel>
-                    <XhDescriptionsValue>{{ val ?? '-' }}</XhDescriptionsValue>
-                  </XhDescriptionsItem>
-                </XhDescriptionsRoot>
-                <XJsonBlock
-                  v-if="activeRecord"
-                  :raw="toPrettyJson(activeRecord.rawPayloadJson)"
-                  :default-expanded-depth="2"
-                  max-height="28rem"
-                />
+                <template v-if="activeRecord">
+                  <div v-if="activeFieldRows.length > 0" class="mg-fields-view-bar">
+                    <XSegmented v-model:value="fieldsViewMode" :options="fieldsViewOptions" />
+                  </div>
+                  <XDataTable
+                    v-if="fieldsViewMode === 'table' && activeFieldRows.length > 0"
+                    :columns="provenanceFieldColumns"
+                    :data="activeFieldRows"
+                    row-key="key"
+                  />
+                  <XJsonBlock
+                    v-else
+                    :raw="toPrettyJson(activeRecord.rawPayloadJson)"
+                    :default-expanded-depth="2"
+                    max-height="28rem"
+                  />
+                </template>
                 <XJsonBlock
                   v-else-if="activeFallback"
                   :raw="toPrettyJson(activeFallback.raw)"
@@ -1487,6 +1670,13 @@ onMounted(() => {
   overflow-wrap: anywhere;
 }
 
+.mg-results-pane__desc {
+  flex: 1 0 100%;
+  margin: 0;
+  font-size: var(--xh-text-caption-size);
+  color: var(--xh-fg-muted);
+}
+
 .mg-results-pane__actions {
   display: flex;
   flex-shrink: 0;
@@ -1519,12 +1709,80 @@ onMounted(() => {
 
 .mg-col-picker {
   display: flex;
-  flex-wrap: wrap;
-  gap: var(--xh-space-3);
+  flex-direction: column;
+  gap: var(--xh-space-2);
   padding: var(--xh-space-2) var(--xh-space-3);
   background-color: var(--xh-bg-subtle);
   border: 1px solid var(--xh-border-subtle);
   border-radius: var(--xh-shape-inset);
+}
+
+.mg-col-picker__toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--xh-space-2);
+  align-items: center;
+  justify-content: space-between;
+}
+
+.mg-col-picker__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--xh-space-1);
+  align-items: center;
+}
+
+.mg-col-picker__search {
+  inline-size: 15rem;
+}
+
+.mg-col-picker__grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--xh-space-2) var(--xh-space-3);
+  max-block-size: 12rem;
+  overflow-y: auto;
+}
+
+.mg-col-picker__label {
+  display: inline-flex;
+  gap: var(--xh-space-1);
+  align-items: baseline;
+  font-size: var(--xh-text-secondary-size);
+}
+
+.mg-col-picker__code {
+  font-size: var(--xh-text-caption-size);
+  color: var(--xh-fg-muted);
+}
+
+.mg-col-picker__empty {
+  padding-block: var(--xh-space-2);
+  font-size: var(--xh-text-caption-size);
+  color: var(--xh-fg-muted);
+}
+
+.mg-fields-view-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.mg-field-name-cell {
+  display: flex;
+  flex-direction: column;
+  gap: var(--xh-space-0_5);
+  min-inline-size: 0;
+}
+
+.mg-field-name-cell__label {
+  font-weight: var(--xh-font-weight-medium);
+  color: var(--xh-fg-default);
+}
+
+.mg-field-name-cell__code {
+  font-size: var(--xh-text-caption-size);
+  color: var(--xh-fg-muted);
 }
 
 .mg-sql-dialog {

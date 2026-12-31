@@ -6394,6 +6394,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/mg-alerts/{id}:delete-channel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 告警中心 - 删除通知通道
+         * @description 软删除指定的通知发送通道。
+         *
+         *     需要权限 maguire.mg-alerts.manage（管理告警中心）。
+         */
+        post: operations["mg-alerts.delete-channel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/mg-alerts/{id}:delete-rule": {
         parameters: {
             query?: never;
@@ -6408,6 +6430,50 @@ export interface paths {
          * @description 需要权限 maguire.mg-alerts.manage（管理告警中心）。
          */
         post: operations["mg-alerts.delete-rule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mg-alerts/{id}:test-channel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 告警中心 - 测试通知通道
+         * @description 使用示例变量渲染模板并测试通道发送。
+         *
+         *     需要权限 maguire.mg-alerts.manage（管理告警中心）。
+         */
+        post: operations["mg-alerts.test-channel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mg-alerts/{id}:update-channel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 告警中心 - 更新通知通道
+         * @description 更新通知发送通道配置与默认模板。
+         *
+         *     需要权限 maguire.mg-alerts.manage（管理告警中心）。
+         */
+        post: operations["mg-alerts.update-channel"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6448,6 +6514,50 @@ export interface paths {
          * @description 需要权限 maguire.mg-alerts.manage（管理告警中心）。
          */
         post: operations["mg-alerts.ack"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mg-alerts:channels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 告警中心 - 通知通道列表
+         * @description 分页查询已配置的通知发送通道。
+         *
+         *     需要权限 maguire.mg-alerts.read（查看告警中心）。
+         */
+        post: operations["mg-alerts.channels"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mg-alerts:create-channel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 告警中心 - 新建通知通道
+         * @description 创建站内、邮件或 Webhook 通知发送通道。
+         *
+         *     需要权限 maguire.mg-alerts.manage（管理告警中心）。
+         */
+        post: operations["mg-alerts.create-channel"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6934,6 +7044,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/mg-cluster:rebalance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 集群拓扑 - 分片均衡
+         * @description 手动触发运行时集群工作节点之间的 HRW 分片均衡。
+         *
+         *     需要权限 maguire.mg-cluster.manage（管理集群拓扑）。
+         */
+        post: operations["mg-cluster.rebalance"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/mg-cluster:topology": {
         parameters: {
             query?: never;
@@ -7352,6 +7484,40 @@ export interface paths {
          * @description 需要权限 maguire.mg-packages.manage（管理爬虫包管理）。
          */
         post: operations["mg-packages.unload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mg-packages:doc-file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description 需要权限 maguire.mg-packages.read（查看爬虫包管理）。 */
+        get: operations["mg-packages.doc-file"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mg-packages:docs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description 需要权限 maguire.mg-packages.read（查看爬虫包管理）。 */
+        get: operations["mg-packages.docs"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -7825,6 +7991,48 @@ export interface paths {
          * @description 需要权限 maguire.mg-runs.manage（管理运行监控）。
          */
         post: operations["mg-runs.resume"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mg-runs:tasks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 运行监控 - 任务分页
+         * @description 需要权限 maguire.mg-runs.read（查看运行监控）。
+         */
+        get: operations["mg-runs.tasks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mg-runs:update-routing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 运行监控 - 调整路由策略
+         * @description 实时热调整采集运行的分布式工作节点路由策略。
+         *
+         *     需要权限 maguire.mg-runs.manage（管理运行监控）。
+         */
+        post: operations["mg-runs.update-routing"];
         delete?: never;
         options?: never;
         head?: never;
@@ -19328,6 +19536,10 @@ export interface components {
             notificationChannel?: string | null;
             /** @description 是否启用 */
             isEnabled: boolean;
+            /** @description 绑定的发送通道 ID 列表 */
+            channelIds: string[];
+            /** @description 规则级自定义通知模板 */
+            templateContent?: string | null;
             /** @description 并发戳 */
             concurrencyStamp: string;
             /**
@@ -19669,6 +19881,23 @@ export interface components {
              */
             modifiedAt?: string | null;
         };
+        /** @description 数据集业务列元数据 */
+        MgDatasetColumnMeta: {
+            /** @description 物理表列名 */
+            name: string;
+            /** @description 原始来源字段名 */
+            sourceName: string;
+            /** @description 物理列类型 */
+            dataType: string;
+            /** @description 可选显示标签（中文名等） */
+            label?: string | null;
+            /** @description 可选字段说明 */
+            description?: string | null;
+            /** @description 可选码值映射字典 */
+            valueMap?: {
+                [key: string]: string;
+            } | null;
+        };
         /** @description 数据集物理数据库概览与存储统计 */
         MgDatasetDatabaseInfoDto: {
             /** @description 数据库引擎名称 */
@@ -19775,6 +20004,10 @@ export interface components {
              * @description 物理表列数量
              */
             columnCount?: number;
+            /** @description 数据集表说明 */
+            description?: string | null;
+            /** @description 富化后的业务列元数据列表 */
+            columnMetadata?: components["schemas"]["MgDatasetColumnMeta"][] | null;
         };
         /** @description HTTP 请求响应抓包摘要条目 */
         MgHttpExchangeSummaryDto: {
@@ -19900,6 +20133,54 @@ export interface components {
              * @description 增量值
              */
             deltaValue: number;
+        };
+        /** @description 通知发送通道响应 */
+        MgNotificationChannelResponse: {
+            /**
+             * Format: uuid
+             * @description 通道主键
+             */
+            id: string;
+            /** @description 通道名称 */
+            name: string;
+            /** @description 通道类型（in_app、email、webhook） */
+            channelKind: string;
+            /** @description 通道目标地址 */
+            target?: string | null;
+            /** @description 默认内容或卡片模板 */
+            defaultTemplate?: string | null;
+            /** @description 通道说明 */
+            description?: string | null;
+            /** @description 是否启用 */
+            isEnabled: boolean;
+            /** @description 并发戳 */
+            concurrencyStamp: string;
+            /**
+             * Format: date-time
+             * @description 创建时间
+             */
+            createdAt: string;
+            /**
+             * Format: date-time
+             * @description 修改时间
+             */
+            modifiedAt?: string | null;
+        };
+        /** @description 爬虫包内嵌文档文件项 */
+        MgPackageDocFileItem: {
+            /** @description 规范化相对路径 */
+            path: string;
+            /** @description 文档标题（提取自一级标题或文件名） */
+            title: string;
+            /** @description 资产类型（markdown 或 image） */
+            kind: string;
+            /** @description MIME 内容类型 */
+            contentType: string;
+            /**
+             * Format: int64
+             * @description 文件字节大小
+             */
+            sizeBytes: number;
         };
         /** @description 配额台账流水条目 */
         MgQuotaLedgerEntryResponse: {
@@ -44455,6 +44736,57 @@ export interface operations {
             };
         };
     };
+    "mg-alerts.delete-channel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 通道主键 */
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** @description 通知发送通道主键请求 */
+        requestBody: {
+            content: {
+                "application/json": {
+                    /**
+                     * Format: uuid
+                     * @description 通道主键
+                     */
+                    id: string;
+                };
+            };
+        };
+        responses: {
+            /** @description 通知发送通道删除响应 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                         * Format: uuid
+                         * @description 已删除通道主键
+                         */
+                        id: string;
+                        /** @description 是否成功删除 */
+                        deleted: boolean;
+                    };
+                };
+            };
+            /** @description 错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     "mg-alerts.delete-rule": {
         parameters: {
             query?: never;
@@ -44492,6 +44824,152 @@ export interface operations {
                         id: string;
                         /** @description 是否成功删除 */
                         deleted: boolean;
+                    };
+                };
+            };
+            /** @description 错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "mg-alerts.test-channel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 通道主键 */
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** @description 测试通知发送通道请求 */
+        requestBody: {
+            content: {
+                "application/json": {
+                    /**
+                     * Format: uuid
+                     * @description 通道主键
+                     */
+                    id: string;
+                    /** @description 可选的临时模板覆盖 */
+                    templateOverride?: string | null;
+                };
+            };
+        };
+        responses: {
+            /** @description 测试通知发送通道响应 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                         * Format: uuid
+                         * @description 通道主键
+                         */
+                        id: string;
+                        /** @description 通道类型 */
+                        channelKind: string;
+                        /** @description 测试发送是否成功 */
+                        succeeded: boolean;
+                        /** @description 发送结果状态 */
+                        status: string;
+                        /** @description 渲染后的消息预览 */
+                        renderedPreview: string;
+                        /** @description 附加诊断信息 */
+                        detail?: string | null;
+                    };
+                };
+            };
+            /** @description 错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "mg-alerts.update-channel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 通道主键 */
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** @description 更新通知发送通道请求 */
+        requestBody: {
+            content: {
+                "application/json": {
+                    /**
+                     * Format: uuid
+                     * @description 通道主键
+                     */
+                    id: string;
+                    /** @description 通道名称 */
+                    name: string;
+                    /** @description 通道类型（in_app、email、webhook） */
+                    channelKind: string;
+                    /** @description 通道目标地址 */
+                    target?: string | null;
+                    /** @description 默认内容或卡片模板 */
+                    defaultTemplate?: string | null;
+                    /** @description 通道说明 */
+                    description?: string | null;
+                    /** @description 是否启用 */
+                    isEnabled?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description 通知发送通道响应 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                         * Format: uuid
+                         * @description 通道主键
+                         */
+                        id: string;
+                        /** @description 通道名称 */
+                        name: string;
+                        /** @description 通道类型（in_app、email、webhook） */
+                        channelKind: string;
+                        /** @description 通道目标地址 */
+                        target?: string | null;
+                        /** @description 默认内容或卡片模板 */
+                        defaultTemplate?: string | null;
+                        /** @description 通道说明 */
+                        description?: string | null;
+                        /** @description 是否启用 */
+                        isEnabled: boolean;
+                        /** @description 并发戳 */
+                        concurrencyStamp: string;
+                        /**
+                         * Format: date-time
+                         * @description 创建时间
+                         */
+                        createdAt: string;
+                        /**
+                         * Format: date-time
+                         * @description 修改时间
+                         */
+                        modifiedAt?: string | null;
                     };
                 };
             };
@@ -44545,6 +45023,10 @@ export interface operations {
                     notificationChannel?: string | null;
                     /** @description 是否启用 */
                     isEnabled?: boolean;
+                    /** @description 绑定的发送通道 ID 列表 */
+                    channelIds?: string[] | null;
+                    /** @description 规则级自定义通知模板 */
+                    templateContent?: string | null;
                 };
             };
         };
@@ -44583,6 +45065,10 @@ export interface operations {
                         notificationChannel?: string | null;
                         /** @description 是否启用 */
                         isEnabled: boolean;
+                        /** @description 绑定的发送通道 ID 列表 */
+                        channelIds: string[];
+                        /** @description 规则级自定义通知模板 */
+                        templateContent?: string | null;
                         /** @description 并发戳 */
                         concurrencyStamp: string;
                         /**
@@ -44696,6 +45182,126 @@ export interface operations {
             };
         };
     };
+    "mg-alerts.channels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    page?: components["schemas"]["PageInfo"];
+                    filters?: components["schemas"]["PageFilter"][];
+                    keyword?: string | null;
+                    sorts?: components["schemas"]["PageSort"][];
+                };
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["MgNotificationChannelResponse"][];
+                        /** Format: int64 */
+                        total: number;
+                        page: components["schemas"]["PageInfo"];
+                    };
+                };
+            };
+            /** @description 错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "mg-alerts.create-channel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description 新建通知发送通道请求 */
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description 通道名称 */
+                    name: string;
+                    /** @description 通道类型（in_app、email、webhook） */
+                    channelKind: string;
+                    /** @description 通道目标地址 */
+                    target?: string | null;
+                    /** @description 默认内容或卡片模板 */
+                    defaultTemplate?: string | null;
+                    /** @description 通道说明 */
+                    description?: string | null;
+                    /** @description 是否启用 */
+                    isEnabled?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description 通知发送通道响应 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                         * Format: uuid
+                         * @description 通道主键
+                         */
+                        id: string;
+                        /** @description 通道名称 */
+                        name: string;
+                        /** @description 通道类型（in_app、email、webhook） */
+                        channelKind: string;
+                        /** @description 通道目标地址 */
+                        target?: string | null;
+                        /** @description 默认内容或卡片模板 */
+                        defaultTemplate?: string | null;
+                        /** @description 通道说明 */
+                        description?: string | null;
+                        /** @description 是否启用 */
+                        isEnabled: boolean;
+                        /** @description 并发戳 */
+                        concurrencyStamp: string;
+                        /**
+                         * Format: date-time
+                         * @description 创建时间
+                         */
+                        createdAt: string;
+                        /**
+                         * Format: date-time
+                         * @description 修改时间
+                         */
+                        modifiedAt?: string | null;
+                    };
+                };
+            };
+            /** @description 错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     "mg-alerts.create-rule": {
         parameters: {
             query?: never;
@@ -44729,6 +45335,10 @@ export interface operations {
                     notificationChannel?: string | null;
                     /** @description 是否启用 */
                     isEnabled?: boolean;
+                    /** @description 绑定的发送通道 ID 列表 */
+                    channelIds?: string[] | null;
+                    /** @description 规则级自定义通知模板 */
+                    templateContent?: string | null;
                 };
             };
         };
@@ -44767,6 +45377,10 @@ export interface operations {
                         notificationChannel?: string | null;
                         /** @description 是否启用 */
                         isEnabled: boolean;
+                        /** @description 绑定的发送通道 ID 列表 */
+                        channelIds: string[];
+                        /** @description 规则级自定义通知模板 */
+                        templateContent?: string | null;
                         /** @description 并发戳 */
                         concurrencyStamp: string;
                         /**
@@ -46196,6 +46810,58 @@ export interface operations {
             };
         };
     };
+    "mg-cluster.rebalance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description 集群分区 HRW 重均衡请求 */
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description 目标运行时编码（必填） */
+                    runtimeCode: string;
+                };
+            };
+        };
+        responses: {
+            /** @description 集群分区 HRW 重均衡响应 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description 运行时编码 */
+                        runtimeCode: string;
+                        /**
+                         * Format: int32
+                         * @description 远端 HTTP 状态码
+                         */
+                        httpStatus: number;
+                        /**
+                         * Format: date-time
+                         * @description 执行时间（UTC）
+                         */
+                        sampledAtUtc: string;
+                        /** @description 远端返回 JSON */
+                        data?: unknown;
+                    };
+                };
+            };
+            /** @description 错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     "mg-cluster.topology": {
         parameters: {
             query?: {
@@ -47533,6 +48199,145 @@ export interface operations {
             };
         };
     };
+    "mg-packages.doc-file": {
+        parameters: {
+            query: {
+                /** @description 爬虫包编码 */
+                packageId: string;
+                /** @description 爬虫包版本号 */
+                version: string;
+                /** @description 文档目录内相对路径 */
+                path: string;
+                /** @description 可选运行时编码 */
+                runtimeCode?: string | null;
+                /** @description 可选目标租户 */
+                targetTenantId?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 爬虫包单个内嵌文档文件响应 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description 运行时编码 */
+                        runtimeCode: string;
+                        /** @description 数据覆盖度 */
+                        coverage: string;
+                        /**
+                         * Format: date-time
+                         * @description 采样时间（UTC）
+                         */
+                        sampledAtUtc: string;
+                        /** @description 爬虫包编码 */
+                        packageId: string;
+                        /** @description 爬虫包版本号 */
+                        version: string;
+                        /** @description 文档相对路径 */
+                        path: string;
+                        /** @description MIME 内容类型 */
+                        contentType: string;
+                        /** @description 是否为二进制资产（如图片） */
+                        isBinary: boolean;
+                        /** @description 文本内容（非二进制资产时返回） */
+                        textContent?: string | null;
+                        /** @description Base64 编码内容（二进制资产时返回） */
+                        base64Content?: string | null;
+                        /**
+                         * Format: int64
+                         * @description 文件字节大小
+                         */
+                        sizeBytes: number;
+                        /** @description 失败诊断信息 */
+                        errorMessage?: string | null;
+                    };
+                };
+            };
+            /** @description 错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "mg-packages.docs": {
+        parameters: {
+            query: {
+                /** @description 爬虫包编码 */
+                packageId: string;
+                /** @description 爬虫包版本号 */
+                version: string;
+                /** @description 可选运行时编码 */
+                runtimeCode?: string | null;
+                /** @description 可选目标租户 */
+                targetTenantId?: string | null;
+                /** @description 可选指定文档路径（省略时自动读取入口 Markdown 内容） */
+                path?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 爬虫包内嵌文档索引响应 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description 运行时编码 */
+                        runtimeCode: string;
+                        /** @description 数据覆盖度 */
+                        coverage: string;
+                        /**
+                         * Format: date-time
+                         * @description 采样时间（UTC）
+                         */
+                        sampledAtUtc: string;
+                        /** @description 爬虫包编码 */
+                        packageId: string;
+                        /** @description 爬虫包版本号 */
+                        version: string;
+                        /** @description 是否包含可用内嵌文档 */
+                        hasDocumentation: boolean;
+                        /** @description 文档根目录 */
+                        root: string;
+                        /** @description 入口文档相对路径 */
+                        entry?: string | null;
+                        /** @description 当前已选中的文档相对路径 */
+                        activePath?: string | null;
+                        /** @description 当前选中 Markdown 文档的 UTF-8 文本内容 */
+                        activeContent?: string | null;
+                        /** @description 可用文档文件列表 */
+                        files: components["schemas"]["MgPackageDocFileItem"][];
+                        /** @description 失败诊断信息 */
+                        errorMessage?: string | null;
+                    };
+                };
+            };
+            /** @description 错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     "mg-packages.list": {
         parameters: {
             query?: never;
@@ -48611,6 +49416,12 @@ export interface operations {
                         items: components["schemas"]["MgDatasetRecordItem"][];
                         /** @description 失败诊断信息 */
                         errorMessage?: string | null;
+                        /** @description 数据集显示名称 */
+                        displayName?: string | null;
+                        /** @description 数据集表说明 */
+                        description?: string | null;
+                        /** @description 富化后的业务列元数据列表 */
+                        columnMetadata?: components["schemas"]["MgDatasetColumnMeta"][] | null;
                     };
                 };
             };
@@ -49225,6 +50036,143 @@ export interface operations {
                     idempotencyKey?: string | null;
                     /** @description 控制操作标识 */
                     operationId?: string | null;
+                };
+            };
+        };
+        responses: {
+            /** @description 运行写操作通用响应 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description 运行时编码 */
+                        runtimeCode: string;
+                        /** @description 关联运行标识 */
+                        runId?: string | null;
+                        /** @description 执行动作名 */
+                        action: string;
+                        /**
+                         * Format: int32
+                         * @description 远端 HTTP 状态码
+                         */
+                        httpStatus: number;
+                        /**
+                         * Format: date-time
+                         * @description 执行时间（UTC）
+                         */
+                        sampledAtUtc: string;
+                        /** @description 远端返回 JSON */
+                        data?: unknown;
+                        /** @description 远端返回的真实运行状态 */
+                        state?: string | null;
+                        /** @description 远端返回的暂停模式 */
+                        pauseMode?: string | null;
+                        /**
+                         * Format: int64
+                         * @description 远端返回的命令版本号
+                         */
+                        commandRevision?: number | null;
+                        /** @description 远端控制屏障是否已完成 */
+                        isBarrierCompleted?: boolean | null;
+                    };
+                };
+            };
+            /** @description 错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "mg-runs.tasks": {
+        parameters: {
+            query: {
+                /** @description 运行唯一标识 */
+                runId: string;
+                /** @description 可选运行时编码 */
+                runtimeCode?: string | null;
+                /** @description 可选租户标识 */
+                targetTenantId?: string | null;
+                /** @description 可选任务状态过滤 */
+                state?: string | null;
+                /** @description 可选业务键过滤 */
+                businessKey?: string | null;
+                /** @description 游标分页令牌 */
+                cursor?: string | null;
+                /** @description 单页条数（1–200） */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 运行任务分页查询响应 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description 运行时编码 */
+                        runtimeCode: string;
+                        /** @description 运行标识 */
+                        runId: string;
+                        /** @description 数据覆盖度 */
+                        coverage: string;
+                        /**
+                         * Format: date-time
+                         * @description 采样时间（UTC）
+                         */
+                        sampledAtUtc: string;
+                        /** @description 远端分页任务列表 JSON（含 items、nextCursor、hasMore） */
+                        data?: unknown;
+                        /** @description 失败诊断信息 */
+                        errorMessage?: string | null;
+                    };
+                };
+            };
+            /** @description 错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    "mg-runs.update-routing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description 实时热调整运行分布式路由策略请求 */
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description 目标运行时编码（必填） */
+                    runtimeCode: string;
+                    /** @description 可选目标租户 */
+                    targetTenantId?: string | null;
+                    /** @description 目标运行标识（必填） */
+                    runId: string;
+                    /** @description 路由策略（AutoBalanced、Zone 或 PinnedWorkers） */
+                    strategy: string;
+                    /** @description Zone 策略下的目标可用区列表 */
+                    targetZones?: string[] | null;
+                    /** @description PinnedWorkers 策略下的目标工作节点标识列表 */
+                    targetWorkerIds?: string[] | null;
                 };
             };
         };

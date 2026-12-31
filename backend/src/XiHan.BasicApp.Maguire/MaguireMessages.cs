@@ -69,6 +69,11 @@ public static class MaguireMessages
     public const string CallLogNotFound = "maguire.call_log.not_found";
 
     /// <summary>
+    /// 通知发送通道不存在
+    /// </summary>
+    public const string NotificationChannelNotFound = "maguire.notification_channel.not_found";
+
+    /// <summary>
     /// 运行时编码已存在
     /// </summary>
     public const string RuntimeCodeTaken = "maguire.runtime.code_taken";
@@ -112,6 +117,11 @@ public static class MaguireMessages
     /// 告警事件状态非法
     /// </summary>
     public const string AlertIncidentStateInvalid = "maguire.alert_incident.state_invalid";
+
+    /// <summary>
+    /// 通知发送通道名称已存在
+    /// </summary>
+    public const string NotificationChannelNameTaken = "maguire.notification_channel.name_taken";
 
     /// <summary>
     /// 运行时地址不合法

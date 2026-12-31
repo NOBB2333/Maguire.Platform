@@ -141,3 +141,106 @@ public sealed record UploadMgPackageRequest(
     [Required, StringLength(256, MinimumLength = 1)] string FileName,
     [Required] string Base64Content,
     bool Activate = false);
+
+/// <summary>
+/// 爬虫包内嵌文档索引查询请求
+/// </summary>
+/// <param name="PackageId">爬虫包编码</param>
+/// <param name="Version">爬虫包版本号</param>
+/// <param name="RuntimeCode">可选运行时编码</param>
+/// <param name="TargetTenantId">可选目标租户</param>
+/// <param name="Path">可选指定文档路径（省略时自动读取入口 Markdown 内容）</param>
+public sealed record MgPackageDocsRequest(
+    [Required, StringLength(128, MinimumLength = 1)] string PackageId,
+    [Required, StringLength(64, MinimumLength = 1)] string Version,
+    [StringLength(64)] string? RuntimeCode = null,
+    [StringLength(64)] string? TargetTenantId = null,
+    [StringLength(512)] string? Path = null);
+
+/// <summary>
+/// 爬虫包内嵌文档文件项
+/// </summary>
+/// <param name="Path">规范化相对路径</param>
+/// <param name="Title">文档标题（提取自一级标题或文件名）</param>
+/// <param name="Kind">资产类型（markdown 或 image）</param>
+/// <param name="ContentType">MIME 内容类型</param>
+/// <param name="SizeBytes">文件字节大小</param>
+public sealed record MgPackageDocFileItem(
+    string Path,
+    string Title,
+    string Kind,
+    string ContentType,
+    long SizeBytes);
+
+/// <summary>
+/// 爬虫包内嵌文档索引响应
+/// </summary>
+/// <param name="RuntimeCode">运行时编码</param>
+/// <param name="Coverage">数据覆盖度</param>
+/// <param name="SampledAtUtc">采样时间（UTC）</param>
+/// <param name="PackageId">爬虫包编码</param>
+/// <param name="Version">爬虫包版本号</param>
+/// <param name="HasDocumentation">是否包含可用内嵌文档</param>
+/// <param name="Root">文档根目录</param>
+/// <param name="Entry">入口文档相对路径</param>
+/// <param name="ActivePath">当前已选中的文档相对路径</param>
+/// <param name="ActiveContent">当前选中 Markdown 文档的 UTF-8 文本内容</param>
+/// <param name="Files">可用文档文件列表</param>
+/// <param name="ErrorMessage">失败诊断信息</param>
+public sealed record MgPackageDocsResponse(
+    string RuntimeCode,
+    string Coverage,
+    DateTimeOffset SampledAtUtc,
+    string PackageId,
+    string Version,
+    bool HasDocumentation,
+    string Root,
+    string? Entry,
+    string? ActivePath,
+    string? ActiveContent,
+    IReadOnlyList<MgPackageDocFileItem> Files,
+    string? ErrorMessage = null);
+
+/// <summary>
+/// 爬虫包单个内嵌文档文件查询请求
+/// </summary>
+/// <param name="PackageId">爬虫包编码</param>
+/// <param name="Version">爬虫包版本号</param>
+/// <param name="Path">文档目录内相对路径</param>
+/// <param name="RuntimeCode">可选运行时编码</param>
+/// <param name="TargetTenantId">可选目标租户</param>
+public sealed record MgPackageDocFileRequest(
+    [Required, StringLength(128, MinimumLength = 1)] string PackageId,
+    [Required, StringLength(64, MinimumLength = 1)] string Version,
+    [Required, StringLength(512, MinimumLength = 1)] string Path,
+    [StringLength(64)] string? RuntimeCode = null,
+    [StringLength(64)] string? TargetTenantId = null);
+
+/// <summary>
+/// 爬虫包单个内嵌文档文件响应
+/// </summary>
+/// <param name="RuntimeCode">运行时编码</param>
+/// <param name="Coverage">数据覆盖度</param>
+/// <param name="SampledAtUtc">采样时间（UTC）</param>
+/// <param name="PackageId">爬虫包编码</param>
+/// <param name="Version">爬虫包版本号</param>
+/// <param name="Path">文档相对路径</param>
+/// <param name="ContentType">MIME 内容类型</param>
+/// <param name="IsBinary">是否为二进制资产（如图片）</param>
+/// <param name="TextContent">文本内容（非二进制资产时返回）</param>
+/// <param name="Base64Content">Base64 编码内容（二进制资产时返回）</param>
+/// <param name="SizeBytes">文件字节大小</param>
+/// <param name="ErrorMessage">失败诊断信息</param>
+public sealed record MgPackageDocFileResponse(
+    string RuntimeCode,
+    string Coverage,
+    DateTimeOffset SampledAtUtc,
+    string PackageId,
+    string Version,
+    string Path,
+    string ContentType,
+    bool IsBinary,
+    string? TextContent,
+    string? Base64Content,
+    long SizeBytes,
+    string? ErrorMessage = null);

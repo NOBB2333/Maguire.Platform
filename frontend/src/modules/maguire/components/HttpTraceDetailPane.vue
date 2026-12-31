@@ -18,6 +18,7 @@ import {
   XhDescriptionsValue,
   XhMenuRoot,
   XhSpinner,
+  XhSwitch,
   XhTabsContent,
   XhTabsIndicator,
   XhTabsList,
@@ -62,14 +63,45 @@ const props = withDefaults(defineProps<{
   loading?: boolean
   /** 内联模式下在面板顶部展示方法与状态码标题栏 */
   showHeader?: boolean
+  /** 是否将 URL 按 percent 编码解码为可读文本（与外层工具栏双向同步） */
+  decodeUrl?: boolean
 }>(), {
   loading: false,
   showHeader: false,
+  decodeUrl: false,
 })
+
+const emit = defineEmits<{
+  'update:decodeUrl': [value: boolean]
+}>()
 
 const { t } = useI18n()
 
 const detailTab = ref<'overview' | 'request' | 'response'>('overview')
+const localDecodeUrl = ref(props.decodeUrl)
+
+// 同步外层检查器工具栏传来的解码开关状态
+watch(() => props.decodeUrl, (next) => {
+  localDecodeUrl.value = next
+})
+
+/** 更新详情面板内 URL 解码开关并向上同步 */
+function onToggleDecodeUrl(checked: boolean): void {
+  localDecodeUrl.value = checked
+  emit('update:decodeUrl', checked)
+}
+
+const displayUrl = computed(() =>
+  props.detail
+    ? formatTraceUrl(props.detail.url, localDecodeUrl.value)
+    : '',
+)
+
+const displayFinalUrl = computed(() =>
+  props.detail
+    ? formatTraceUrl(props.detail.finalUrl || props.detail.url, localDecodeUrl.value)
+    : '',
+)
 
 /** 切换抓包记录时重置详情页签为概览 */
 watch(() => props.detail?.exchangeId, () => {
@@ -163,6 +195,22 @@ const headerColumns = computed<XDataTableColumn<HeaderRow>[]>(() => [
 ])
 </script>
 
+<script lang="ts">
+/** 按开关将 URL 解码为可读文本，遇到非法 percent 编码时安全回退原值 */
+export function formatTraceUrl(rawUrl: string, decode: boolean): string {
+  // 未开启解码或为空字符串时直接原样返回
+  if (!decode || !rawUrl)
+    return rawUrl
+  try {
+    return decodeURIComponent(rawUrl)
+  }
+  catch {
+    // 含非法 % 序列时回退原始 URL，避免渲染抛错
+    return rawUrl
+  }
+}
+</script>
+
 <template>
   <div class="mg-drawer-stack xh-loading-stage mg-trace-detail-pane" :class="{ 'is-loading': props.loading }">
     <div class="xh-loading-stage__veil">
@@ -179,8 +227,16 @@ const headerColumns = computed<XDataTableColumn<HeaderRow>[]>(() => [
       </div>
 
       <div class="mg-trace-url-bar">
-        <code class="mg-mono mg-trace-url-text">{{ props.detail.url }}</code>
+        <code class="mg-mono mg-trace-url-text">{{ displayUrl }}</code>
         <div class="mg-trace-url-actions">
+          <label class="mg-trace-decode-switch">
+            <XhSwitch
+              :checked="localDecodeUrl"
+              size="sm"
+              @update:checked="checked => onToggleDecodeUrl(Boolean(checked))"
+            />
+            <span>{{ t('maguire.traces.decode_url') }}</span>
+          </label>
           <XhButton size="sm" variant="outline" @click="copyFormatted('curl')">
             <XhButtonPrefix>
               <Icon icon="lucide:terminal" width="14" height="14" />
@@ -224,7 +280,7 @@ const headerColumns = computed<XDataTableColumn<HeaderRow>[]>(() => [
             <XhDescriptionsItem :span="2">
               <XhDescriptionsLabel>{{ t('maguire.traces.final_url') }}</XhDescriptionsLabel>
               <XhDescriptionsValue class="mg-mono">
-                {{ props.detail.finalUrl || props.detail.url }}
+                {{ displayFinalUrl }}
               </XhDescriptionsValue>
             </XhDescriptionsItem>
             <XhDescriptionsItem>
@@ -425,8 +481,19 @@ const headerColumns = computed<XDataTableColumn<HeaderRow>[]>(() => [
   display: flex;
   flex-shrink: 0;
   flex-wrap: nowrap;
-  gap: var(--xh-space-1_5);
+  gap: var(--xh-space-2);
   align-items: center;
+}
+
+.mg-trace-decode-switch {
+  display: inline-flex;
+  flex-shrink: 0;
+  gap: var(--xh-space-1);
+  align-items: center;
+  font-size: var(--xh-text-caption-size);
+  color: var(--xh-fg-muted);
+  white-space: nowrap;
+  cursor: pointer;
 }
 
 .mg-timing-card {

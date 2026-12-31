@@ -763,3 +763,119 @@ export function buildOpenGatewayCurl(endpointCode: string, mode: string, sampleP
   }
   return base
 }
+
+/** 单次运行任务游标分页解析结果 */
+export interface RunTasksPageResult {
+  items: Array<JsonRecord & { _rowKey: string }>
+  nextCursor: string | null
+  hasMore: boolean
+}
+
+/** 解析 `mg-runs.tasks` 远端分页载荷，提取行集合、下一页游标与是否还有更多 */
+export function parseRunTasksPage(payload: unknown): RunTasksPageResult {
+  const items = extractRecordList(payload, ['items', 'tasks', 'data']).map((row, idx) => ({
+    ...row,
+    _rowKey: pickString(row, ['taskId', 'id'], `task-${idx}`),
+  }))
+  // 兼容空载荷或非对象响应：无有效游标时禁止继续翻页
+  if (!isRecord(payload)) {
+    return {
+      items,
+      nextCursor: null,
+      hasMore: false,
+    }
+  }
+  const rawNext = pickString(payload, ['nextCursor'], '').trim()
+  const nextCursor = rawNext !== ''
+    ? rawNext
+    : null
+  // 仅当存在可用游标时才允许翻到下一页，避免出现空游标死循环
+  const explicitHasMore = typeof payload.hasMore === 'boolean'
+    ? payload.hasMore
+    : null
+  const hasMore = explicitHasMore !== null
+    ? (explicitHasMore && nextCursor !== null)
+    : nextCursor !== null
+  return {
+    items,
+    nextCursor,
+    hasMore,
+  }
+}
+
+/** 运行控制按钮互斥状态机结果 */
+export interface RunControlState {
+  isTerminalRun: boolean
+  canPauseRun: boolean
+  canResumeRun: boolean
+  canCancelRun: boolean
+  canAppendTask: boolean
+  canRerun: boolean
+  canShowAdvanced: boolean
+}
+
+const TERMINAL_RUN_STATES = new Set([
+  'succeeded',
+  'failed',
+  'cancelled',
+  'completedwitherrors',
+])
+
+/** 根据运行状态、输入封口状态与是否选定运行域计算控制按钮可用性 */
+export function computeRunControlState(
+  state: string | null | undefined,
+  isInputSealed: boolean,
+  hasExplicitRuntime: boolean,
+): RunControlState {
+  const stateLower = (state ?? '').trim().toLowerCase()
+  const isTerminalRun = TERMINAL_RUN_STATES.has(stateLower)
+  return {
+    isTerminalRun,
+    canPauseRun: hasExplicitRuntime && stateLower === 'running',
+    canResumeRun: hasExplicitRuntime && (stateLower === 'paused' || stateLower === 'pausing' || stateLower === 'draining'),
+    canCancelRun: hasExplicitRuntime && !isTerminalRun,
+    canAppendTask: hasExplicitRuntime && !isTerminalRun && !isInputSealed,
+    canRerun: hasExplicitRuntime,
+    canShowAdvanced: !isTerminalRun,
+  }
+}
+
+/** 手动触发调度计划结果分类 */
+export interface PlanTriggerOutcome {
+  kind: 'fired' | 'skipped' | 'unknown'
+  status: string
+  reason: string
+  runId: string
+}
+
+/** 解析 `mg-plans.trigger` 远端返回载荷，区分实际生成运行与各类跳过结果 */
+export function parsePlanTriggerOutcome(data: unknown): PlanTriggerOutcome {
+  const runId = pickString(data, ['runId', 'createdRunId'], '').trim()
+  const status = pickString(data, ['status', 'decision', 'outcome'], '').trim()
+  const reason = pickString(data, ['reason', 'detail', 'message'], '').trim()
+
+  // 只要返回了有效 runId 即视为成功触发并生成运行
+  if (isActionableId(runId)) {
+    return {
+      kind: 'fired',
+      status: status || 'Fired',
+      reason,
+      runId,
+    }
+  }
+  // 未生成 runId 但包含状态或原因时按跳过处理，提醒排查插件激活或重叠策略
+  if (status || reason) {
+    return {
+      kind: 'skipped',
+      status: status || 'Skipped',
+      reason,
+      runId: '',
+    }
+  }
+  return {
+    kind: 'unknown',
+    status: '',
+    reason: '',
+    runId: '',
+  }
+}

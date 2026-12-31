@@ -111,6 +111,23 @@ public sealed record MgDatasetDatabaseInfoDto(
     long TotalRowCount);
 
 /// <summary>
+/// 数据集业务列元数据
+/// </summary>
+/// <param name="Name">物理表列名</param>
+/// <param name="SourceName">原始来源字段名</param>
+/// <param name="DataType">物理列类型</param>
+/// <param name="Label">可选显示标签（中文名等）</param>
+/// <param name="Description">可选字段说明</param>
+/// <param name="ValueMap">可选码值映射字典</param>
+public sealed record MgDatasetColumnMeta(
+    string Name,
+    string SourceName,
+    string DataType,
+    string? Label = null,
+    string? Description = null,
+    IReadOnlyDictionary<string, string>? ValueMap = null);
+
+/// <summary>
 /// 采集数据集摘要信息
 /// </summary>
 /// <param name="SchemaId">数据集 Schema 标识</param>
@@ -126,6 +143,8 @@ public sealed record MgDatasetDatabaseInfoDto(
 /// <param name="TableSizeBytes">数据表本体占用字节数</param>
 /// <param name="IndexSizeBytes">索引占用字节数</param>
 /// <param name="ColumnCount">物理表列数量</param>
+/// <param name="Description">数据集表说明</param>
+/// <param name="ColumnMetadata">富化后的业务列元数据列表</param>
 public sealed record MgDatasetSummaryDto(
     string SchemaId,
     string TableName,
@@ -139,7 +158,9 @@ public sealed record MgDatasetSummaryDto(
     long TotalSizeBytes = 0,
     long TableSizeBytes = 0,
     long IndexSizeBytes = 0,
-    int ColumnCount = 0);
+    int ColumnCount = 0,
+    string? Description = null,
+    IReadOnlyList<MgDatasetColumnMeta>? ColumnMetadata = null);
 
 /// <summary>
 /// 采集数据集目录响应
@@ -217,6 +238,9 @@ public sealed record MgDatasetRecordItem(
 /// <param name="TotalCount">记录总数</param>
 /// <param name="Items">记录明细列表</param>
 /// <param name="ErrorMessage">失败诊断信息</param>
+/// <param name="DisplayName">数据集显示名称</param>
+/// <param name="Description">数据集表说明</param>
+/// <param name="ColumnMetadata">富化后的业务列元数据列表</param>
 public sealed record MgDatasetRecordsResponse(
     string RuntimeCode,
     string SchemaId,
@@ -227,7 +251,10 @@ public sealed record MgDatasetRecordsResponse(
     IReadOnlyList<string> Columns,
     long TotalCount,
     IReadOnlyList<MgDatasetRecordItem> Items,
-    string? ErrorMessage);
+    string? ErrorMessage,
+    string? DisplayName = null,
+    string? Description = null,
+    IReadOnlyList<MgDatasetColumnMeta>? ColumnMetadata = null);
 
 /// <summary>
 /// 数据集导出请求

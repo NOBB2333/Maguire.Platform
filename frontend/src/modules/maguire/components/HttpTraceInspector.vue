@@ -21,6 +21,7 @@ import {
   XhDrawerHeader,
   XhDrawerRoot,
   XhDrawerTitle,
+  XhSwitch,
   XhTagLabel,
   XhTagRoot,
 } from '@xihan-ui/vue'
@@ -39,7 +40,7 @@ import {
   statusCodeTone,
 } from '../composables/maguire-helpers'
 import { useMaguireContext } from '../composables/useMaguireContext'
-import HttpTraceDetailPane from './HttpTraceDetailPane.vue'
+import HttpTraceDetailPane, { formatTraceUrl } from './HttpTraceDetailPane.vue'
 
 type TraceSummary = ResponseOf<'mg-traces.by-run'>['items'][number]
 type TraceDetail = ResponseOf<'mg-traces.get'>
@@ -95,6 +96,7 @@ const statusClass = ref<string>('all')
 const methodFilter = ref<string>('all')
 const workerFilter = ref('')
 const keywordFilter = ref('')
+const decodeUrl = ref(false)
 
 const detailOpen = ref(false)
 const detailLoading = ref(false)
@@ -265,12 +267,17 @@ const columns = computed<XDataTableColumn<TraceSummary>[]>(() => [
     title: 'URL',
     minWidth: 260,
     ellipsis: true,
-    render: row => h('button', {
-      type: 'button',
-      class: 'mg-link-btn',
-      title: row.url,
-      onClick: () => openExchange(row.exchangeId),
-    }, shortenUrl(row.url)),
+    render: (row) => {
+      // 根据解码开关同步切换表格文本与完整 URL 悬停提示
+      const displayText = formatTraceUrl(shortenUrl(row.url), decodeUrl.value)
+      const fullText = formatTraceUrl(row.url, decodeUrl.value)
+      return h('button', {
+        type: 'button',
+        class: 'mg-link-btn',
+        title: fullText,
+        onClick: () => openExchange(row.exchangeId),
+      }, displayText)
+    },
   },
   {
     key: 'workerId',
@@ -358,9 +365,10 @@ watch(() => props.initialExchangeId, (next) => {
     </XhAlertRoot>
 
     <template v-else>
-      <div v-if="!props.taskOnly" class="mg-toolbar">
+      <div v-if="!props.taskOnly" class="mg-trace-toolbar">
         <XSegmented
           v-model:value="statusClass"
+          class="mg-trace-segmented"
           :options="statusClassOptions"
           @update:value="() => { page = 1; void fetchTraces() }"
         />
@@ -385,26 +393,34 @@ watch(() => props.initialExchangeId, (next) => {
           :placeholder="t('maguire.cluster.worker_id')"
           @enter="() => { page = 1; void fetchTraces() }"
         />
-        <XhTagRoot v-if="isActionableId(props.taskId)" variant="subtle" size="sm" tone="info">
-          <XhTagLabel>Task: {{ props.taskId }}</XhTagLabel>
-        </XhTagRoot>
-        <XhButton
-          v-if="isActionableId(props.taskId)"
-          size="sm"
-          variant="ghost"
-          @click="emit('clearTaskFilter')"
-        >
-          <XhButtonLabel>{{ t('maguire.traces.clear_task') }}</XhButtonLabel>
-        </XhButton>
-        <XhButton size="sm" variant="outline" :loading="loading" @click="fetchTraces">
-          <XhButtonPrefix>
-            <Icon icon="lucide:refresh-cw" width="14" height="14" />
-          </XhButtonPrefix>
-          <XhButtonLabel>{{ t('maguire.common.filter') }}</XhButtonLabel>
-        </XhButton>
-        <XhTagRoot v-if="coverage" variant="outline" size="sm" tone="neutral">
-          <XhTagLabel>{{ totalCount }} {{ t('maguire.traces.requests_unit') }} · {{ coverage }}</XhTagLabel>
-        </XhTagRoot>
+        <div class="mg-trace-toolbar__tail">
+          <div v-if="isActionableId(props.taskId)" class="mg-trace-task-pill">
+            <XhTagRoot variant="subtle" size="sm" tone="info">
+              <XhTagLabel>Task: {{ props.taskId }}</XhTagLabel>
+            </XhTagRoot>
+            <XhButton
+              size="sm"
+              variant="ghost"
+              class="mg-trace-nowrap"
+              @click="emit('clearTaskFilter')"
+            >
+              <XhButtonLabel>{{ t('maguire.traces.clear_task') }}</XhButtonLabel>
+            </XhButton>
+          </div>
+          <label class="mg-trace-switch">
+            <XhSwitch v-model:checked="decodeUrl" size="sm" />
+            <span>{{ t('maguire.traces.decode_url') }}</span>
+          </label>
+          <XhButton size="sm" variant="outline" class="mg-trace-nowrap" :loading="loading" @click="fetchTraces">
+            <XhButtonPrefix>
+              <Icon icon="lucide:refresh-cw" width="14" height="14" />
+            </XhButtonPrefix>
+            <XhButtonLabel>{{ t('maguire.common.filter') }}</XhButtonLabel>
+          </XhButton>
+          <XhTagRoot v-if="coverage" variant="outline" size="sm" tone="neutral" class="mg-trace-nowrap">
+            <XhTagLabel>{{ totalCount }} {{ t('maguire.traces.requests_unit') }} · {{ coverage }}</XhTagLabel>
+          </XhTagRoot>
+        </div>
       </div>
 
       <XhAlertRoot v-if="errorBanner" tone="warning" variant="subtle">
@@ -433,6 +449,7 @@ watch(() => props.initialExchangeId, (next) => {
       <!-- 内联详情面板：嵌套于父级抽屉时避免再弹出第二层抽屉 -->
       <section v-if="props.inlineDetail && (activeDetail || detailLoading)" class="mg-inline-detail">
         <HttpTraceDetailPane
+          v-model:decode-url="decodeUrl"
           :detail="activeDetail"
           :loading="detailLoading"
           show-header
@@ -456,6 +473,7 @@ watch(() => props.initialExchangeId, (next) => {
         <XhDrawerCloseTrigger />
         <XhDrawerBody class="mg-drawer-body">
           <HttpTraceDetailPane
+            v-model:decode-url="decodeUrl"
             :detail="activeDetail"
             :loading="detailLoading"
           />
@@ -473,16 +491,65 @@ watch(() => props.initialExchangeId, (next) => {
   min-inline-size: 0;
 }
 
+.mg-trace-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--xh-space-2);
+  align-items: center;
+  min-inline-size: 0;
+}
+
+.mg-trace-segmented {
+  flex-shrink: 0;
+}
+
 .mg-trace-method {
+  flex-shrink: 0;
   inline-size: 12rem;
 }
 
-.mg-trace-search {
-  inline-size: 14rem;
+.mg-trace-search,
+.mg-trace-worker {
+  flex: 1 1 12rem;
+  min-inline-size: 10rem;
+  max-inline-size: 20rem;
 }
 
-.mg-trace-worker {
-  inline-size: 11rem;
+.mg-trace-toolbar__tail {
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  gap: var(--xh-space-2);
+  align-items: center;
+  margin-inline-start: auto;
+}
+
+.mg-trace-task-pill {
+  display: inline-flex;
+  flex-shrink: 0;
+  gap: var(--xh-space-1);
+  align-items: center;
+  padding-inline: var(--xh-space-1_5) var(--xh-space-1);
+  padding-block: var(--xh-space-0_5);
+  background-color: var(--xh-bg-subtle);
+  border: 1px solid var(--xh-border-subtle);
+  border-radius: var(--xh-shape-inset);
+}
+
+.mg-trace-switch {
+  display: inline-flex;
+  flex-shrink: 0;
+  gap: var(--xh-space-1);
+  align-items: center;
+  font-size: var(--xh-text-secondary-size);
+  color: var(--xh-fg-muted);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.mg-trace-nowrap {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .mg-inline-detail {

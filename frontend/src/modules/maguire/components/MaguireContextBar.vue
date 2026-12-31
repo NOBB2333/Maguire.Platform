@@ -4,7 +4,7 @@
 -->
 
 <script setup lang="ts">
-import type { MaguireRangePreset } from '../composables/useMaguireContext'
+import type { MaguireRangePreset, MaguireRefreshIntervalSec } from '../composables/useMaguireContext'
 import {
   XhSwitch,
   XhTagLabel,
@@ -82,6 +82,34 @@ const autoRefreshModel = computed<boolean>({
   set: value => ctx.setAutoRefresh(value),
 })
 
+const refreshIntervalModel = computed<string>({
+  get: () => String(ctx.refreshIntervalSec),
+  set: value => ctx.setRefreshIntervalSec(Number(value) as MaguireRefreshIntervalSec),
+})
+
+const refreshIntervalOptions = computed<Array<{ label: string, value: string }>>(() => [
+  {
+    label: t('maguire.context.refresh_1s'),
+    value: '1',
+  },
+  {
+    label: t('maguire.context.refresh_5s'),
+    value: '5',
+  },
+  {
+    label: t('maguire.context.refresh_10s'),
+    value: '10',
+  },
+  {
+    label: t('maguire.context.refresh_30s'),
+    value: '30',
+  },
+  {
+    label: t('maguire.context.refresh_60s'),
+    value: '60',
+  },
+])
+
 const rangeOptions = computed<Array<{ label: string, value: MaguireRangePreset }>>(() => [
   { label: '1h', value: '1' },
   { label: '6h', value: '6' },
@@ -100,14 +128,15 @@ function clearAutoTimer(): void {
   }
 }
 
-/** 启动或停止 15 秒轮询自动刷新 */
-function syncAutoTimer(enabled: boolean): void {
+/** 按当前配置的秒数启动或停止轮询自动刷新（支持 1s / 5s / 10s / 30s / 60s） */
+function syncAutoTimer(enabled: boolean, intervalSec: MaguireRefreshIntervalSec): void {
   clearAutoTimer()
   if (!enabled)
     return
+  const ms = Math.max(1, intervalSec) * 1000
   autoTimer = setInterval(() => {
     ctx.triggerRefresh()
-  }, 15_000)
+  }, ms)
 }
 
 /** 触发手动刷新，同步重载运行域清单并仅发出单次全局刷新信号 */
@@ -122,7 +151,14 @@ function jumpTo(path: string): void {
     void router.push(path)
 }
 
-watch(() => ctx.autoRefresh, enabled => syncAutoTimer(enabled), { immediate: true })
+watch(
+  [
+    () => ctx.autoRefresh,
+    () => ctx.refreshIntervalSec,
+  ],
+  ([enabled, intervalSec]) => syncAutoTimer(enabled, intervalSec),
+  { immediate: true },
+)
 
 onMounted(() => {
   void ctx.loadRuntimes()
@@ -184,10 +220,20 @@ onUnmounted(() => {
         :options="rangeOptions"
       />
 
-      <label class="mg-context-bar__auto">
-        <XhSwitch v-model:checked="autoRefreshModel" size="sm" />
-        <span>{{ t('maguire.context.auto_refresh') }}</span>
-      </label>
+      <div class="mg-context-bar__auto-group">
+        <label class="mg-context-bar__auto">
+          <XhSwitch v-model:checked="autoRefreshModel" size="sm" />
+          <span>{{ t('maguire.context.auto_refresh') }}</span>
+        </label>
+        <div class="mg-context-bar__interval">
+          <XSelect
+            v-model:value="refreshIntervalModel"
+            :options="refreshIntervalOptions"
+            :disabled="!autoRefreshModel"
+            :aria-label="t('maguire.context.refresh_interval_label')"
+          />
+        </div>
+      </div>
 
       <XIconButton
         icon="lucide:server"
@@ -253,6 +299,12 @@ onUnmounted(() => {
   inline-size: 8.5rem;
 }
 
+.mg-context-bar__auto-group {
+  display: inline-flex;
+  gap: var(--xh-space-1_5);
+  align-items: center;
+}
+
 .mg-context-bar__auto {
   display: inline-flex;
   gap: var(--xh-space-1);
@@ -260,5 +312,9 @@ onUnmounted(() => {
   font-size: var(--xh-text-caption-size);
   color: var(--xh-fg-muted);
   white-space: nowrap;
+}
+
+.mg-context-bar__interval {
+  inline-size: 5.5rem;
 }
 </style>

@@ -62,8 +62,28 @@ public sealed class MgAlertRule : AppAuditedEntity, IOwnedByTenant
     /// <summary>
     /// 通知渠道标识
     /// </summary>
-    [SugarColumn(ColumnName = "notification_channel", Length = 128, IsNullable = true, ColumnDescription = "通知渠道")]
+    [SugarColumn(ColumnName = "notification_channel", Length = 1024, IsNullable = true, ColumnDescription = "通知渠道")]
     public string? NotificationChannel { get; set; }
+
+    /// <summary>
+    /// 绑定的发送通道 ID 列表 JSON
+    /// </summary>
+    /// <remarks>
+    /// JSON 数组字符串，存储绑定的 MgNotificationChannel 主键列表
+    /// </remarks>
+    [SugarColumn(ColumnName = "channel_ids_json", IsNullable = true, ColumnDescription = "绑定通道 ID JSON")]
+    [LongText]
+    public string? ChannelIdsJson { get; set; }
+
+    /// <summary>
+    /// 规则级自定义通知或卡片模板
+    /// </summary>
+    /// <remarks>
+    /// 留空时回退通道 DefaultTemplate 或内置默认格式，支持 {{var}} 占位符
+    /// </remarks>
+    [SugarColumn(ColumnName = "template_content", IsNullable = true, ColumnDescription = "自定义通知模板")]
+    [LongText]
+    public string? TemplateContent { get; set; }
 
     /// <summary>
     /// 规则是否启用

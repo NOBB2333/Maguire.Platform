@@ -1,0 +1,148 @@
+{
+  "schemaVersion": 1,
+  "packageId": "maguire.samples.gold-quote",
+  "datasets": {
+    "Maguire.Spiders.GoldQuote.GoldQuoteDto": {
+      "displayName": "黄金基准实时行情",
+      "description": "覆盖上海金 Au(T+D)、COMEX 黄金（GC）与伦敦现货黄金（XAU）的实时基准报价，主源为新浪财经（Latin1 解码），缺失品种自动降级回退东方财富 push2 接口，并无损保留盘口与原始行字段。",
+      "fields": {
+        "symbol": {
+          "label": "黄金品种代码",
+          "description": "标准化后的黄金基准合约代码。",
+          "valueMap": {
+            "AUTD": "上海金 Au(T+D)",
+            "GC": "COMEX 黄金期货",
+            "XAU": "伦敦现货黄金"
+          }
+        },
+        "name": {
+          "label": "品种名称",
+          "description": "黄金品种中文显示名称。"
+        },
+        "unit": {
+          "label": "计价单位",
+          "description": "报价货币与重量单位。",
+          "valueMap": {
+            "CNY/g": "人民币/克",
+            "USD/oz": "美元/金衡盎司"
+          }
+        },
+        "price": {
+          "label": "最新价",
+          "description": "当前最新成交价或参考报价。"
+        },
+        "pre_close": {
+          "label": "昨收价",
+          "description": "上一交易日收盘价（用于计算涨跌额与涨跌幅）。"
+        },
+        "change": {
+          "label": "涨跌额",
+          "description": "最新价减去昨收价（保留 4 位小数）。"
+        },
+        "change_pct": {
+          "label": "涨跌幅（%）",
+          "description": "相对于昨收价的涨跌百分比（保留 2 位小数）。"
+        },
+        "source": {
+          "label": "行情数据源",
+          "description": "实际提供该条报价的上游接口来源。",
+          "valueMap": {
+            "sina": "新浪财经（主源）",
+            "eastmoney": "东方财富 push2（备用源）"
+          }
+        },
+        "upstream_code": {
+          "label": "上游品种代码",
+          "description": "上游原始合约/证券代码（如 gds_AUTD、hf_GC、hf_XAU、GC00Y）。"
+        },
+        "upstream_name": {
+          "label": "上游品种名称",
+          "description": "东方财富 f14 返回的原始中文名称。"
+        },
+        "market_code": {
+          "label": "市场代码",
+          "description": "东方财富 f13 返回的市场编号（如 118=上金所、101=COMEX、122=国际贵金属）。",
+          "valueMap": {
+            "101": "COMEX 期货市场",
+            "118": "上海黄金交易所",
+            "122": "国际贵金属现货"
+          }
+        },
+        "open": {
+          "label": "开盘价",
+          "description": "新浪行情原始字段解析出的今开价（以 raw_line 为准）。"
+        },
+        "high": {
+          "label": "最高价",
+          "description": "新浪行情原始字段解析出的日内最高价（以 raw_line 为准）。"
+        },
+        "low": {
+          "label": "最低价",
+          "description": "新浪行情原始字段解析出的日内最低价（以 raw_line 为准）。"
+        },
+        "bid": {
+          "label": "买一价",
+          "description": "新浪行情原始字段解析出的买入报价（以 raw_line 为准）。"
+        },
+        "ask": {
+          "label": "卖一价",
+          "description": "新浪行情原始字段解析出的卖出报价（以 raw_line 为准）。"
+        },
+        "volume": {
+          "label": "成交/持仓字段",
+          "description": "新浪行情原始第 10 字段值（不同品种含义略有差异，详见 raw_line）。"
+        },
+        "quote_date": {
+          "label": "行情日期",
+          "description": "新浪行情原始报价日期。"
+        },
+        "quote_time": {
+          "label": "行情时间",
+          "description": "新浪行情原始报价时间戳。"
+        },
+        "raw_change": {
+          "label": "上游涨跌额",
+          "description": "东方财富 push2 接口 f4 返回的原始涨跌额。"
+        },
+        "raw_change_pct": {
+          "label": "上游涨跌幅（%）",
+          "description": "东方财富 push2 接口 f3 返回的原始涨跌幅。"
+        },
+        "raw_line": {
+          "label": "新浪原始行情串",
+          "description": "完整保留新浪财经逗号分隔原始文本，确保无字段丢失。"
+        },
+        "f_collected_at_utc": {
+          "label": "采集时间（UTC）",
+          "description": "爬虫生成该条报价记录的 UTC 时间戳。"
+        },
+        "collected_at_utc": {
+          "label": "入库时间（UTC）",
+          "description": "Maguire 管道记录的 UTC 入库时间。"
+        }
+      }
+    },
+    "Maguire.Spiders.GoldQuote.GoldSnapshotDto": {
+      "displayName": "黄金行情批次快照",
+      "description": "每次执行 gold.snapshot 时生成的全品种汇总快照。",
+      "fields": {
+        "count": {
+          "label": "品种数量",
+          "description": "本快照成功采集的黄金基准品种数（完整为 3）。"
+        },
+        "quotes": {
+          "label": "报价明细数组",
+          "description": "包含 AUTD、GC、XAU 报价 DTO 的数组。"
+        },
+        "f_collected_at_utc": {
+          "label": "采集时间（UTC）",
+          "description": "快照采集的 UTC 时间戳。"
+        },
+        "collected_at_utc": {
+          "label": "入库时间（UTC）",
+          "description": "Maguire 管道记录的 UTC 入库时间。"
+        }
+      }
+    }
+  }
+}

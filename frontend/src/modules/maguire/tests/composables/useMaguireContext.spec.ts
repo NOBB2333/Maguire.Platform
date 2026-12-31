@@ -52,10 +52,12 @@ describe('useMaguireContext', () => {
     ctx.setRuntimeCode('prod-cn')
     ctx.setTargetTenantId('  tenant-a  ')
     ctx.setRangeHours('72')
+    ctx.setRefreshIntervalSec(5)
     ctx.triggerRefresh()
 
     expect(ctx.selectedRuntime?.dbEngine).toBe('PostgreSQL')
     expect(ctx.hoursNumber).toBe(72)
+    expect(ctx.refreshIntervalSec).toBe(5)
     expect(ctx.refreshTick).toBe(1)
     expect(ctx.queryContext()).toEqual({
       runtimeCode: 'prod-cn',

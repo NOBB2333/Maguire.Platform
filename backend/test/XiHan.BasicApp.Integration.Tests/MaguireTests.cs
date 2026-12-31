@@ -28,6 +28,13 @@ public sealed class MaguireTests : IDisposable
     private const string Admin = "maguire-admin";
     private static readonly string[] _fxColumns = ["baseCurrency", "quoteCurrency", "rate"];
     private static readonly string[] _fxSpiderIds = ["fx.spider"];
+    private static readonly string[] _routingCreateZones = ["cn-east", "cn-north"];
+    private static readonly string[] _routingBlankZone = ["   "];
+    private static readonly string[] _routingDirtyZones = [" cn-east ", "CN-EAST", "ap-sg"];
+    private static readonly string[] _routingExpectedZones = ["cn-east", "ap-sg"];
+    private static readonly string[] _routingDirtyWorkers = [" w-1 ", "w-1", "w-2"];
+    private static readonly string[] _routingExpectedWorkers = ["w-1", "w-2"];
+    private static readonly int[] _eligiblePartitions = [0, 2, 5];
 
     private readonly TestDatabase _database = new();
 
@@ -547,6 +554,7 @@ public sealed class MaguireTests : IDisposable
             severity = "critical",
             windowMinutes = 5,
             threshold = 1,
+            notificationChannel = "email:ops@example.com",
             isEnabled = true,
         }), admin)).Response.StatusCode);
 
@@ -568,6 +576,13 @@ public sealed class MaguireTests : IDisposable
         Assert.Single(items);
         Assert.Equal("open", items[0].GetProperty("status").GetString());
         Assert.Equal(2, items[0].GetProperty("occurrenceCount").GetInt32());
+        using (var payloadDoc = JsonDocument.Parse(items[0].GetProperty("payloadJson").GetString()!))
+        {
+            Assert.True(payloadDoc.RootElement.GetProperty("antiStormMerged").GetBoolean());
+            Assert.Equal(5, payloadDoc.RootElement.GetProperty("windowMinutes").GetInt32());
+            Assert.Equal("email:ops@example.com", payloadDoc.RootElement.GetProperty("notificationChannel").GetString());
+            Assert.Equal("skipped_unconfigured", payloadDoc.RootElement.GetProperty("emailDispatchStatus").GetString());
+        }
 
         // Recover runtime -> auto-resolve open incident
         await SetRuntimeHealthAsync(server, runtimeId, "healthy");
@@ -578,6 +593,237 @@ public sealed class MaguireTests : IDisposable
         var resolved = resolvedBody.GetProperty("items").EnumerateArray().Single();
         Assert.Equal("resolved", resolved.GetProperty("status").GetString());
         Assert.NotEqual(JsonValueKind.Null, resolved.GetProperty("resolvedAtUtc").ValueKind);
+    }
+
+    [Fact]
+    public async Task PeriodicStatusReport_FiresOnce_SkipsWithinInterval_AndRecordsDigestAndDispatchStatus()
+    {
+        await using var server = await StartAsync();
+        var admin = TestTokens.Issue("root", null, Admin);
+
+        var (rtResp, rtBody) = await SendAsync(server, HttpMethod.Post, "/api/mg-runtimes", Json(new
+        {
+            runtimeCode = "status-rt",
+            name = "Status Runtime",
+            baseUrl = "https://status-rt.example:5080",
+            authKind = "none",
+            isEnabled = true,
+        }), admin);
+        Assert.Equal(HttpStatusCode.Created, rtResp.StatusCode);
+        var runtimeId = Guid.Parse(rtBody.GetProperty("id").GetString()!);
+        await SetRuntimeHealthAsync(server, runtimeId, "healthy");
+
+        var (svcResp, svcBody) = await SendAsync(server, HttpMethod.Post, "/api/mg-services", Json(new
+        {
+            endpointCode = "status.svc",
+            version = "v1",
+            displayName = "Status Svc",
+            mode = "RealtimeInvoke",
+            runtimeCode = "status-rt",
+            spiderId = "s1",
+            operationName = "op1",
+            isEnabled = true,
+        }), admin);
+        Assert.Equal(HttpStatusCode.Created, svcResp.StatusCode);
+        var svcId = Guid.Parse(svcBody.GetProperty("id").GetString()!);
+
+        var clock = server.Services.GetRequiredService<TimeProvider>();
+        var now = clock.GetUtcNow();
+        await using (var scope = server.Services.CreateAsyncScope())
+        {
+            var uow = scope.ServiceProvider.GetRequiredService<SqlSugarUnitOfWork>();
+            var bucketClient = uow.ConnectionFor(typeof(MgMetricBucket));
+            var metricSeeds = new (string Name, double Value)[]
+            {
+                ("active_workers", 2),
+                ("queue_wait_ms", 125.5),
+                ("active_runs", 3),
+                ("succeeded_tasks", 42),
+                ("dead_tasks", 1),
+            };
+            foreach (var (name, value) in metricSeeds)
+            {
+                await bucketClient.Insertable(new MgMetricBucket
+                {
+                    Id = Guid.CreateVersion7(),
+                    ConcurrencyStamp = Guid.NewGuid().ToString("N"),
+                    OwnerTenantId = "platform",
+                    RuntimeCode = "status-rt",
+                    TargetTenantId = "default",
+                    MetricName = name,
+                    DimensionKey = "all",
+                    BucketUtc = now.AddMinutes(-5),
+                    SampleCount = 1,
+                    LatestValue = value,
+                    MinValue = value,
+                    MaxValue = value,
+                    DeltaValue = 0,
+                }).ExecuteCommandAsync();
+            }
+
+            var callClient = uow.ConnectionFor(typeof(MgApiCallLog));
+            await callClient.Insertable(new MgApiCallLog
+            {
+                Id = Guid.CreateVersion7(),
+                ConcurrencyStamp = Guid.NewGuid().ToString("N"),
+                OwnerTenantId = "platform",
+                ServiceBindingId = svcId,
+                RequestId = "sr-ok-1",
+                EndpointCode = "status.svc",
+                HttpStatus = 200,
+                BusinessStatus = "succeeded",
+                DurationMs = 15,
+                OccurredAtUtc = now.AddMinutes(-10),
+                CreatedAt = now.AddMinutes(-10),
+            }).ExecuteCommandAsync();
+            await callClient.Insertable(new MgApiCallLog
+            {
+                Id = Guid.CreateVersion7(),
+                ConcurrencyStamp = Guid.NewGuid().ToString("N"),
+                OwnerTenantId = "platform",
+                ServiceBindingId = svcId,
+                RequestId = "sr-fail-1",
+                EndpointCode = "status.svc",
+                HttpStatus = 500,
+                BusinessStatus = "failed",
+                DurationMs = 20,
+                OccurredAtUtc = now.AddMinutes(-9),
+                CreatedAt = now.AddMinutes(-9),
+            }).ExecuteCommandAsync();
+            await callClient.Insertable(new MgApiCallLog
+            {
+                Id = Guid.CreateVersion7(),
+                ConcurrencyStamp = Guid.NewGuid().ToString("N"),
+                OwnerTenantId = "platform",
+                ServiceBindingId = svcId,
+                RequestId = "sr-dry-1",
+                EndpointCode = "status.svc",
+                HttpStatus = 200,
+                BusinessStatus = "dry-run",
+                DurationMs = 5,
+                OccurredAtUtc = now.AddMinutes(-8),
+                CreatedAt = now.AddMinutes(-8),
+            }).ExecuteCommandAsync();
+        }
+
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync(server, HttpMethod.Post, "/api/mg-alerts:create-rule", Json(new
+        {
+            runtimeCode = "status-rt",
+            name = "Hourly Status Report",
+            ruleKind = MaguireAlertEvaluatorJob.PeriodicStatusReportRuleKind,
+            severity = "info",
+            windowMinutes = 60,
+            threshold = 0,
+            notificationChannel = "webhook:http://169.254.169.254/latest|email:ops@example.com",
+            isEnabled = true,
+        }), admin)).Response.StatusCode);
+
+        var scopes = server.Services.GetRequiredService<IServiceScopeFactory>();
+
+        // Run #1: due immediately (no previous report)
+        var r1 = await MaguireAlertEvaluatorJob.EvaluateAllAsync(scopes, clock, NullLogger.Instance, CancellationToken.None);
+        Assert.True(r1.IsSuccess);
+
+        // Run #2: within 60-minute interval -> skipped
+        var r2 = await MaguireAlertEvaluatorJob.EvaluateAllAsync(scopes, clock, NullLogger.Instance, CancellationToken.None);
+        Assert.True(r2.IsSuccess);
+
+        var (_, incBody) = await SendAsync(server, HttpMethod.Post, "/api/mg-alerts:incidents", Json(new { page = new { index = 1, size = 20 } }), admin);
+        var items = incBody.GetProperty("items").EnumerateArray().ToList();
+        Assert.Single(items);
+        var report = items[0];
+        var reportId = Guid.Parse(report.GetProperty("id").GetString()!);
+        Assert.Equal("resolved", report.GetProperty("status").GetString());
+        Assert.NotEqual(JsonValueKind.Null, report.GetProperty("resolvedAtUtc").ValueKind);
+        Assert.Equal("status_report:status-rt", report.GetProperty("targetKey").GetString());
+        Assert.Equal(1, report.GetProperty("occurrenceCount").GetInt32());
+
+        using (var payloadDoc = JsonDocument.Parse(report.GetProperty("payloadJson").GetString()!))
+        {
+            var root = payloadDoc.RootElement;
+            Assert.Equal("periodic_status_report", root.GetProperty("ruleKind").GetString());
+            Assert.Equal("status-rt", root.GetProperty("runtimeCode").GetString());
+            Assert.Equal("healthy", root.GetProperty("healthState").GetString());
+            Assert.Equal(60, root.GetProperty("intervalMinutes").GetInt32());
+            Assert.Equal(2, root.GetProperty("windowCallsTotal").GetInt32());
+            Assert.Equal(1, root.GetProperty("windowCallsFailed").GetInt32());
+            Assert.Equal(50.0, root.GetProperty("failureRatePercent").GetDouble());
+            Assert.Equal(2, root.GetProperty("activeWorkers").GetInt64());
+            Assert.Equal(125.5, root.GetProperty("queueWaitMs").GetDouble());
+            Assert.Equal(3, root.GetProperty("activeRuns").GetInt64());
+            Assert.Equal(42, root.GetProperty("succeededTasks").GetInt64());
+            Assert.Equal(1, root.GetProperty("deadTasks").GetInt64());
+            Assert.Contains("运行域 status-rt 定时状态汇报（每 60 分钟）", root.GetProperty("summaryText").GetString(), StringComparison.Ordinal);
+            Assert.Equal("invalid_url", root.GetProperty("webhookDispatchStatus").GetString());
+            Assert.Equal("skipped_unconfigured", root.GetProperty("emailDispatchStatus").GetString());
+            Assert.Equal(2, root.GetProperty("digest").GetProperty("windowCallsTotal").GetInt32());
+        }
+
+        // Backdate last report by 61 minutes -> Run #3 fires again and increments OccurrenceCount
+        await using (var scope = server.Services.CreateAsyncScope())
+        {
+            var uow = scope.ServiceProvider.GetRequiredService<SqlSugarUnitOfWork>();
+            var client = uow.ConnectionFor(typeof(MgAlertIncident));
+            var entity = await client.Queryable<MgAlertIncident>().Where(i => i.Id == reportId).FirstAsync();
+            Assert.NotNull(entity);
+            entity.LastOccurredAtUtc = now.AddMinutes(-61);
+            await client.Updateable(entity).ExecuteCommandAsync();
+        }
+
+        var r3 = await MaguireAlertEvaluatorJob.EvaluateAllAsync(scopes, clock, NullLogger.Instance, CancellationToken.None);
+        Assert.True(r3.IsSuccess);
+
+        var (_, incBodyAfter) = await SendAsync(server, HttpMethod.Post, "/api/mg-alerts:incidents", Json(new { page = new { index = 1, size = 20 } }), admin);
+        var updatedReport = incBodyAfter.GetProperty("items").EnumerateArray().Single();
+        Assert.Equal("resolved", updatedReport.GetProperty("status").GetString());
+        Assert.Equal(2, updatedReport.GetProperty("occurrenceCount").GetInt32());
+    }
+
+    [Fact]
+    public async Task AlertEvaluator_WebhookChannel_DispatchesOnceAndPreservesStatusOnMerge()
+    {
+        await using var server = await StartAsync();
+        var admin = TestTokens.Issue("root", null, Admin);
+
+        var (rtResp, rtBody) = await SendAsync(server, HttpMethod.Post, "/api/mg-runtimes", Json(new
+        {
+            runtimeCode = "wh-alert-rt",
+            name = "Webhook Alert Runtime",
+            baseUrl = "https://wh-alert-rt.example:5080",
+            authKind = "none",
+            isEnabled = true,
+        }), admin);
+        Assert.Equal(HttpStatusCode.Created, rtResp.StatusCode);
+        var runtimeId = Guid.Parse(rtBody.GetProperty("id").GetString()!);
+        await SetRuntimeHealthAsync(server, runtimeId, "unreachable");
+
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync(server, HttpMethod.Post, "/api/mg-alerts:create-rule", Json(new
+        {
+            runtimeCode = "wh-alert-rt",
+            name = "Webhook Runtime Down",
+            ruleKind = "runtime_unreachable",
+            severity = "critical",
+            windowMinutes = 5,
+            threshold = 1,
+            notificationChannel = "webhook:http://metadata.google.internal/computeMetadata/v1|email:ops@example.com",
+            isEnabled = true,
+        }), admin)).Response.StatusCode);
+
+        var scopes = server.Services.GetRequiredService<IServiceScopeFactory>();
+        var clock = server.Services.GetRequiredService<TimeProvider>();
+
+        Assert.True((await MaguireAlertEvaluatorJob.EvaluateAllAsync(scopes, clock, NullLogger.Instance, CancellationToken.None)).IsSuccess);
+        Assert.True((await MaguireAlertEvaluatorJob.EvaluateAllAsync(scopes, clock, NullLogger.Instance, CancellationToken.None)).IsSuccess);
+
+        var (_, incBody) = await SendAsync(server, HttpMethod.Post, "/api/mg-alerts:incidents", Json(new { page = new { index = 1, size = 20 } }), admin);
+        var incident = incBody.GetProperty("items").EnumerateArray().Single();
+        Assert.Equal("open", incident.GetProperty("status").GetString());
+        Assert.Equal(2, incident.GetProperty("occurrenceCount").GetInt32());
+
+        using var payloadDoc = JsonDocument.Parse(incident.GetProperty("payloadJson").GetString()!);
+        Assert.True(payloadDoc.RootElement.GetProperty("antiStormMerged").GetBoolean());
+        Assert.Equal("invalid_url", payloadDoc.RootElement.GetProperty("webhookDispatchStatus").GetString());
+        Assert.Equal("skipped_unconfigured", payloadDoc.RootElement.GetProperty("emailDispatchStatus").GetString());
     }
 
     [Fact]
@@ -1015,11 +1261,14 @@ public sealed class MaguireTests : IDisposable
         Assert.Equal("fx.rates", reconRow.GetProperty("endpointCode").GetString());
         Assert.Equal("FX Rates Service", reconRow.GetProperty("serviceDisplayName").GetString());
 
-        // 6. Streamlined 4-group 13-page menu registration (Crawlab/Apify aligned: standalone Plans, Failures under Runs, Policies under Resources)
-        Assert.Equal(13, MaguirePages.All.Count);
+        // 6. Streamlined 4-group 11-page menu registration (Deliveries merged into Alerts, Runtimes merged into Cluster)
+        Assert.Equal(11, MaguirePages.All.Count);
         Assert.Contains(MaguirePages.All, p => p.Code == "maguire.plans");
-        Assert.DoesNotContain(MaguirePages.All, p => p.Code is "maguire.packages" or "maguire.failures" or "maguire.datasources");
-        Assert.Equal(XiHan.BasicApp.Contracts.Pages.MenuDirectories.MaguireOps, MaguirePages.Deliveries.Directory);
+        Assert.Contains(MaguirePages.All, p => p.Code == "maguire.alerts");
+        Assert.Contains(MaguirePages.All, p => p.Code == "maguire.cluster");
+        Assert.DoesNotContain(MaguirePages.All, p => p.Code is "maguire.packages" or "maguire.failures" or "maguire.datasources" or "maguire.deliveries" or "maguire.runtimes");
+        Assert.Equal(XiHan.BasicApp.Contracts.Pages.MenuDirectories.MaguireOps, MaguirePages.Alerts.Directory);
+        Assert.Equal(XiHan.BasicApp.Contracts.Pages.MenuDirectories.MaguireOps, MaguirePages.Cluster.Directory);
     }
 
     [Fact]
@@ -1140,6 +1389,873 @@ public sealed class MaguireTests : IDisposable
         Assert.Equal(2, offlineBody.GetProperty("items").GetArrayLength());
     }
 
+    [Fact]
+    public async Task PackageDocs_AndEnrichedDatasetMetadata_RoundTripThroughGateway()
+    {
+        var pngBytes = new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A };
+        var readmeMarkdown = "# FX Demo Docs\n\nOverview content.";
+        var guideMarkdown = "# Usage Guide\n\nStep 1.";
+
+        var stub = new StubRawRuntimeHandler((req, _) =>
+        {
+            var path = req.RequestUri!.AbsolutePath;
+            var query = req.RequestUri.Query;
+
+            if (path == "/v1/spiders/fx.demo/versions/1.0.0/docs" && req.Method == HttpMethod.Get)
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(Json(new
+                    {
+                        packageId = "fx.demo",
+                        version = "1.0.0",
+                        hasDocumentation = true,
+                        root = "docs",
+                        entry = "README.md",
+                        files = new object[]
+                        {
+                            new { path = "README.md", title = "FX Demo Docs", kind = "markdown", contentType = "text/markdown", sizeBytes = readmeMarkdown.Length },
+                            new { path = "guide.md", title = "Usage Guide", kind = "markdown", contentType = "text/markdown", sizeBytes = guideMarkdown.Length },
+                            new { path = "images/flow.png", title = "flow.png", kind = "image", contentType = "image/png", sizeBytes = pngBytes.Length },
+                        },
+                    }), Encoding.UTF8, "application/json"),
+                });
+            }
+
+            if (path == "/v1/spiders/fx.demo/versions/1.0.0/docs/file" && req.Method == HttpMethod.Get)
+            {
+                if (query.Contains("path=README.md", StringComparison.OrdinalIgnoreCase))
+                {
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent(readmeMarkdown, Encoding.UTF8, "text/markdown"),
+                    });
+                }
+
+                if (query.Contains("path=guide.md", StringComparison.OrdinalIgnoreCase))
+                {
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent(guideMarkdown, Encoding.UTF8, "text/markdown"),
+                    });
+                }
+
+                if (query.Contains("path=images%2Fflow.png", StringComparison.OrdinalIgnoreCase)
+                    || query.Contains("path=images/flow.png", StringComparison.OrdinalIgnoreCase))
+                {
+                    var content = new ByteArrayContent(pngBytes);
+                    content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("image/png");
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content });
+                }
+
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound)
+                {
+                    Content = new StringContent(Json(new { error = "doc_not_found" }), Encoding.UTF8, "application/json"),
+                });
+            }
+
+            if (path == "/v1/datasets" && req.Method == HttpMethod.Get)
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(Json(new
+                    {
+                        database = new
+                        {
+                            engine = "PostgreSQL",
+                            databaseName = "maguire_runtime",
+                            schemaName = "public",
+                            databaseSizeBytes = 1024L,
+                            datasetsTotalSizeBytes = 512L,
+                            tableCount = 1,
+                            totalRowCount = 10L,
+                        },
+                        items = new[]
+                        {
+                            new
+                            {
+                                schemaId = "fx_rate_v1",
+                                tableName = "mg_ds_fx_rate_v1",
+                                spiderId = "fx.spider",
+                                displayName = "FX Rates",
+                                description = "Daily spot exchange rates",
+                                columns = new object[]
+                                {
+                                    new
+                                    {
+                                        name = "status_code",
+                                        sourceName = "statusCode",
+                                        dataType = "INTEGER",
+                                        label = "状态",
+                                        description = "Quote status flag",
+                                        valueMap = new Dictionary<string, string> { ["1"] = "有效", ["2"] = "过期" },
+                                    },
+                                    new
+                                    {
+                                        name = "rate",
+                                        sourceName = "rate",
+                                        dataType = "DOUBLE PRECISION",
+                                        label = "汇率",
+                                        description = "Spot rate",
+                                    },
+                                },
+                                rowCount = 10L,
+                                columnCount = 2,
+                            },
+                        },
+                    }), Encoding.UTF8, "application/json"),
+                });
+            }
+
+            if (path == "/v1/datasets/fx_rate_v1/records" && req.Method == HttpMethod.Get)
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(Json(new
+                    {
+                        schemaId = "fx_rate_v1",
+                        tableName = "mg_ds_fx_rate_v1",
+                        spiderId = "fx.spider",
+                        displayName = "FX Rates",
+                        description = "Daily spot exchange rates",
+                        columns = new object[]
+                        {
+                            new
+                            {
+                                name = "status_code",
+                                sourceName = "statusCode",
+                                dataType = "INTEGER",
+                                label = "状态",
+                                description = "Quote status flag",
+                                valueMap = new Dictionary<string, string> { ["1"] = "有效", ["2"] = "过期" },
+                            },
+                            new
+                            {
+                                name = "rate",
+                                sourceName = "rate",
+                                dataType = "DOUBLE PRECISION",
+                                label = "汇率",
+                                description = "Spot rate",
+                            },
+                        },
+                        totalCount = 1,
+                        items = new[]
+                        {
+                            new
+                            {
+                                resultId = "res-1",
+                                runId = "run-1",
+                                taskId = "task-1",
+                                attemptEpoch = 1,
+                                businessKey = "USD-CNY",
+                                collectedAtUtc = "2026-12-30T00:01:00Z",
+                                fields = new { status_code = 1, rate = 7.25 },
+                            },
+                        },
+                    }), Encoding.UTF8, "application/json"),
+                });
+            }
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound)
+            {
+                Content = new StringContent(Json(new { error = "not_found" }), Encoding.UTF8, "application/json"),
+            });
+        });
+
+        await using var server = await StartAsync(configure: builder =>
+        {
+            builder.Services.AddHttpClient(MaguireRuntimeGateway.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => stub);
+        });
+
+        var admin = TestTokens.Issue("root", null, Admin);
+        Assert.Equal(HttpStatusCode.Created, (await SendAsync(server, HttpMethod.Post, "/api/mg-runtimes", Json(new
+        {
+            runtimeCode = "docs-rt",
+            name = "Docs Runtime",
+            baseUrl = "https://docs-rt.example:5080",
+            authKind = "none",
+            isEnabled = true,
+        }), admin)).Response.StatusCode);
+
+        // 1. Package docs index auto-loads entry README.md content in a single call
+        var (docsResp, docsBody) = await SendAsync(server, HttpMethod.Get, "/api/mg-packages:docs?runtimeCode=docs-rt&packageId=fx.demo&version=1.0.0", null, admin);
+        Assert.True(docsResp.StatusCode == HttpStatusCode.OK, docsBody.ToString());
+        Assert.True(docsBody.GetProperty("hasDocumentation").GetBoolean());
+        Assert.Equal("docs", docsBody.GetProperty("root").GetString());
+        Assert.Equal("README.md", docsBody.GetProperty("entry").GetString());
+        Assert.Equal("README.md", docsBody.GetProperty("activePath").GetString());
+        Assert.Equal(readmeMarkdown, docsBody.GetProperty("activeContent").GetString());
+        Assert.Equal(3, docsBody.GetProperty("files").GetArrayLength());
+
+        // 2. Package docs index with explicit path loads that markdown file
+        var (guideResp, guideBody) = await SendAsync(server, HttpMethod.Get, "/api/mg-packages:docs?runtimeCode=docs-rt&packageId=fx.demo&version=1.0.0&path=guide.md", null, admin);
+        Assert.True(guideResp.StatusCode == HttpStatusCode.OK, guideBody.ToString());
+        Assert.Equal("guide.md", guideBody.GetProperty("activePath").GetString());
+        Assert.Equal(guideMarkdown, guideBody.GetProperty("activeContent").GetString());
+
+        // 3. Package doc-file returns text for markdown and base64 for binary image
+        var (mdFileResp, mdFileBody) = await SendAsync(server, HttpMethod.Get, "/api/mg-packages:doc-file?runtimeCode=docs-rt&packageId=fx.demo&version=1.0.0&path=guide.md", null, admin);
+        Assert.True(mdFileResp.StatusCode == HttpStatusCode.OK, mdFileBody.ToString());
+        Assert.False(mdFileBody.GetProperty("isBinary").GetBoolean());
+        Assert.Equal("text/markdown", mdFileBody.GetProperty("contentType").GetString());
+        Assert.Equal(guideMarkdown, mdFileBody.GetProperty("textContent").GetString());
+        Assert.Equal(guideMarkdown.Length, mdFileBody.GetProperty("sizeBytes").GetInt64());
+
+        var (imgFileResp, imgFileBody) = await SendAsync(server, HttpMethod.Get, "/api/mg-packages:doc-file?runtimeCode=docs-rt&packageId=fx.demo&version=1.0.0&path=images%2Fflow.png", null, admin);
+        Assert.True(imgFileResp.StatusCode == HttpStatusCode.OK, imgFileBody.ToString());
+        Assert.True(imgFileBody.GetProperty("isBinary").GetBoolean());
+        Assert.Equal("image/png", imgFileBody.GetProperty("contentType").GetString());
+        Assert.Equal(Convert.ToBase64String(pngBytes), imgFileBody.GetProperty("base64Content").GetString());
+        Assert.Equal(pngBytes.Length, imgFileBody.GetProperty("sizeBytes").GetInt64());
+
+        // 4. Enriched dataset description and column metadata on both catalog and records endpoints
+        var (dsResp, dsBody) = await SendAsync(server, HttpMethod.Get, "/api/mg-results:datasets?runtimeCode=docs-rt", null, admin);
+        Assert.True(dsResp.StatusCode == HttpStatusCode.OK, dsBody.ToString());
+        var dsItem = dsBody.GetProperty("items")[0];
+        Assert.Equal("FX Rates", dsItem.GetProperty("displayName").GetString());
+        Assert.Equal("Daily spot exchange rates", dsItem.GetProperty("description").GetString());
+        Assert.Equal("status_code", dsItem.GetProperty("columns")[0].GetString());
+        var dsCol0 = dsItem.GetProperty("columnMetadata")[0];
+        Assert.Equal("status_code", dsCol0.GetProperty("name").GetString());
+        Assert.Equal("statusCode", dsCol0.GetProperty("sourceName").GetString());
+        Assert.Equal("INTEGER", dsCol0.GetProperty("dataType").GetString());
+        Assert.Equal("状态", dsCol0.GetProperty("label").GetString());
+        Assert.Equal("Quote status flag", dsCol0.GetProperty("description").GetString());
+        Assert.Equal("有效", dsCol0.GetProperty("valueMap").GetProperty("1").GetString());
+        Assert.Equal("过期", dsCol0.GetProperty("valueMap").GetProperty("2").GetString());
+
+        var (recResp, recBody) = await SendAsync(server, HttpMethod.Get, "/api/mg-results:dataset-records?runtimeCode=docs-rt&schemaId=fx_rate_v1", null, admin);
+        Assert.True(recResp.StatusCode == HttpStatusCode.OK, recBody.ToString());
+        Assert.Equal("FX Rates", recBody.GetProperty("displayName").GetString());
+        Assert.Equal("Daily spot exchange rates", recBody.GetProperty("description").GetString());
+        Assert.Equal("status_code", recBody.GetProperty("columns")[0].GetString());
+        var recCol0 = recBody.GetProperty("columnMetadata")[0];
+        Assert.Equal("状态", recCol0.GetProperty("label").GetString());
+        Assert.Equal("Quote status flag", recCol0.GetProperty("description").GetString());
+        Assert.Equal("有效", recCol0.GetProperty("valueMap").GetProperty("1").GetString());
+    }
+
+    [Fact]
+    public async Task RunTasks_ForwardsPaginationAndFilters_AndTriggerPlanForwardsOutcomePayload()
+    {
+        var seenQueries = new ConcurrentQueue<string>();
+        var triggerMode = "skipped";
+
+        var stub = new StubRuntimeHandler((req, _) =>
+        {
+            var path = req.RequestUri!.AbsolutePath;
+            var query = req.RequestUri.Query;
+            seenQueries.Enqueue($"{path}{query}");
+
+            if (path == "/v1/runs/1001/tasks")
+            {
+                return Task.FromResult((HttpStatusCode.OK, Json(new
+                {
+                    items = new[]
+                    {
+                        new
+                        {
+                            taskId = "2001",
+                            runId = "1001",
+                            state = "Succeeded",
+                            businessKey = "BK-01",
+                        },
+                    },
+                    nextCursor = "2001",
+                    hasMore = true,
+                    totalCount = 42,
+                })));
+            }
+
+            if (path == "/v1/plans/plan-demo/trigger" && req.Method == HttpMethod.Post)
+            {
+                if (triggerMode == "fired")
+                {
+                    return Task.FromResult((HttpStatusCode.Created, Json(new
+                    {
+                        planId = "plan-demo",
+                        fireId = "fire-1",
+                        status = "Fired",
+                        reason = "ManualTrigger",
+                        runId = "9001",
+                    })));
+                }
+
+                return Task.FromResult((HttpStatusCode.OK, Json(new
+                {
+                    planId = "plan-demo",
+                    fireId = "fire-2",
+                    status = "SkippedPluginNotActive",
+                    reason = "PluginNotActive",
+                    runId = (string?)null,
+                })));
+            }
+
+            return Task.FromResult((HttpStatusCode.NotFound, Json(new { error = "not_found" })));
+        });
+
+        await using var server = await StartAsync(configure: builder =>
+        {
+            builder.Services.AddHttpClient(MaguireRuntimeGateway.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => stub);
+        });
+
+        var admin = TestTokens.Issue("root", null, Admin);
+        Assert.Equal(HttpStatusCode.Created, (await SendAsync(server, HttpMethod.Post, "/api/mg-runtimes", Json(new
+        {
+            runtimeCode = "tasks-rt",
+            name = "Tasks Runtime",
+            baseUrl = "https://tasks-rt.example:5080",
+            authKind = "none",
+            isEnabled = true,
+        }), admin)).Response.StatusCode);
+
+        // 1. Paginated run tasks forwards limit, cursor, state, businessKey and tenantId
+        var (tasksResp, tasksBody) = await SendAsync(
+            server,
+            HttpMethod.Get,
+            "/api/mg-runs:tasks?runId=1001&runtimeCode=tasks-rt&targetTenantId=t-1&state=Succeeded&businessKey=BK-01&cursor=2000&limit=25",
+            null,
+            admin);
+        Assert.True(tasksResp.StatusCode == HttpStatusCode.OK, tasksBody.ToString());
+        Assert.Equal("tasks-rt", tasksBody.GetProperty("runtimeCode").GetString());
+        Assert.Equal("1001", tasksBody.GetProperty("runId").GetString());
+        Assert.Equal("complete", tasksBody.GetProperty("coverage").GetString());
+        var tasksData = tasksBody.GetProperty("data");
+        Assert.Equal("2001", tasksData.GetProperty("nextCursor").GetString());
+        Assert.True(tasksData.GetProperty("hasMore").GetBoolean());
+        Assert.Equal(42, tasksData.GetProperty("totalCount").GetInt32());
+        Assert.Equal("2001", tasksData.GetProperty("items")[0].GetProperty("taskId").GetString());
+
+        Assert.Contains(seenQueries, q =>
+            q.StartsWith("/v1/runs/1001/tasks?", StringComparison.Ordinal)
+            && q.Contains("limit=25", StringComparison.Ordinal)
+            && q.Contains("cursor=2000", StringComparison.Ordinal)
+            && q.Contains("state=Succeeded", StringComparison.Ordinal)
+            && q.Contains("businessKey=BK-01", StringComparison.Ordinal)
+            && q.Contains("tenantId=t-1", StringComparison.Ordinal));
+
+        // 2. Trigger plan forwards skipped (200, runId == null) and fired (201, runId != null) payloads cleanly
+        var (skipResp, skipBody) = await SendAsync(
+            server,
+            HttpMethod.Post,
+            "/api/mg-plans:trigger",
+            Json(new { planId = "plan-demo", runtimeCode = "tasks-rt" }),
+            admin);
+        Assert.True(skipResp.StatusCode == HttpStatusCode.OK, skipBody.ToString());
+        Assert.Equal(200, skipBody.GetProperty("httpStatus").GetInt32());
+        Assert.Equal("SkippedPluginNotActive", skipBody.GetProperty("data").GetProperty("status").GetString());
+        Assert.Equal("PluginNotActive", skipBody.GetProperty("data").GetProperty("reason").GetString());
+        Assert.Equal(JsonValueKind.Null, skipBody.GetProperty("data").GetProperty("runId").ValueKind);
+
+        triggerMode = "fired";
+        var (fireResp, fireBody) = await SendAsync(
+            server,
+            HttpMethod.Post,
+            "/api/mg-plans:trigger",
+            Json(new { planId = "plan-demo", runtimeCode = "tasks-rt" }),
+            admin);
+        Assert.True(fireResp.StatusCode == HttpStatusCode.OK, fireBody.ToString());
+        Assert.Equal(201, fireBody.GetProperty("httpStatus").GetInt32());
+        Assert.Equal("Fired", fireBody.GetProperty("data").GetProperty("status").GetString());
+        Assert.Equal("9001", fireBody.GetProperty("data").GetProperty("runId").GetString());
+    }
+
+    [Fact]
+    public async Task NotificationChannels_CrudValidation_AndTestChannelRenderTemplate()
+    {
+        var capturedWebhookBodies = new ConcurrentQueue<string>();
+        var stub = new StubRuntimeHandler(async (req, body) =>
+        {
+            if (req.Method == HttpMethod.Post && req.RequestUri!.AbsolutePath == "/hooks/feishu")
+            {
+                capturedWebhookBodies.Enqueue(body);
+                return (HttpStatusCode.OK, Json(new { code = 0, msg = "ok" }));
+            }
+
+            await Task.CompletedTask;
+            return (HttpStatusCode.NotFound, Json(new { error = "not_found" }));
+        });
+
+        await using var server = await StartAsync(configure: builder =>
+        {
+            builder.Services.AddHttpClient(string.Empty).ConfigurePrimaryHttpMessageHandler(() => stub);
+        });
+        var admin = TestTokens.Issue("root", null, Admin);
+
+        // Reject invalid channelKind, missing email target, and SSRF webhook target
+        var (badKind, _) = await SendAsync(server, HttpMethod.Post, "/api/mg-alerts:create-channel", Json(new
+        {
+            name = "Bad Kind",
+            channelKind = "sms",
+        }), admin);
+        Assert.Equal(HttpStatusCode.BadRequest, badKind.StatusCode);
+
+        var (badEmail, _) = await SendAsync(server, HttpMethod.Post, "/api/mg-alerts:create-channel", Json(new
+        {
+            name = "Bad Email",
+            channelKind = "email",
+            target = "not-an-email",
+        }), admin);
+        Assert.Equal(HttpStatusCode.BadRequest, badEmail.StatusCode);
+
+        var (badWebhook, _) = await SendAsync(server, HttpMethod.Post, "/api/mg-alerts:create-channel", Json(new
+        {
+            name = "Bad Webhook",
+            channelKind = "webhook",
+            target = "http://169.254.169.254/latest/meta-data",
+        }), admin);
+        Assert.Equal(HttpStatusCode.BadRequest, badWebhook.StatusCode);
+
+        // Create in_app, email, and webhook channels
+        var (inAppResp, inAppBody) = await SendAsync(server, HttpMethod.Post, "/api/mg-alerts:create-channel", Json(new
+        {
+            name = "InApp Ops",
+            channelKind = "in_app",
+            defaultTemplate = "[{{severity}}] {{ ruleName }} @ {{runtimeCode}}",
+            description = "站内告警通道",
+            isEnabled = true,
+        }), admin);
+        Assert.True(inAppResp.StatusCode == HttpStatusCode.OK, inAppBody.ToString());
+        var inAppId = inAppBody.GetProperty("id").GetString()!;
+
+        // Duplicate name within same tenant returns 409 Conflict
+        var (dupResp, _) = await SendAsync(server, HttpMethod.Post, "/api/mg-alerts:create-channel", Json(new
+        {
+            name = "InApp Ops",
+            channelKind = "in_app",
+        }), admin);
+        Assert.Equal(HttpStatusCode.Conflict, dupResp.StatusCode);
+
+        var (emailResp, emailBody) = await SendAsync(server, HttpMethod.Post, "/api/mg-alerts:create-channel", Json(new
+        {
+            name = "Email Ops",
+            channelKind = "email",
+            target = "ops1@example.com; ops2@example.com",
+            isEnabled = true,
+        }), admin);
+        Assert.True(emailResp.StatusCode == HttpStatusCode.OK, emailBody.ToString());
+        Assert.Equal("ops1@example.com, ops2@example.com", emailBody.GetProperty("target").GetString());
+
+        var (whResp, whBody) = await SendAsync(server, HttpMethod.Post, "/api/mg-alerts:create-channel", Json(new
+        {
+            name = "Feishu Bot",
+            channelKind = "webhook",
+            target = "https://bot.internal.example/hooks/feishu",
+            defaultTemplate = "{\"msg_type\":\"interactive\",\"card\":{\"header\":{\"title\":{\"tag\":\"plain_text\",\"content\":\"{{ruleName}}\"}},\"elements\":[{\"tag\":\"markdown\",\"content\":\"{{summaryText}}\"}]}}",
+            isEnabled = true,
+        }), admin);
+        Assert.True(whResp.StatusCode == HttpStatusCode.OK, whBody.ToString());
+        var whId = whBody.GetProperty("id").GetString()!;
+
+        // Filter list by channelKind and keyword
+        var (listResp, listBody) = await SendAsync(server, HttpMethod.Post, "/api/mg-alerts:channels", Json(new
+        {
+            page = new { index = 1, size = 20 },
+            keyword = "Feishu",
+            filters = new[] { new { field = "channelKind", @operator = "eq", value = "webhook" } },
+        }), admin);
+        Assert.Equal(HttpStatusCode.OK, listResp.StatusCode);
+        Assert.Single(listBody.GetProperty("items").EnumerateArray());
+
+        // Update channel
+        var (updResp, updBody) = await SendAsync(server, HttpMethod.Post, $"/api/mg-alerts/{inAppId}:update-channel", Json(new
+        {
+            id = inAppId,
+            name = "InApp Ops Updated",
+            channelKind = "in_app",
+            defaultTemplate = "[{{severity}}] {{runtimeCode}} - {{activeWorkers}} workers",
+            description = "已更新",
+            isEnabled = true,
+        }), admin);
+        Assert.True(updResp.StatusCode == HttpStatusCode.OK, updBody.ToString());
+        Assert.Equal("InApp Ops Updated", updBody.GetProperty("name").GetString());
+
+        // Test in_app channel with default template and with templateOverride
+        var (testInAppResp, testInAppBody) = await SendAsync(server, HttpMethod.Post, $"/api/mg-alerts/{inAppId}:test-channel", Json(new
+        {
+            id = inAppId,
+        }), admin);
+        Assert.True(testInAppResp.StatusCode == HttpStatusCode.OK, testInAppBody.ToString());
+        Assert.True(testInAppBody.GetProperty("succeeded").GetBoolean());
+        Assert.Equal("ok", testInAppBody.GetProperty("status").GetString());
+        Assert.Equal("[warning] prod-cluster - 3 workers", testInAppBody.GetProperty("renderedPreview").GetString());
+
+        var (testOverrideResp, testOverrideBody) = await SendAsync(server, HttpMethod.Post, $"/api/mg-alerts/{inAppId}:test-channel", Json(new
+        {
+            id = inAppId,
+            templateOverride = "Override: {{ ruleKind }} / {{ failureRatePercent }}%",
+        }), admin);
+        Assert.True(testOverrideResp.StatusCode == HttpStatusCode.OK, testOverrideBody.ToString());
+        Assert.Equal("Override: failure_rate / 5.0%", testOverrideBody.GetProperty("renderedPreview").GetString());
+
+        // Test webhook channel posts valid raw JSON card directly
+        var (testWhResp, testWhBody) = await SendAsync(server, HttpMethod.Post, $"/api/mg-alerts/{whId}:test-channel", Json(new
+        {
+            id = whId,
+        }), admin);
+        Assert.True(testWhResp.StatusCode == HttpStatusCode.OK, testWhBody.ToString());
+        Assert.True(testWhBody.GetProperty("succeeded").GetBoolean());
+        Assert.Equal("sent", testWhBody.GetProperty("status").GetString());
+        Assert.True(capturedWebhookBodies.TryDequeue(out var postedJson));
+        using (var cardDoc = JsonDocument.Parse(postedJson))
+        {
+            Assert.Equal("interactive", cardDoc.RootElement.GetProperty("msg_type").GetString());
+            Assert.Equal("通道连通性测试", cardDoc.RootElement.GetProperty("card").GetProperty("header").GetProperty("title").GetProperty("content").GetString());
+        }
+
+        // Delete channel
+        var (delResp, delBody) = await SendAsync(server, HttpMethod.Post, $"/api/mg-alerts/{inAppId}:delete-channel", Json(new
+        {
+            id = inAppId,
+        }), admin);
+        Assert.True(delResp.StatusCode == HttpStatusCode.OK, delBody.ToString());
+        Assert.True(delBody.GetProperty("deleted").GetBoolean());
+
+        var (_, afterList) = await SendAsync(server, HttpMethod.Post, "/api/mg-alerts:channels", Json(new { page = new { index = 1, size = 20 } }), admin);
+        Assert.Equal(2, afterList.GetProperty("items").GetArrayLength());
+    }
+
+    [Fact]
+    public async Task AlertRules_BindMultipleChannels_AndEvaluatorDispatchesCustomTemplate()
+    {
+        var capturedBodies = new ConcurrentQueue<string>();
+        var stub = new StubRuntimeHandler(async (req, body) =>
+        {
+            if (req.Method == HttpMethod.Post && req.RequestUri!.AbsolutePath == "/hooks/dingtalk")
+            {
+                capturedBodies.Enqueue(body);
+                return (HttpStatusCode.OK, Json(new { errcode = 0, errmsg = "ok" }));
+            }
+
+            await Task.CompletedTask;
+            return (HttpStatusCode.NotFound, Json(new { error = "not_found" }));
+        });
+
+        await using var server = await StartAsync(configure: builder =>
+        {
+            builder.Services.AddHttpClient(string.Empty).ConfigurePrimaryHttpMessageHandler(() => stub);
+        });
+        var admin = TestTokens.Issue("root", null, Admin);
+
+        var (rtResp, rtBody) = await SendAsync(server, HttpMethod.Post, "/api/mg-runtimes", Json(new
+        {
+            runtimeCode = "multi-ch-rt",
+            name = "Multi Channel Runtime",
+            baseUrl = "https://multi-ch-rt.example:5080",
+            authKind = "none",
+            isEnabled = true,
+        }), admin);
+        Assert.Equal(HttpStatusCode.Created, rtResp.StatusCode);
+        var runtimeId = Guid.Parse(rtBody.GetProperty("id").GetString()!);
+        await SetRuntimeHealthAsync(server, runtimeId, "unreachable");
+
+        var (_, c1) = await SendAsync(server, HttpMethod.Post, "/api/mg-alerts:create-channel", Json(new
+        {
+            name = "站内通道",
+            channelKind = "in_app",
+            isEnabled = true,
+        }), admin);
+        var c1Id = c1.GetProperty("id").GetString()!;
+
+        var (_, c2) = await SendAsync(server, HttpMethod.Post, "/api/mg-alerts:create-channel", Json(new
+        {
+            name = "值班邮箱",
+            channelKind = "email",
+            target = "oncall@example.com",
+            isEnabled = true,
+        }), admin);
+        var c2Id = c2.GetProperty("id").GetString()!;
+
+        var (_, c3) = await SendAsync(server, HttpMethod.Post, "/api/mg-alerts:create-channel", Json(new
+        {
+            name = "钉钉机器人",
+            channelKind = "webhook",
+            target = "https://ding.internal.example/hooks/dingtalk",
+            defaultTemplate = "{\"msgtype\":\"markdown\",\"markdown\":{\"title\":\"{{ruleName}}\",\"text\":\"### {{ruleName}}\\n运行域: {{runtimeCode}}\"}}",
+            isEnabled = true,
+        }), admin);
+        var c3Id = c3.GetProperty("id").GetString()!;
+
+        var ruleTemplate = "{\"msgtype\":\"text\",\"text\":{\"content\":\"Rule={{ruleName}}\\nRuntime={{runtimeCode}}\\nSeverity={{severity}}\"}}";
+        var (ruleResp, ruleBody) = await SendAsync(server, HttpMethod.Post, "/api/mg-alerts:create-rule", Json(new
+        {
+            runtimeCode = "multi-ch-rt",
+            name = "Runtime \"Critical\" Down",
+            ruleKind = "runtime_unreachable",
+            severity = "critical",
+            windowMinutes = 5,
+            threshold = 1,
+            channelIds = new[] { c1Id, c2Id, c3Id },
+            templateContent = ruleTemplate,
+            isEnabled = true,
+        }), admin);
+        Assert.True(ruleResp.StatusCode == HttpStatusCode.OK, ruleBody.ToString());
+        Assert.Equal(3, ruleBody.GetProperty("channelIds").GetArrayLength());
+        Assert.Equal(ruleTemplate, ruleBody.GetProperty("templateContent").GetString());
+
+        // Rule list must return non-null channelIds and templateContent
+        var (_, rulesList) = await SendAsync(server, HttpMethod.Post, "/api/mg-alerts:rules", Json(new { page = new { index = 1, size = 20 } }), admin);
+        var listedRule = rulesList.GetProperty("items").EnumerateArray().Single();
+        Assert.Equal(3, listedRule.GetProperty("channelIds").GetArrayLength());
+        Assert.Equal(ruleTemplate, listedRule.GetProperty("templateContent").GetString());
+
+        // Trigger evaluation
+        var scopes = server.Services.GetRequiredService<IServiceScopeFactory>();
+        var clock = server.Services.GetRequiredService<TimeProvider>();
+        Assert.True((await MaguireAlertEvaluatorJob.EvaluateAllAsync(scopes, clock, NullLogger.Instance, CancellationToken.None)).IsSuccess);
+
+        var (_, incBody) = await SendAsync(server, HttpMethod.Post, "/api/mg-alerts:incidents", Json(new { page = new { index = 1, size = 20 } }), admin);
+        var incident = incBody.GetProperty("items").EnumerateArray().Single();
+        using (var payloadDoc = JsonDocument.Parse(incident.GetProperty("payloadJson").GetString()!))
+        {
+            var dispatched = payloadDoc.RootElement.GetProperty("dispatchedChannels").EnumerateArray().ToList();
+            Assert.Equal(3, dispatched.Count);
+            Assert.Equal("recorded", dispatched[0].GetProperty("status").GetString());
+            Assert.Equal("skipped_unconfigured", dispatched[1].GetProperty("status").GetString());
+            Assert.Equal("sent", dispatched[2].GetProperty("status").GetString());
+        }
+
+        // Rule template takes precedence over channel default template and escapes quotes in ruleName
+        Assert.True(capturedBodies.TryDequeue(out var postedBody));
+        using (var dingDoc = JsonDocument.Parse(postedBody))
+        {
+            Assert.Equal("text", dingDoc.RootElement.GetProperty("msgtype").GetString());
+            var content = dingDoc.RootElement.GetProperty("text").GetProperty("content").GetString()!;
+            Assert.Contains("Rule=Runtime \"Critical\" Down", content, StringComparison.Ordinal);
+            Assert.Contains("Runtime=multi-ch-rt", content, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void TemplateEngine_RenderTemplate_AndJsonAwareCardEscaping()
+    {
+        var vars = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["runtimeCode"] = "prod-01",
+            ["ruleName"] = "失败率 \"飙升\"\n请立即排查",
+            ["severity"] = "critical",
+            ["summaryText"] = "第一行\n第二行 \"引号\" \\反斜杠",
+            ["failureRatePercent"] = "42.5",
+        };
+
+        // Plain text ignores inner whitespace and preserves unknown placeholders
+        var plain = MaguireAlertEvaluatorJob.RenderTemplate(
+            "[{{ severity }}] {{  runtimeCode  }} rate={{failureRatePercent}}% {{unknownVar}}",
+            vars);
+        Assert.Equal("[critical] prod-01 rate=42.5% {{unknownVar}}", plain);
+
+        // Plain text starting with '[' keeps literal newlines without JSON escaping
+        var bracketText = MaguireAlertEvaluatorJob.RenderJsonAwareTemplate(
+            "[{{severity}}] {{runtimeCode}}\n{{summaryText}}",
+            vars);
+        Assert.Contains("\n第一行\n第二行", bracketText, StringComparison.Ordinal);
+
+        // Feishu interactive card JSON template safely escapes quotes, backslashes, and newlines
+        var feishuTemplate = """
+            {"msg_type":"interactive","card":{"header":{"title":{"tag":"plain_text","content":"{{ ruleName }}"}},"elements":[{"tag":"markdown","content":"{{summaryText}}"}]}}
+            """;
+        var feishuRendered = MaguireAlertEvaluatorJob.RenderJsonAwareTemplate(feishuTemplate, vars);
+        using (var doc = JsonDocument.Parse(feishuRendered))
+        {
+            Assert.Equal("失败率 \"飙升\"\n请立即排查", doc.RootElement.GetProperty("card").GetProperty("header").GetProperty("title").GetProperty("content").GetString());
+            Assert.Equal("第一行\n第二行 \"引号\" \\反斜杠", doc.RootElement.GetProperty("card").GetProperty("elements")[0].GetProperty("content").GetString());
+        }
+
+        // DingTalk markdown JSON template stays valid JSON with readable Chinese characters
+        var dingTemplate = """
+            {"msgtype":"markdown","markdown":{"title":"{{runtimeCode}} 告警","text":"### {{ruleName}}\n\n> {{summaryText}}"}}
+            """;
+        var dingRendered = MaguireAlertEvaluatorJob.RenderJsonAwareTemplate(dingTemplate, vars);
+        Assert.Contains("告警", dingRendered, StringComparison.Ordinal);
+        using (var doc = JsonDocument.Parse(dingRendered))
+        {
+            Assert.Equal("markdown", doc.RootElement.GetProperty("msgtype").GetString());
+            Assert.Contains("失败率 \"飙升\"\n请立即排查", doc.RootElement.GetProperty("markdown").GetProperty("text").GetString(), StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task ClusterRebalance_AndRunRoutingPolicy_ValidateAndForwardToRuntime()
+    {
+        var captured = new ConcurrentQueue<(HttpMethod Method, string Path, string Body)>();
+        var stub = new StubRuntimeHandler(async (req, body) =>
+        {
+            captured.Enqueue((req.Method, req.RequestUri!.AbsolutePath, body));
+            await Task.CompletedTask;
+
+            if (req.Method == HttpMethod.Post && req.RequestUri.AbsolutePath == "/v1/runs")
+            {
+                return (HttpStatusCode.Accepted, Json(new { runId = "1001", state = "Queued" }));
+            }
+
+            if (req.Method == HttpMethod.Patch && req.RequestUri.AbsolutePath == "/v1/runs/1001/routing")
+            {
+                using var bodyDoc = JsonDocument.Parse(body);
+                return (HttpStatusCode.OK, Json(new
+                {
+                    runId = "1001",
+                    routingPolicy = bodyDoc.RootElement.Clone(),
+                    reassignedTaskCount = 4,
+                    eligiblePartitions = _eligiblePartitions,
+                }));
+            }
+
+            if (req.Method == HttpMethod.Post && req.RequestUri.AbsolutePath == "/v1/cluster/rebalance")
+            {
+                return (HttpStatusCode.OK, Json(new
+                {
+                    rebalancedCount = 6,
+                    activeWorkerCount = 3,
+                    partitionCount = 12,
+                    partitions = new[]
+                    {
+                        new { partitionId = 0, ownerWorkerId = "w-1", ownerEpoch = 2, phase = "Owned" },
+                    },
+                }));
+            }
+
+            return (HttpStatusCode.NotFound, Json(new { error = "not_found" }));
+        });
+
+        await using var server = await StartAsync(configure: builder =>
+        {
+            builder.Services.AddHttpClient(MaguireRuntimeGateway.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => stub);
+        });
+        var admin = TestTokens.Issue("root", null, Admin);
+
+        var (rtResp, _) = await SendAsync(server, HttpMethod.Post, "/api/mg-runtimes", Json(new
+        {
+            runtimeCode = "dist-rt",
+            name = "Distributed Runtime",
+            baseUrl = "https://dist-rt.example:5080",
+            authKind = "none",
+            isEnabled = true,
+        }), admin);
+        Assert.Equal(HttpStatusCode.Created, rtResp.StatusCode);
+
+        // 1. mg-runs.create preserves routingPolicy verbatim
+        var (createResp, createBody) = await SendAsync(server, HttpMethod.Post, "/api/mg-runs", Json(new
+        {
+            runtimeCode = "dist-rt",
+            payloadJson = Json(new
+            {
+                spiderId = "demo.spider",
+                routingPolicy = new
+                {
+                    strategy = "Zone",
+                    targetZones = _routingCreateZones,
+                },
+            }),
+        }), admin);
+        Assert.True(createResp.StatusCode == HttpStatusCode.Created, createBody.ToString());
+        Assert.True(captured.TryDequeue(out var createCall));
+        Assert.Equal(HttpMethod.Post, createCall.Method);
+        Assert.Equal("/v1/runs", createCall.Path);
+        using (var createDoc = JsonDocument.Parse(createCall.Body))
+        {
+            var policy = createDoc.RootElement.GetProperty("routingPolicy");
+            Assert.Equal("Zone", policy.GetProperty("strategy").GetString());
+            Assert.Equal(_routingCreateZones, policy.GetProperty("targetZones").EnumerateArray().Select(static x => x.GetString()!).ToArray());
+        }
+
+        // 2. mg-runs.update-routing rejects invalid strategies and missing target lists
+        var (badStrategy, _) = await SendAsync(server, HttpMethod.Post, "/api/mg-runs:update-routing", Json(new
+        {
+            runtimeCode = "dist-rt",
+            runId = "1001",
+            strategy = "Random",
+        }), admin);
+        Assert.Equal(HttpStatusCode.BadRequest, badStrategy.StatusCode);
+
+        var (missingZones, _) = await SendAsync(server, HttpMethod.Post, "/api/mg-runs:update-routing", Json(new
+        {
+            runtimeCode = "dist-rt",
+            runId = "1001",
+            strategy = "Zone",
+            targetZones = _routingBlankZone,
+        }), admin);
+        Assert.Equal(HttpStatusCode.BadRequest, missingZones.StatusCode);
+
+        var (missingWorkers, _) = await SendAsync(server, HttpMethod.Post, "/api/mg-runs:update-routing", Json(new
+        {
+            runtimeCode = "dist-rt",
+            runId = "1001",
+            strategy = "PinnedWorkers",
+            targetWorkerIds = Array.Empty<string>(),
+        }), admin);
+        Assert.Equal(HttpStatusCode.BadRequest, missingWorkers.StatusCode);
+
+        // 3. mg-runs.update-routing normalizes Zone strategy and forwards PATCH
+        var (zoneResp, zoneBody) = await SendAsync(server, HttpMethod.Post, "/api/mg-runs:update-routing", Json(new
+        {
+            runtimeCode = "dist-rt",
+            runId = "1001",
+            strategy = "zone",
+            targetZones = _routingDirtyZones,
+        }), admin);
+        Assert.True(zoneResp.StatusCode == HttpStatusCode.OK, zoneBody.ToString());
+        Assert.Equal("update-routing", zoneBody.GetProperty("action").GetString());
+        Assert.Equal(4, zoneBody.GetProperty("data").GetProperty("reassignedTaskCount").GetInt32());
+        Assert.Equal(3, zoneBody.GetProperty("data").GetProperty("eligiblePartitions").GetArrayLength());
+        Assert.True(captured.TryDequeue(out var zoneCall));
+        Assert.Equal(HttpMethod.Patch, zoneCall.Method);
+        Assert.Equal("/v1/runs/1001/routing", zoneCall.Path);
+        using (var zoneDoc = JsonDocument.Parse(zoneCall.Body))
+        {
+            Assert.Equal("Zone", zoneDoc.RootElement.GetProperty("strategy").GetString());
+            Assert.Equal(_routingExpectedZones, zoneDoc.RootElement.GetProperty("targetZones").EnumerateArray().Select(static x => x.GetString()!).ToArray());
+        }
+
+        // 4. mg-runs.update-routing forwards PinnedWorkers and AutoBalanced
+        var (pinnedResp, pinnedBody) = await SendAsync(server, HttpMethod.Post, "/api/mg-runs:update-routing", Json(new
+        {
+            runtimeCode = "dist-rt",
+            runId = "1001",
+            strategy = "pinnedworkers",
+            targetWorkerIds = _routingDirtyWorkers,
+        }), admin);
+        Assert.True(pinnedResp.StatusCode == HttpStatusCode.OK, pinnedBody.ToString());
+        Assert.True(captured.TryDequeue(out var pinnedCall));
+        using (var pinnedDoc = JsonDocument.Parse(pinnedCall.Body))
+        {
+            Assert.Equal("PinnedWorkers", pinnedDoc.RootElement.GetProperty("strategy").GetString());
+            Assert.Equal(_routingExpectedWorkers, pinnedDoc.RootElement.GetProperty("targetWorkerIds").EnumerateArray().Select(static x => x.GetString()!).ToArray());
+        }
+
+        var (autoResp, autoBody) = await SendAsync(server, HttpMethod.Post, "/api/mg-runs:update-routing", Json(new
+        {
+            runtimeCode = "dist-rt",
+            runId = "1001",
+            strategy = "autobalanced",
+        }), admin);
+        Assert.True(autoResp.StatusCode == HttpStatusCode.OK, autoBody.ToString());
+        Assert.True(captured.TryDequeue(out var autoCall));
+        using (var autoDoc = JsonDocument.Parse(autoCall.Body))
+        {
+            Assert.Equal("AutoBalanced", autoDoc.RootElement.GetProperty("strategy").GetString());
+            Assert.False(autoDoc.RootElement.TryGetProperty("targetZones", out _));
+            Assert.False(autoDoc.RootElement.TryGetProperty("targetWorkerIds", out _));
+        }
+
+        // 5. mg-cluster.rebalance forwards POST /v1/cluster/rebalance
+        var (badRebalance, _) = await SendAsync(server, HttpMethod.Post, "/api/mg-cluster:rebalance", Json(new { }), admin);
+        Assert.Equal(HttpStatusCode.BadRequest, badRebalance.StatusCode);
+
+        var (rebalanceResp, rebalanceBody) = await SendAsync(server, HttpMethod.Post, "/api/mg-cluster:rebalance", Json(new
+        {
+            runtimeCode = "dist-rt",
+        }), admin);
+        Assert.True(rebalanceResp.StatusCode == HttpStatusCode.OK, rebalanceBody.ToString());
+        Assert.Equal("dist-rt", rebalanceBody.GetProperty("runtimeCode").GetString());
+        Assert.Equal(200, rebalanceBody.GetProperty("httpStatus").GetInt32());
+        Assert.Equal(6, rebalanceBody.GetProperty("data").GetProperty("rebalancedCount").GetInt32());
+        Assert.Equal(3, rebalanceBody.GetProperty("data").GetProperty("activeWorkerCount").GetInt32());
+        Assert.True(captured.TryDequeue(out var rebalanceCall));
+        Assert.Equal(HttpMethod.Post, rebalanceCall.Method);
+        Assert.Equal("/v1/cluster/rebalance", rebalanceCall.Path);
+        Assert.Equal("{}", rebalanceCall.Body);
+    }
+
     private static async Task SetRuntimeHealthAsync(BasicAppTestServer server, Guid runtimeId, string state)
     {
         await using var scope = server.Services.CreateAsyncScope();
@@ -1161,6 +2277,15 @@ public sealed class MaguireTests : IDisposable
             {
                 Content = new StringContent(json, Encoding.UTF8, "application/json"),
             };
+        }
+    }
+
+    private sealed class StubRawRuntimeHandler(Func<HttpRequestMessage, string, Task<HttpResponseMessage>> handler) : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var body = request.Content is null ? string.Empty : await request.Content.ReadAsStringAsync(cancellationToken);
+            return await handler(request, body);
         }
     }
 }

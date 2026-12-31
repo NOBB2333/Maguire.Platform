@@ -82,7 +82,26 @@ describe('maguire dataset-first results view', () => {
           spiderId: 'gaokao.spider',
           packageId: 'maguire.gaokao.schools',
           displayName: '院校详情',
-          columns: ['school_id', 'name', 'province_name'],
+          description: '全国普通高校基础档案与办学层次标签',
+          columns: [
+            'school_id',
+            'name',
+            'province_name',
+            'f985',
+          ],
+          columnMetadata: [
+            {
+              name: 'f985',
+              sourceName: 'f985',
+              dataType: 'text',
+              label: '是否985',
+              description: '是否为 985 工程高校',
+              valueMap: {
+                1: '是',
+                2: '否',
+              },
+            },
+          ],
           rowCount: 2,
           totalSizeBytes: 49_152,
           tableSizeBytes: 16_384,
@@ -124,7 +143,25 @@ describe('maguire dataset-first results view', () => {
       spiderId: 'gaokao.spider',
       coverage: 'complete',
       sampledAtUtc: '2026-12-30T00:00:00Z',
-      columns: ['school_id', 'name', 'province_name'],
+      columns: [
+        'school_id',
+        'name',
+        'province_name',
+        'f985',
+      ],
+      columnMetadata: [
+        {
+          name: 'f985',
+          sourceName: 'f985',
+          dataType: 'text',
+          label: '是否985',
+          description: '是否为 985 工程高校',
+          valueMap: {
+            1: '是',
+            2: '否',
+          },
+        },
+      ],
       totalCount: 2,
       items: [
         {
@@ -139,8 +176,9 @@ describe('maguire dataset-first results view', () => {
             school_id: '10001',
             name: '清华大学',
             province_name: '北京',
+            f985: '1',
           },
-          rawPayloadJson: '{"school_id":"10001","name":"清华大学"}',
+          rawPayloadJson: '{"school_id":"10001","name":"清华大学","f985":"1"}',
         },
       ],
       errorMessage: null,
@@ -188,17 +226,45 @@ describe('maguire dataset-first results view', () => {
     expect(wrapper.find('.mg-dataset-combobox').exists()).toBe(false)
     expect(wrapper.find('.mg-kpi-grid').exists()).toBe(false)
 
-    // 验证右侧动态字段与表格数据
+    // 验证右侧动态字段与表格数据（含数据集描述、中文列头与 valueMap 映射）
     expect(wrapper.text()).toContain('datasets.tbl_gaokao_school_detail')
+    expect(wrapper.text()).toContain('全国普通高校基础档案与办学层次标签')
+    expect(wrapper.text()).toContain('是否985')
+    expect(wrapper.text()).toContain('1 · 是')
     expect(wrapper.text()).toContain('清华大学')
     expect(wrapper.text()).toContain('北京')
+
+    // 验证列选择器在 <= 8 列时也可用，并支持搜索与「全选」
+    const pickerToggle = wrapper.find('.mg-col-picker-toggle')
+    expect(pickerToggle.exists()).toBe(true)
+    expect(pickerToggle.text()).toContain('4/4')
+    await pickerToggle.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.mg-col-picker').exists()).toBe(true)
+    expect(wrapper.find('.mg-col-picker').text()).toContain('是否985')
+    expect(wrapper.find('.mg-col-picker').text()).toContain('(f985)')
+
+    const colSearch = wrapper.find('.mg-col-picker__search input')
+    await colSearch.setValue('985')
+    await flushPromises()
+    expect(wrapper.findAll('.mg-col-picker__grid [data-scope="checkbox"][data-part="root"], .mg-col-picker__grid label').length).toBeGreaterThanOrEqual(1)
+
+    // 验证切换中文语义映射开关后回显原始值
+    const semanticCheckbox = wrapper.find('.mg-semantic-switch input[type="checkbox"]')
+    if (semanticCheckbox.exists()) {
+      await semanticCheckbox.setValue(false)
+      await flushPromises()
+      expect(wrapper.text()).not.toContain('1 · 是')
+    }
 
     // 验证爬虫/包筛选同步过滤目录并限定数据字典导出范围
     const scopeSelect = wrapper.find('.mg-results-catalog__filter').findComponent(XSelect)
     scopeSelect.vm.$emit('update:value', 'pkg:maguire.samples.fx-rates')
     await flushPromises()
     expect(wrapper.findAll('[role="option"]')).toHaveLength(1)
-    expect(wrapper.findAll('[role="option"]')[0]!.text()).toContain('datasets.tbl_fx_batch')
+    expect(wrapper.findAll('[role="option"]')[0]!.text()).toContain('tbl_fx_batch')
+    expect(wrapper.findAll('[role="option"]')[0]!.text()).not.toContain('datasets.tbl_fx_batch')
+    expect(wrapper.findAll('[role="option"]')[0]!.find('.mg-catalog-item__table').attributes('title')).toBe('datasets.tbl_fx_batch')
 
     const dictMenu = wrapper.findComponent(XhMenuRoot)
     const createObjectUrl = vi.fn(() => 'blob:dict')
@@ -221,6 +287,8 @@ describe('maguire dataset-first results view', () => {
     await flushPromises()
     const filtered = wrapper.findAll('[role="option"]')
     expect(filtered).toHaveLength(1)
-    expect(filtered[0]!.text()).toContain('datasets.tbl_fx_batch')
+    expect(filtered[0]!.text()).toContain('tbl_fx_batch')
+    expect(filtered[0]!.text()).not.toContain('datasets.tbl_fx_batch')
+    expect(filtered[0]!.find('.mg-catalog-item__table').attributes('title')).toBe('datasets.tbl_fx_batch')
   })
 })

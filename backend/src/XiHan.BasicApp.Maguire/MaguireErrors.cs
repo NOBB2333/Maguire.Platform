@@ -62,6 +62,11 @@ public static class MaguireErrors
     public const string CallLogNotFound = "MAGUIRE_NOTFOUND_010";
 
     /// <summary>
+    /// 通知发送通道不存在
+    /// </summary>
+    public const string NotificationChannelNotFound = "MAGUIRE_NOTFOUND_011";
+
+    /// <summary>
     /// 运行时编码已存在
     /// </summary>
     public const string RuntimeCodeTaken = "MAGUIRE_CONFLICT_001";
@@ -105,6 +110,11 @@ public static class MaguireErrors
     /// 告警事件状态不允许当前流转
     /// </summary>
     public const string AlertIncidentStateInvalid = "MAGUIRE_CONFLICT_009";
+
+    /// <summary>
+    /// 通知发送通道名称已存在
+    /// </summary>
+    public const string NotificationChannelNameTaken = "MAGUIRE_CONFLICT_010";
 
     /// <summary>
     /// 运行时地址不合法或被安全策略拒绝

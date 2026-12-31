@@ -1,0 +1,155 @@
+{
+  "schemaVersion": 1,
+  "packageId": "maguire.samples.global-pulse",
+  "datasets": {
+    "Maguire.Spiders.GlobalPulse.GlobalPulseCityDto": {
+      "displayName": "全球城市实时气象明细",
+      "description": "全球 24 个主要城市的实时气温、相对湿度、风速、WMO 天气现象代码及当日最低/最高温预报记录，适合在结果页按大区与气象状态实时查看。",
+      "fields": {
+        "city_code": {
+          "label": "城市编码",
+          "description": "内置 24 城标准英文标识（如 Beijing、Tokyo、London、NewYork）。"
+        },
+        "city_name_zh": {
+          "label": "城市中文名",
+          "description": "城市对应的简体中文名称（如 北京、东京、伦敦、纽约）。"
+        },
+        "region": {
+          "label": "所属大区",
+          "description": "城市所属地理大区代码，用于分组统计与展示。",
+          "valueMap": {
+            "CN": "中国内地",
+            "APAC": "亚太地区",
+            "EU": "欧洲",
+            "NA": "北美"
+          }
+        },
+        "latitude": {
+          "label": "纬度",
+          "description": "气象接口返回的观测点纬度（十进制度，北正南负）。"
+        },
+        "longitude": {
+          "label": "经度",
+          "description": "气象接口返回的观测点经度（十进制度，东正西负）。"
+        },
+        "time_zone": {
+          "label": "时区",
+          "description": "城市所属 IANA 时区标识（如 Asia/Shanghai、Europe/London）。"
+        },
+        "temperature_c": {
+          "label": "当前气温（°C）",
+          "description": "距地面 2 米处实时空气温度（temperature_2m），单位摄氏度。"
+        },
+        "humidity_percent": {
+          "label": "相对湿度（%）",
+          "description": "距地面 2 米处相对湿度（relative_humidity_2m），范围 0–100%。"
+        },
+        "wind_speed_kmh": {
+          "label": "风速（km/h）",
+          "description": "距地面 10 米处实时风速（wind_speed_10m），单位公里/小时。"
+        },
+        "weather_code": {
+          "label": "WMO 天气现象代码",
+          "description": "世界气象组织（WMO 4677）标准天气现象数字编码。",
+          "valueMap": {
+            "-1": "未知",
+            "0": "晴朗",
+            "1": "大部晴朗",
+            "2": "多云",
+            "3": "阴天",
+            "45": "雾",
+            "48": "冻雾",
+            "51": "小毛毛雨",
+            "53": "中毛毛雨",
+            "55": "大毛毛雨",
+            "56": "小冻毛毛雨",
+            "57": "大冻毛毛雨",
+            "61": "小雨",
+            "63": "中雨",
+            "65": "大雨",
+            "66": "小冻雨",
+            "67": "大冻雨",
+            "71": "小雪",
+            "73": "中雪",
+            "75": "大雪",
+            "77": "米雪/雪粒",
+            "80": "小阵雨",
+            "81": "中阵雨",
+            "82": "强阵雨",
+            "85": "小阵雪",
+            "86": "强阵雪",
+            "95": "雷暴",
+            "96": "雷暴伴小冰雹",
+            "99": "雷暴伴大冰雹"
+          }
+        },
+        "today_min_c": {
+          "label": "当日最低温（°C）",
+          "description": "气象接口返回的当日预报最低气温。"
+        },
+        "today_max_c": {
+          "label": "当日最高温（°C）",
+          "description": "气象接口返回的当日预报最高气温。"
+        },
+        "forecast_days": {
+          "label": "预报天数",
+          "description": "本次采集请求的未来预报天数（1–7 天）。"
+        },
+        "step_delay_ms": {
+          "label": "节奏延时（ms）",
+          "description": "该城市子任务实际执行的节奏停留时长（毫秒）。"
+        },
+        "observed_at": {
+          "label": "观测时间",
+          "description": "上游气象接口返回的当地观测时间。"
+        },
+        "f_collected_at_utc": {
+          "label": "采集时间（UTC）",
+          "description": "爬虫生成该条气象记录时的 UTC 时间戳。"
+        },
+        "collected_at_utc": {
+          "label": "入库时间（UTC）",
+          "description": "Maguire 管道记录的 UTC 入库时间。"
+        }
+      }
+    },
+    "Maguire.Spiders.GlobalPulse.GlobalPulseBatchSummaryDto": {
+      "displayName": "全球巡检批次汇总",
+      "description": "每次执行 pulse.tour 向 Frontier 异步扇出多城子任务时写入的批次概要记录。",
+      "fields": {
+        "batch_key": {
+          "label": "批次键",
+          "description": "按 UTC 秒生成的唯一批次标识（yyyyMMddHHmmss）。"
+        },
+        "city_count": {
+          "label": "巡检城市数",
+          "description": "本批次实际派发的城市子任务总数。"
+        },
+        "forecast_days": {
+          "label": "预报天数",
+          "description": "本批次统一请求的未来预报天数（1–7 天）。"
+        },
+        "step_delay_ms": {
+          "label": "单城延时（ms）",
+          "description": "本批次每个子任务的目标节奏延时（毫秒）。"
+        },
+        "estimated_duration_seconds": {
+          "label": "预计单槽耗时（秒）",
+          "description": "按单并发槽位顺序执行估算的总耗时秒数（双 Worker 并发时通常接近减半）。"
+        },
+        "cities": {
+          "label": "目标城市列表",
+          "description": "本批次覆盖的城市英文编码数组。"
+        },
+        "started_at_utc": {
+          "label": "发起时间（UTC）",
+          "description": "批次入口操作开始派发子任务的 UTC 时间戳。"
+        },
+        "collected_at_utc": {
+          "label": "入库时间（UTC）",
+          "description": "Maguire 管道记录的 UTC 入库时间。"
+        }
+      }
+    }
+  }
+}

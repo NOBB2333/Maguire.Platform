@@ -290,7 +290,7 @@ internal static class MgDatasetParser
 
                 var schemaId = MaguireJsonHelpers.ReadString(elem, "schemaId", "id") ?? string.Empty;
                 var tableName = MaguireJsonHelpers.ReadString(elem, "tableName", "table") ?? schemaId;
-                var columns = ReadStringList(elem, "columns");
+                var (columns, columnMetadata) = ReadColumns(elem, "columns");
                 var columnCount = (int)Math.Clamp(MaguireJsonHelpers.ReadInt64(elem, "columnCount") ?? columns.Count, 0, int.MaxValue);
                 items.Add(new MgDatasetSummaryDto(
                     schemaId,
@@ -305,7 +305,9 @@ internal static class MgDatasetParser
                     MaguireJsonHelpers.ReadInt64(elem, "totalSizeBytes") ?? 0,
                     MaguireJsonHelpers.ReadInt64(elem, "tableSizeBytes") ?? 0,
                     MaguireJsonHelpers.ReadInt64(elem, "indexSizeBytes") ?? 0,
-                    columnCount));
+                    columnCount,
+                    MaguireJsonHelpers.ReadString(elem, "description"),
+                    columnMetadata));
             }
         }
 
@@ -350,7 +352,7 @@ internal static class MgDatasetParser
             return new MgDatasetRecordsResponse(resp.RuntimeCode, schemaId, null, null, resp.Coverage, resp.SampledAtUtc, [], 0, [], resp.ErrorMessage);
         }
 
-        var columns = ReadStringList(root, "columns").ToList();
+        var (columns, columnMetadata) = ReadColumns(root, "columns");
         var columnSet = new HashSet<string>(columns, StringComparer.OrdinalIgnoreCase);
         var array = FindArray(root, "items", "records", "rows", "data");
         var items = new List<MgDatasetRecordItem>();
@@ -376,6 +378,7 @@ internal static class MgDatasetParser
                         if (columnSet.Add(prop.Name))
                         {
                             columns.Add(prop.Name);
+                            columnMetadata.Add(new MgDatasetColumnMeta(prop.Name, prop.Name, "TEXT"));
                         }
                     }
                 }
@@ -405,7 +408,10 @@ internal static class MgDatasetParser
             columns,
             total,
             items,
-            resp.ErrorMessage);
+            resp.ErrorMessage,
+            MaguireJsonHelpers.ReadString(root, "displayName", "name"),
+            MaguireJsonHelpers.ReadString(root, "description"),
+            columnMetadata);
     }
 
     /// <summary>
@@ -441,17 +447,18 @@ internal static class MgDatasetParser
     }
 
     /// <summary>
-    /// 读取字符串数组属性
+    /// 读取列名及富化列元数据数组属性
     /// </summary>
     /// <param name="element">源 JSON 对象</param>
     /// <param name="propertyName">属性名</param>
-    /// <returns>字符串列表</returns>
-    private static List<string> ReadStringList(JsonElement element, string propertyName)
+    /// <returns>列名列表与列元数据列表</returns>
+    private static (List<string> Names, List<MgDatasetColumnMeta> Metadata) ReadColumns(JsonElement element, string propertyName)
     {
-        var result = new List<string>();
+        var names = new List<string>();
+        var metadata = new List<MgDatasetColumnMeta>();
         if (element.ValueKind != JsonValueKind.Object)
         {
-            return result;
+            return (names, metadata);
         }
 
         foreach (var prop in element.EnumerateObject())
@@ -465,19 +472,52 @@ internal static class MgDatasetParser
             {
                 if (item.ValueKind == JsonValueKind.String && item.GetString() is { Length: > 0 } str)
                 {
-                    result.Add(str);
+                    names.Add(str);
+                    metadata.Add(new MgDatasetColumnMeta(str, str, "TEXT"));
                 }
                 else if (item.ValueKind == JsonValueKind.Object
                     && MaguireJsonHelpers.ReadString(item, "name", "sourceName") is { Length: > 0 } colName)
                 {
-                    result.Add(colName);
+                    names.Add(colName);
+                    var sourceName = MaguireJsonHelpers.ReadString(item, "sourceName", "name") ?? colName;
+                    var dataType = MaguireJsonHelpers.ReadString(item, "dataType", "type") ?? "TEXT";
+                    var label = MaguireJsonHelpers.ReadString(item, "label");
+                    var description = MaguireJsonHelpers.ReadString(item, "description");
+                    var valueMap = ReadStringDictionary(item, "valueMap");
+                    metadata.Add(new MgDatasetColumnMeta(colName, sourceName, dataType, label, description, valueMap));
                 }
             }
 
             break;
         }
 
-        return result;
+        return (names, metadata);
+    }
+
+    /// <summary>
+    /// 读取字符串键值字典属性（如码值映射 valueMap）
+    /// </summary>
+    /// <param name="element">源 JSON 对象</param>
+    /// <param name="propertyName">属性名</param>
+    /// <returns>非空字典或空</returns>
+    private static Dictionary<string, string>? ReadStringDictionary(JsonElement element, string propertyName)
+    {
+        if (MaguireJsonHelpers.ReadObject(element, propertyName) is not { } obj)
+        {
+            return null;
+        }
+
+        var map = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var prop in obj.EnumerateObject())
+        {
+            var value = FormatJsonValue(prop.Value);
+            if (value is not null)
+            {
+                map[prop.Name] = value;
+            }
+        }
+
+        return map.Count == 0 ? null : map;
     }
 
     /// <summary>

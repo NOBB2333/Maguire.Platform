@@ -331,11 +331,16 @@ export const routes = {
   'message-templates.list': { method: 'POST', template: '/api/message-templates:list', path: [], query: [], success: 200 },
   'message-templates.update': { method: 'PUT', template: '/api/message-templates/{id}', path: ['id'], query: [], success: 200 },
   'mg-alerts.ack': { method: 'POST', template: '/api/mg-alerts:ack', path: [], query: [], success: 200 },
+  'mg-alerts.channels': { method: 'POST', template: '/api/mg-alerts:channels', path: [], query: [], success: 200 },
+  'mg-alerts.create-channel': { method: 'POST', template: '/api/mg-alerts:create-channel', path: [], query: [], success: 200 },
   'mg-alerts.create-rule': { method: 'POST', template: '/api/mg-alerts:create-rule', path: [], query: [], success: 200 },
+  'mg-alerts.delete-channel': { method: 'POST', template: '/api/mg-alerts/{id}:delete-channel', path: ['id'], query: [], success: 200 },
   'mg-alerts.delete-rule': { method: 'POST', template: '/api/mg-alerts/{id}:delete-rule', path: ['id'], query: [], success: 200 },
   'mg-alerts.incidents': { method: 'POST', template: '/api/mg-alerts:incidents', path: [], query: [], success: 200 },
   'mg-alerts.resolve': { method: 'POST', template: '/api/mg-alerts:resolve', path: [], query: [], success: 200 },
   'mg-alerts.rules': { method: 'POST', template: '/api/mg-alerts:rules', path: [], query: [], success: 200 },
+  'mg-alerts.test-channel': { method: 'POST', template: '/api/mg-alerts/{id}:test-channel', path: ['id'], query: [], success: 200 },
+  'mg-alerts.update-channel': { method: 'POST', template: '/api/mg-alerts/{id}:update-channel', path: ['id'], query: [], success: 200 },
   'mg-alerts.update-rule': { method: 'POST', template: '/api/mg-alerts/{id}:update-rule', path: ['id'], query: [], success: 200 },
   'mg-calls.jobs': { method: 'POST', template: '/api/mg-calls:jobs', path: [], query: [], success: 200 },
   'mg-calls.list': { method: 'POST', template: '/api/mg-calls:list', path: [], query: [], success: 200 },
@@ -357,6 +362,7 @@ export const routes = {
   'mg-cluster.drain': { method: 'POST', template: '/api/mg-cluster:drain', path: [], query: [], success: 200 },
   'mg-cluster.drain-preview': { method: 'POST', template: '/api/mg-cluster:drain-preview', path: [], query: [], success: 200 },
   'mg-cluster.partitions': { method: 'GET', template: '/api/mg-cluster:partitions', path: [], query: ['runtimeCode'], success: 200 },
+  'mg-cluster.rebalance': { method: 'POST', template: '/api/mg-cluster:rebalance', path: [], query: [], success: 200 },
   'mg-cluster.topology': { method: 'GET', template: '/api/mg-cluster:topology', path: [], query: ['runtimeCode'], success: 200 },
   'mg-cluster.workers': { method: 'GET', template: '/api/mg-cluster:workers', path: [], query: ['runtimeCode', 'workerId'], success: 200 },
   'mg-dashboard.coverage': { method: 'GET', template: '/api/mg-dashboard:coverage', path: [], query: ['runtimeCode', 'targetTenantId'], success: 200 },
@@ -377,6 +383,8 @@ export const routes = {
   'mg-failures.list': { method: 'GET', template: '/api/mg-failures', path: [], query: ['runtimeCode', 'runId', 'errorCategory', 'cursor', 'limit', 'targetTenantId', 'mode', 'spiderId', 'businessKey', 'eventKind'], success: 200 },
   'mg-failures.preview-replay': { method: 'POST', template: '/api/mg-failures:preview-replay', path: [], query: [], success: 200 },
   'mg-packages.activate': { method: 'POST', template: '/api/mg-packages/{id}:activate', path: ['id'], query: [], success: 200 },
+  'mg-packages.doc-file': { method: 'GET', template: '/api/mg-packages:doc-file', path: [], query: ['packageId', 'version', 'path', 'runtimeCode', 'targetTenantId'], success: 200 },
+  'mg-packages.docs': { method: 'GET', template: '/api/mg-packages:docs', path: [], query: ['packageId', 'version', 'runtimeCode', 'targetTenantId', 'path'], success: 200 },
   'mg-packages.drain': { method: 'POST', template: '/api/mg-packages/{id}:drain', path: ['id'], query: [], success: 200 },
   'mg-packages.list': { method: 'POST', template: '/api/mg-packages:list', path: [], query: [], success: 200 },
   'mg-packages.matrix': { method: 'GET', template: '/api/mg-packages:matrix', path: [], query: ['runtimeCode'], success: 200 },
@@ -406,6 +414,8 @@ export const routes = {
   'mg-runs.pause': { method: 'POST', template: '/api/mg-runs:pause', path: [], query: [], success: 200 },
   'mg-runs.rerun': { method: 'POST', template: '/api/mg-runs:rerun', path: [], query: [], success: 200 },
   'mg-runs.resume': { method: 'POST', template: '/api/mg-runs:resume', path: [], query: [], success: 200 },
+  'mg-runs.tasks': { method: 'GET', template: '/api/mg-runs:tasks', path: [], query: ['runId', 'runtimeCode', 'targetTenantId', 'state', 'businessKey', 'cursor', 'limit'], success: 200 },
+  'mg-runs.update-routing': { method: 'POST', template: '/api/mg-runs:update-routing', path: [], query: [], success: 200 },
   'mg-runs.wait-age': { method: 'GET', template: '/api/mg-runs:wait-age', path: [], query: ['runId', 'runtimeCode', 'targetTenantId'], success: 200 },
   'mg-runtimes.create': { method: 'POST', template: '/api/mg-runtimes', path: [], query: [], success: 201 },
   'mg-runtimes.delete': { method: 'DELETE', template: '/api/mg-runtimes/{id}', path: ['id'], query: [], success: 200 },
@@ -1307,11 +1317,16 @@ export const messageTemplates = {
 /** 资源 `mg-alerts` 的操作 */
 export const mgAlerts = {
   ack: (request: RequestOf<'mg-alerts.ack'>, options?: CallOptions) => invoke<RequestOf<'mg-alerts.ack'>, ResponseOf<'mg-alerts.ack'>>('mg-alerts.ack', routes['mg-alerts.ack'], request, options),
+  channels: (request: RequestOf<'mg-alerts.channels'>, options?: CallOptions) => invoke<RequestOf<'mg-alerts.channels'>, ResponseOf<'mg-alerts.channels'>>('mg-alerts.channels', routes['mg-alerts.channels'], request, options),
+  createChannel: (request: RequestOf<'mg-alerts.create-channel'>, options?: CallOptions) => invoke<RequestOf<'mg-alerts.create-channel'>, ResponseOf<'mg-alerts.create-channel'>>('mg-alerts.create-channel', routes['mg-alerts.create-channel'], request, options),
   createRule: (request: RequestOf<'mg-alerts.create-rule'>, options?: CallOptions) => invoke<RequestOf<'mg-alerts.create-rule'>, ResponseOf<'mg-alerts.create-rule'>>('mg-alerts.create-rule', routes['mg-alerts.create-rule'], request, options),
+  deleteChannel: (request: RequestOf<'mg-alerts.delete-channel'>, options?: CallOptions) => invoke<RequestOf<'mg-alerts.delete-channel'>, ResponseOf<'mg-alerts.delete-channel'>>('mg-alerts.delete-channel', routes['mg-alerts.delete-channel'], request, options),
   deleteRule: (request: RequestOf<'mg-alerts.delete-rule'>, options?: CallOptions) => invoke<RequestOf<'mg-alerts.delete-rule'>, ResponseOf<'mg-alerts.delete-rule'>>('mg-alerts.delete-rule', routes['mg-alerts.delete-rule'], request, options),
   incidents: (request: RequestOf<'mg-alerts.incidents'>, options?: CallOptions) => invoke<RequestOf<'mg-alerts.incidents'>, ResponseOf<'mg-alerts.incidents'>>('mg-alerts.incidents', routes['mg-alerts.incidents'], request, options),
   resolve: (request: RequestOf<'mg-alerts.resolve'>, options?: CallOptions) => invoke<RequestOf<'mg-alerts.resolve'>, ResponseOf<'mg-alerts.resolve'>>('mg-alerts.resolve', routes['mg-alerts.resolve'], request, options),
   rules: (request: RequestOf<'mg-alerts.rules'>, options?: CallOptions) => invoke<RequestOf<'mg-alerts.rules'>, ResponseOf<'mg-alerts.rules'>>('mg-alerts.rules', routes['mg-alerts.rules'], request, options),
+  testChannel: (request: RequestOf<'mg-alerts.test-channel'>, options?: CallOptions) => invoke<RequestOf<'mg-alerts.test-channel'>, ResponseOf<'mg-alerts.test-channel'>>('mg-alerts.test-channel', routes['mg-alerts.test-channel'], request, options),
+  updateChannel: (request: RequestOf<'mg-alerts.update-channel'>, options?: CallOptions) => invoke<RequestOf<'mg-alerts.update-channel'>, ResponseOf<'mg-alerts.update-channel'>>('mg-alerts.update-channel', routes['mg-alerts.update-channel'], request, options),
   updateRule: (request: RequestOf<'mg-alerts.update-rule'>, options?: CallOptions) => invoke<RequestOf<'mg-alerts.update-rule'>, ResponseOf<'mg-alerts.update-rule'>>('mg-alerts.update-rule', routes['mg-alerts.update-rule'], request, options),
 }
 
@@ -1345,6 +1360,7 @@ export const mgCluster = {
   drain: (request: RequestOf<'mg-cluster.drain'>, options?: CallOptions) => invoke<RequestOf<'mg-cluster.drain'>, ResponseOf<'mg-cluster.drain'>>('mg-cluster.drain', routes['mg-cluster.drain'], request, options),
   drainPreview: (request: RequestOf<'mg-cluster.drain-preview'>, options?: CallOptions) => invoke<RequestOf<'mg-cluster.drain-preview'>, ResponseOf<'mg-cluster.drain-preview'>>('mg-cluster.drain-preview', routes['mg-cluster.drain-preview'], request, options),
   partitions: (request: RequestOf<'mg-cluster.partitions'>, options?: CallOptions) => invoke<RequestOf<'mg-cluster.partitions'>, ResponseOf<'mg-cluster.partitions'>>('mg-cluster.partitions', routes['mg-cluster.partitions'], request, options),
+  rebalance: (request: RequestOf<'mg-cluster.rebalance'>, options?: CallOptions) => invoke<RequestOf<'mg-cluster.rebalance'>, ResponseOf<'mg-cluster.rebalance'>>('mg-cluster.rebalance', routes['mg-cluster.rebalance'], request, options),
   topology: (request: RequestOf<'mg-cluster.topology'>, options?: CallOptions) => invoke<RequestOf<'mg-cluster.topology'>, ResponseOf<'mg-cluster.topology'>>('mg-cluster.topology', routes['mg-cluster.topology'], request, options),
   workers: (request: RequestOf<'mg-cluster.workers'>, options?: CallOptions) => invoke<RequestOf<'mg-cluster.workers'>, ResponseOf<'mg-cluster.workers'>>('mg-cluster.workers', routes['mg-cluster.workers'], request, options),
 }
@@ -1385,6 +1401,8 @@ export const mgFailures = {
 /** 资源 `mg-packages` 的操作 */
 export const mgPackages = {
   activate: (request: RequestOf<'mg-packages.activate'>, options?: CallOptions) => invoke<RequestOf<'mg-packages.activate'>, ResponseOf<'mg-packages.activate'>>('mg-packages.activate', routes['mg-packages.activate'], request, options),
+  docFile: (request: RequestOf<'mg-packages.doc-file'>, options?: CallOptions) => invoke<RequestOf<'mg-packages.doc-file'>, ResponseOf<'mg-packages.doc-file'>>('mg-packages.doc-file', routes['mg-packages.doc-file'], request, options),
+  docs: (request: RequestOf<'mg-packages.docs'>, options?: CallOptions) => invoke<RequestOf<'mg-packages.docs'>, ResponseOf<'mg-packages.docs'>>('mg-packages.docs', routes['mg-packages.docs'], request, options),
   drain: (request: RequestOf<'mg-packages.drain'>, options?: CallOptions) => invoke<RequestOf<'mg-packages.drain'>, ResponseOf<'mg-packages.drain'>>('mg-packages.drain', routes['mg-packages.drain'], request, options),
   list: (request: RequestOf<'mg-packages.list'>, options?: CallOptions) => invoke<RequestOf<'mg-packages.list'>, ResponseOf<'mg-packages.list'>>('mg-packages.list', routes['mg-packages.list'], request, options),
   matrix: (request: RequestOf<'mg-packages.matrix'>, options?: CallOptions) => invoke<RequestOf<'mg-packages.matrix'>, ResponseOf<'mg-packages.matrix'>>('mg-packages.matrix', routes['mg-packages.matrix'], request, options),
@@ -1430,6 +1448,8 @@ export const mgRuns = {
   pause: (request: RequestOf<'mg-runs.pause'>, options?: CallOptions) => invoke<RequestOf<'mg-runs.pause'>, ResponseOf<'mg-runs.pause'>>('mg-runs.pause', routes['mg-runs.pause'], request, options),
   rerun: (request: RequestOf<'mg-runs.rerun'>, options?: CallOptions) => invoke<RequestOf<'mg-runs.rerun'>, ResponseOf<'mg-runs.rerun'>>('mg-runs.rerun', routes['mg-runs.rerun'], request, options),
   resume: (request: RequestOf<'mg-runs.resume'>, options?: CallOptions) => invoke<RequestOf<'mg-runs.resume'>, ResponseOf<'mg-runs.resume'>>('mg-runs.resume', routes['mg-runs.resume'], request, options),
+  tasks: (request: RequestOf<'mg-runs.tasks'>, options?: CallOptions) => invoke<RequestOf<'mg-runs.tasks'>, ResponseOf<'mg-runs.tasks'>>('mg-runs.tasks', routes['mg-runs.tasks'], request, options),
+  updateRouting: (request: RequestOf<'mg-runs.update-routing'>, options?: CallOptions) => invoke<RequestOf<'mg-runs.update-routing'>, ResponseOf<'mg-runs.update-routing'>>('mg-runs.update-routing', routes['mg-runs.update-routing'], request, options),
   waitAge: (request: RequestOf<'mg-runs.wait-age'>, options?: CallOptions) => invoke<RequestOf<'mg-runs.wait-age'>, ResponseOf<'mg-runs.wait-age'>>('mg-runs.wait-age', routes['mg-runs.wait-age'], request, options),
 }
 

@@ -1,0 +1,27 @@
+{
+  "manifestVersion": 1,
+  "packageId": "maguire.samples.global-pulse",
+  "version": "1.0.1",
+  "sdkVersion": "1.1.0",
+  "runtime": "managed",
+  "entryAssembly": "Maguire.Spiders.GlobalPulse.dll",
+  "entryType": "Maguire.Sdk.Generated.GeneratedSpiderPackageRegistration_Maguire_Spiders_GlobalPulse",
+  "spiders": [
+    {
+      "id": "global-pulse",
+      "operations": [
+        "pulse.tour",
+        "pulse.city"
+      ]
+    }
+  ],
+  "capabilities": [
+    "http"
+  ],
+  "configurationSchema": "schemas/config.json",
+  "datasetSchema": "schemas/datasets.json",
+  "documentation": {
+    "root": "docs",
+    "entry": "docs/README.md"
+  }
+}
