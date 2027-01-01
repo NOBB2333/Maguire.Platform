@@ -14,7 +14,7 @@
 | `/api/open/v1/{endpointCode}` | `GET` | 仅 `StoredQuery` | 存量查询便捷入口（非 `StoredQuery` 模式返回 `405`） |
 | `/api/open/v1/jobs/{requestId}` | `GET` | `AsyncJob` | 异步采集作业状态轮询与结果获取（校验归属 `AppId`） |
 
-本地联调示例基址：`http://127.0.0.1:9180`（Vite 代理至 `9780`）或直连 Platform 后端 `http://127.0.0.1:9780`。生产环境请替换为网关 HTTPS 域名。
+本地联调示例基址：`http://127.0.0.1:4200`（Vite 代理至 `5200`）或直连 Platform 后端 `http://127.0.0.1:5200`。生产环境请替换为网关 HTTPS 域名。
 
 ---
 
@@ -49,7 +49,7 @@
 ### 1. `RealtimeInvoke`（实时单次采集，同步 `200 OK`）
 
 ```bash
-curl -sS -X POST "http://127.0.0.1:9180/api/open/v1/market.gold.quote" \
+curl -sS -X POST "http://127.0.0.1:4200/api/open/v1/market.gold.quote" \
   -H "X-Maguire-Api-Key: mgk_xxxxxxxx_yyyyyyyy" \
   -H "Idempotency-Key: order-gold-20261227-001" \
   -H "Content-Type: application/json" \
@@ -79,7 +79,7 @@ curl -sS -X POST "http://127.0.0.1:9180/api/open/v1/market.gold.quote" \
 ### 2. `StoredQuery`（存量结果查询，`GET` / `POST` `200 OK`）
 
 ```bash
-curl -sS -X GET "http://127.0.0.1:9180/api/open/v1/market.fx.rates" \
+curl -sS -X GET "http://127.0.0.1:4200/api/open/v1/market.fx.rates" \
   -H "X-Maguire-Api-Key: mgk_xxxxxxxx_yyyyyyyy"
 ```
 
@@ -105,7 +105,7 @@ curl -sS -X GET "http://127.0.0.1:9180/api/open/v1/market.fx.rates" \
 提交作业：
 
 ```bash
-curl -sS -X POST "http://127.0.0.1:9180/api/open/v1/weather.forecast.cities" \
+curl -sS -X POST "http://127.0.0.1:4200/api/open/v1/weather.forecast.cities" \
   -H "X-Maguire-Api-Key: mgk_xxxxxxxx_yyyyyyyy" \
   -H "Idempotency-Key: job-weather-001" \
   -H "Content-Type: application/json" \
@@ -127,7 +127,7 @@ curl -sS -X POST "http://127.0.0.1:9180/api/open/v1/weather.forecast.cities" \
 轮询作业状态（仅允许创建该作业的 `AppId` 查询，他人查询返回 `404`）：
 
 ```bash
-curl -sS "http://127.0.0.1:9180/api/open/v1/jobs/gw_019..." \
+curl -sS "http://127.0.0.1:4200/api/open/v1/jobs/gw_019..." \
   -H "X-Maguire-Api-Key: mgk_xxxxxxxx_yyyyyyyy"
 ```
 
@@ -171,7 +171,7 @@ curl -sS "http://127.0.0.1:9180/api/open/v1/jobs/gw_019..." \
 import json, urllib.request
 
 req = urllib.request.Request(
-    "http://127.0.0.1:9180/api/open/v1/market.fx.rates",
+    "http://127.0.0.1:4200/api/open/v1/market.fx.rates",
     data=json.dumps({}).encode("utf-8"),
     headers={
         "X-Maguire-Api-Key": "mgk_xxxxxxxx_yyyyyyyy",
@@ -189,7 +189,7 @@ with urllib.request.urlopen(req, timeout=20) as resp:
 ```csharp
 using System.Net.Http.Json;
 
-using var http = new HttpClient { BaseAddress = new Uri("http://127.0.0.1:9180") };
+using var http = new HttpClient { BaseAddress = new Uri("http://127.0.0.1:4200") };
 http.DefaultRequestHeaders.Add("X-Maguire-Api-Key", "mgk_xxxxxxxx_yyyyyyyy");
 http.DefaultRequestHeaders.Add("Idempotency-Key", "cs-fx-001");
 

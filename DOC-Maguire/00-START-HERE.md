@@ -16,13 +16,13 @@ bash Maguire.Platform/samples/start-local-stack.sh
 
 ```text
   你打开浏览器看的地方
-  http://127.0.0.1:9180  （Vite 前端网页）
+  http://127.0.0.1:4200  （Vite 前端网页）
             │
             ▼
-  平台后端 XiHan.BasicApp.Host（HTTP 9780 / gRPC 9781）  ← 管账号、菜单、定时计划、告警、对外 API Key 网关
+  平台后端 XiHan.BasicApp.Host（HTTP 5200 / gRPC 5201）  ← 管账号、菜单、定时计划、告警、对外 API Key 网关
             │
             ▼
-  爬虫引擎 Maguire.Host（HTTP 5080 / gRPC 5081）         ← 真正干活：派发异步任务、限流重试、写数据集与抓包
+  爬虫引擎 Maguire.Host（HTTP 5202 / gRPC 5203）         ← 真正干活：派发异步任务、限流重试、写数据集与抓包
             │
             ▼
   本地中继 demo-relay.py（127.0.0.1:18089）              ← 可选：仅本地开发测试用（绕开 Fake-IP 代理）
@@ -31,13 +31,13 @@ bash Maguire.Platform/samples/start-local-stack.sh
 | 进程 | 端口 | 日志位置 |
 | --- | --- | --- |
 | 本地中继 `demo-relay.py` | `127.0.0.1:18089` | `${TMPDIR:-/tmp}/maguire-local-logs/relay.log` |
-| 爬虫运行时 `Maguire.Host` | HTTP `5080` / gRPC `5081` | `${TMPDIR:-/tmp}/maguire-local-logs/host.log` |
-| 平台后端 `XiHan.BasicApp.Host` | HTTP `9780` / gRPC `9781` | `${TMPDIR:-/tmp}/maguire-local-logs/platform.log` |
-| 前端控制台 Vite | `http://127.0.0.1:9180` | `${TMPDIR:-/tmp}/maguire-local-logs/vite.log` |
+| 爬虫运行时 `Maguire.Host` | HTTP `5202` / gRPC `5203` | `${TMPDIR:-/tmp}/maguire-local-logs/host.log` |
+| 平台后端 `XiHan.BasicApp.Host` | HTTP `5200` / gRPC `5201` | `${TMPDIR:-/tmp}/maguire-local-logs/platform.log` |
+| 前端控制台 Vite | `http://127.0.0.1:4200` | `${TMPDIR:-/tmp}/maguire-local-logs/vite.log` |
 
-> **你只需要记住一个网址**：**`http://127.0.0.1:9180`**  
+> **你只需要记住一个网址**：**`http://127.0.0.1:4200`**  
 > 默认开发账号：**`superadmin`**　密码：**`SuperAdmin@123`**  
-> 底层引擎健康检查：`http://127.0.0.1:5080/health/live` · 平台后端健康检查：`http://127.0.0.1:9780/health/live`
+> 底层引擎健康检查：`http://127.0.0.1:5202/health/live` · 平台后端健康检查：`http://127.0.0.1:5200/health/live`
 
 ---
 
@@ -125,8 +125,8 @@ bash Maguire.Platform/samples/start-local-stack.sh
 
 | 现象 | 一眼看哪里 | 怎么办 |
 | --- | --- | --- |
-| 网页打不开 `9180` | `${TMPDIR:-/tmp}/maguire-local-logs/vite.log` | 重新跑 `bash Maguire.Platform/samples/start-local-stack.sh` |
-| 页面提示连不上运行时 / 节点离线 | 点 **集群运维 → 运行域设置** 探测连通性；或 `curl http://127.0.0.1:5080/health/live` | 检查 `host.log` 与 PostgreSQL `5432` 是否正常 |
+| 网页打不开 `4200` | `${TMPDIR:-/tmp}/maguire-local-logs/vite.log` | 重新跑 `bash Maguire.Platform/samples/start-local-stack.sh` |
+| 页面提示连不上运行时 / 节点离线 | 点 **集群运维 → 运行域设置** 探测连通性；或 `curl http://127.0.0.1:5202/health/live` | 检查 `host.log` 与 PostgreSQL `5432` 是否正常 |
 | 任务一直处于 `Running` 不收尾 | 看 **运行与失败 → 运行记录** 是否还有新任务，以及是否封口输入流 | 一次性采集发起时勾选「封口输入流」（`"sealInput": true`） |
 | 任务失败，报错 `198.18.x.x` / 禁止内网 IP | 本机开了 Fake-IP TUN 代理 | 本地演示加 `*BaseUrl` 走 `18089` 中继，正式采集切直连或放服务器 |
 | 想看完整操作手册或外部接入指南 | 继续读 [01-QUICKSTART.md](./01-QUICKSTART.md) / [02-OPERATION-MANUAL.md](./02-OPERATION-MANUAL.md) / [03-OPENAPI-CUSTOMER-INTEGRATION.md](./03-OPENAPI-CUSTOMER-INTEGRATION.md) | 覆盖全部 13 个页面、字段细节与 OpenAPI 网关规范 |

@@ -14,9 +14,9 @@
 ```bash
 bash Maguire.Platform/samples/start-local-stack.sh
 ```
-- 依次启动 4 个本地进程：`18089` 中继（`demo-relay.py`）、`5080`/`5081` 运行时引擎（`Maguire.Host`，连接 PostgreSQL `maguire_runtime`）、`9780`/`9781` 平台后端（`XiHan.BasicApp.Host`）、`9180` 前端控制台（Vite）。
+- 依次启动 4 个本地进程：`18089` 中继（`demo-relay.py`）、`5202`/`5203` 运行时引擎（`Maguire.Host`，连接 PostgreSQL `maguire_runtime`）、`5200`/`5201` 平台后端（`XiHan.BasicApp.Host`）、`4200` 前端控制台（Vite）。
 - 日志目录：`${TMPDIR:-/tmp}/maguire-local-logs/`（`relay.log`、`host.log`、`platform.log`、`vite.log`）。
-- 控制台入口：`http://127.0.0.1:9180`（默认开发账号 `superadmin` / `SuperAdmin@123`）。
+- 控制台入口：`http://127.0.0.1:4200`（默认开发账号 `superadmin` / `SuperAdmin@123`）。
 
 ### 2. 日常 8 步标准操作闭环
 1. **上传 `.spider` 包**：在 **数据采集 → 爬虫管理** 工具栏点击 **「上传制品包」**，将 `.spider` 文件拖入 `XhFileUploadDropzone`。

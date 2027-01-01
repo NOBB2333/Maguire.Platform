@@ -396,14 +396,14 @@ describe('maguire cluster view', () => {
     expect(wrapper.findAll('.mg-worker-card')).toHaveLength(5)
   })
 
-  it('opens worker onboarding wizard, infers :5081 gRPC URL, and switches between native and docker commands', async () => {
+  it('opens worker onboarding wizard, infers :5203 gRPC URL, and switches between native and docker commands', async () => {
     vi.mocked(mgRuntimes.list).mockResolvedValue({
       items: [
         {
           id: 'rt-1',
           runtimeCode: 'prod-1',
           name: 'Prod One',
-          baseUrl: 'http://10.0.0.12:5080',
+          baseUrl: 'http://10.0.0.12:5202',
           authKind: 'apikey',
           hasCredential: true,
           isEnabled: true,
@@ -455,7 +455,7 @@ describe('maguire cluster view', () => {
     expect(cmdText).toContain('./Maguire.Host --role Worker')
     expect(cmdText).toContain('--worker-id worker-node-03')
     expect(cmdText).toContain('--zone cn-east')
-    expect(cmdText).toContain('--coordinator-grpc http://10.0.0.12:5081')
+    expect(cmdText).toContain('--coordinator-grpc http://10.0.0.12:5203')
 
     const modeSegmented = dialog.findComponent({ name: 'XhRadioGroupRoot' })
     expect(modeSegmented.exists()).toBe(true)
@@ -463,6 +463,6 @@ describe('maguire cluster view', () => {
     await flushPromises()
     const dockerCmd = dialog.find('pre').text()
     expect(dockerCmd).toContain('docker run -d --name maguire-worker-node-03')
-    expect(dockerCmd).toContain('MAGUIRE_COORDINATOR_GRPC_URL=http://10.0.0.12:5081')
+    expect(dockerCmd).toContain('MAGUIRE_COORDINATOR_GRPC_URL=http://10.0.0.12:5203')
   })
 })

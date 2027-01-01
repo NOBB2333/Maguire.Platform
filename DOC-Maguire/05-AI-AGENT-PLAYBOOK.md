@@ -1,7 +1,7 @@
 # 05 — AI Agent 与运维标准化操作手册（Maguire.Platform）
 
 > **面向读者**：AI 编程/运维代理（Claude / Gemini / Codex / Cursor）与平台运维工程师。  
-> **覆盖范围**：11 个精简菜单职责分工、Platform API (`9780`) 标准调用模板（登录、调度、配额、6 大通知通道与 19 个模板变量、排空节点、数据字典导出）、**分布式部署拓扑问答**，以及前后端二次开发门禁命令。
+> **覆盖范围**：11 个精简菜单职责分工、Platform API (`5200`) 标准调用模板（登录、调度、配额、6 大通知通道与 19 个模板变量、排空节点、数据字典导出）、**分布式部署拓扑问答**，以及前后端二次开发门禁命令。
 
 ---
 
@@ -26,7 +26,7 @@
 
 ---
 
-## 二、AI Agent 调用 Platform API (`9780`) 全流程模板
+## 二、AI Agent 调用 Platform API (`5200`) 全流程模板
 
 > 以下全部路径均提取自真实契约文件 `Maguire.Platform/frontend/contracts/openapi.json`。  
 > 提示：执行写操作前，先通过 `GET /api/mg-runtimes:list`（注意实际方法为 `POST`）确认目标 `runtimeCode`；**`__all__`（全部运行域）仅支持只读聚合**。
@@ -34,7 +34,7 @@
 ### 1. 登录鉴权获取 JWT Token
 
 ```bash
-PLATFORM="http://127.0.0.1:9780"
+PLATFORM="http://127.0.0.1:5200"
 
 # 本地开发默认账号：superadmin / SuperAdmin@123（start-local-stack.sh 已关闭验证码）
 TOKEN=$(curl -sS -X POST "$PLATFORM/api/auth:login" \
@@ -175,7 +175,7 @@ curl -sS -H "$AUTH" \
 ## 三、分布式部署拓扑问答（FAQ）
 
 **Q1：多台远端采集服务器，每台都要部署 `Maguire.Platform` 吗？**  
-**A：绝对不需要！** 远端采集服务器**只需要部署 `Maguire.Framework`（即单进程 `Maguire.Host --role Worker`）**，通过 `--coordinator-grpc http://<主节点IP>:5081` 接入主节点即可。按需同步或共享只读 `.spider` 包目录即可横向扩容，支持跨机房/不同出口代理 IP。
+**A：绝对不需要！** 远端采集服务器**只需要部署 `Maguire.Framework`（即单进程 `Maguire.Host --role Worker`）**，通过 `--coordinator-grpc http://<主节点IP>:5203` 接入主节点即可。按需同步或共享只读 `.spider` 包目录即可横向扩容，支持跨机房/不同出口代理 IP。
 
 **Q2：`Maguire.Platform` 后端和前端需要部署几套？**  
 **A：全网只需在管理区集中部署 1 套**（`XiHan.BasicApp.Host` + Vue 3 前端）。在「集群节点 → 多运行域接入」里登记 1 个或多个 Maguire 集群的 HTTP 地址与凭证，即可实现多域联邦管控。

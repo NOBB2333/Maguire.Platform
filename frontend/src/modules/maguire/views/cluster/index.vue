@@ -163,7 +163,7 @@ interface DriftRow {
 const BYTES_PER_MB = 1024 * 1024
 const ALL_FILTER = '__all__'
 const AUTO_TABLE_NODE_THRESHOLD = 8
-const DEFAULT_COORDINATOR_GRPC_URL = 'http://127.0.0.1:5081'
+const DEFAULT_COORDINATOR_GRPC_URL = 'http://127.0.0.1:5203'
 const DEFAULT_PG_CONN = 'Host=<主控IP>;Port=5432;Database=maguire_runtime;Username=postgres;Password=<PASSWORD>'
 const FAILED_PLUGIN_STATES = new Set([
   'unloadfailed',
@@ -466,13 +466,13 @@ function matrixCellDisplay(cell?: MatrixCellDetail): { label: string, tone: 'suc
   }
 }
 
-/** 根据当前运行域的 HTTP 基址推断建议的 Coordinator gRPC 地址（将 :5080 替换为 :5081） */
+/** 根据当前运行域的 HTTP 基址推断建议的 Coordinator gRPC 地址（将 :5202 替换为 :5203） */
 function inferCoordinatorGrpcUrl(baseUrl?: string | null): string {
   const trimmed = baseUrl?.trim().replace(/\/+$/, '') ?? ''
   if (!trimmed)
     return DEFAULT_COORDINATOR_GRPC_URL
-  if (trimmed.includes(':5080'))
-    return trimmed.replace(':5080', ':5081')
+  if (trimmed.includes(':5202'))
+    return trimmed.replace(':5202', ':5203')
   return DEFAULT_COORDINATOR_GRPC_URL
 }
 
@@ -2265,7 +2265,7 @@ onMounted(() => {
             <XhFieldRoot>
               <XFieldLabel>{{ t('maguire.cluster.onboard_grpc_url') }}</XFieldLabel>
               <XhFieldControl>
-                <XInput v-model:value="onboardGrpcUrl" clearable placeholder="http://127.0.0.1:5081" />
+                <XInput v-model:value="onboardGrpcUrl" clearable placeholder="http://127.0.0.1:5203" />
               </XhFieldControl>
             </XhFieldRoot>
 

@@ -332,7 +332,7 @@ const formId = 'mg-runtime-form'
 const form = reactive({
   runtimeCode: '',
   name: '',
-  baseUrl: 'http://127.0.0.1:5080',
+  baseUrl: 'http://127.0.0.1:5202',
   authKind: 'apikey',
   credential: '',
   clearCredential: false,
@@ -362,7 +362,7 @@ function openEditor(row?: RuntimeRow): void {
   editingId.value = row?.id ?? null
   form.runtimeCode = row?.runtimeCode ?? ''
   form.name = row?.name ?? ''
-  form.baseUrl = row?.baseUrl ?? 'http://127.0.0.1:5080'
+  form.baseUrl = row?.baseUrl ?? 'http://127.0.0.1:5202'
   const normalizedAuth = (row?.authKind ?? 'apikey').toLowerCase()
   form.authKind = ['none', 'bearer', 'apikey'].includes(normalizedAuth)
     ? normalizedAuth

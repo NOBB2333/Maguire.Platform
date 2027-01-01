@@ -9,9 +9,9 @@
 | 组件 | 推荐联调端口 | 默认日志路径（一键脚本） | 职责 |
 |---|---|---|---|
 | **示例本地中继** `samples/demo-relay.py` | `127.0.0.1:18089` | `${TMPDIR:-/tmp}/maguire-local-logs/relay.log` | 仅本地开发测试用：避免 Fake-IP TUN 代理触发 SSRF 拦截（`198.18.0.0/15`） |
-| **运行时底座** `Maguire.Host` | HTTP `5080` / gRPC `5081` | `${TMPDIR:-/tmp}/maguire-local-logs/host.log` | 执行爬虫、调度 Cronos、管理 Frontier/CAS/Outbox、抓包轨迹与 `/v1` 接口 |
-| **平台后端** `XiHan.BasicApp.Host` | HTTP `9780` / gRPC `9781` | `${TMPDIR:-/tmp}/maguire-local-logs/platform.log` | 身份认证、RBAC、多运行域代理、服务绑定、商户配额、开放网关与告警/指标作业 |
-| **平台前端** Vite (`frontend/`) | `http://127.0.0.1:9180` | `${TMPDIR:-/tmp}/maguire-local-logs/vite.log` | 顶层 `运行总览` + 3 分组共 **13 个页面**的企业级控制台 |
+| **运行时底座** `Maguire.Host` | HTTP `5202` / gRPC `5203` | `${TMPDIR:-/tmp}/maguire-local-logs/host.log` | 执行爬虫、调度 Cronos、管理 Frontier/CAS/Outbox、抓包轨迹与 `/v1` 接口 |
+| **平台后端** `XiHan.BasicApp.Host` | HTTP `5200` / gRPC `5201` | `${TMPDIR:-/tmp}/maguire-local-logs/platform.log` | 身份认证、RBAC、多运行域代理、服务绑定、商户配额、开放网关与告警/指标作业 |
+| **平台前端** Vite (`frontend/`) | `http://127.0.0.1:4200` | `${TMPDIR:-/tmp}/maguire-local-logs/vite.log` | 顶层 `运行总览` + 3 分组共 **13 个页面**的企业级控制台 |
 
 前置依赖：**.NET 11 SDK**、**PostgreSQL 16**（平台库 `maguire_platform`、运行时库 `maguire_runtime`）、**Node.js + pnpm**、**Python 3**。
 
@@ -25,9 +25,9 @@
 bash Maguire.Platform/samples/start-local-stack.sh
 ```
 
-脚本会依次拉起 `18089` 中继、`5080`/`5081` 运行时引擎（PostgreSQL `maguire_runtime`，管理员 Key 为 `mg-dev-admin-key`）、`9780`/`9781` 平台后端和 `9180` Vite 前端。按 **`Ctrl+C`** 即可一键优雅停止全部进程。
+脚本会依次拉起 `18089` 中继、`5202`/`5203` 运行时引擎（PostgreSQL `maguire_runtime`，管理员 Key 为 `mg-dev-admin-key`）、`5200`/`5201` 平台后端和 `4200` Vite 前端。按 **`Ctrl+C`** 即可一键优雅停止全部进程。
 
-浏览器打开：`http://127.0.0.1:9180`。
+浏览器打开：`http://127.0.0.1:4200`。
 
 ---
 
@@ -40,7 +40,7 @@ cd Maguire.Platform
 python3 samples/demo-relay.py
 ```
 
-### 终端 2：运行时底座 `Maguire.Host`（`5080` / `5081`）
+### 终端 2：运行时底座 `Maguire.Host`（`5202` / `5203`）
 
 ```bash
 cd Maguire.Framework
@@ -54,29 +54,29 @@ dotnet run --project host/Maguire.Host/Maguire.Host.csproj -c Release -- \
   --role All --storage Sqlite \
   --connection "Data Source=/tmp/maguire-dev/maguire.db;Mode=ReadWriteCreate;Cache=Shared" \
   --packages-root /tmp/maguire-dev/packages \
-  --host 127.0.0.1 --port 5080 --grpc-port 5081 \
+  --host 127.0.0.1 --port 5202 --grpc-port 5203 \
   --allow-loopback 127.0.0.1:18089 --allow-loopback-webhooks \
   --print-ready-json
 ```
 
-> 记住这里的 API Key（`mg-dev-admin-key`）和地址（`http://127.0.0.1:5080`），稍后在控制台 **集群运维 → 运行域设置** 填入。
+> 记住这里的 API Key（`mg-dev-admin-key`）和地址（`http://127.0.0.1:5202`），稍后在控制台 **集群运维 → 运行域设置** 填入。
 
-### 终端 3：平台后端 `XiHan.BasicApp.Host`（`9780` / `9781`）
+### 终端 3：平台后端 `XiHan.BasicApp.Host`（`5200` / `5201`）
 
 ```bash
 cd Maguire.Platform
 dotnet run --project backend/src/XiHan.BasicApp.Host/XiHan.BasicApp.Host.csproj -c Release -- \
-  --Kestrel:Endpoints:Http:Url=http://127.0.0.1:9780 \
-  --Kestrel:Endpoints:Grpc:Url=http://127.0.0.1:9781 \
+  --Kestrel:Endpoints:Http:Url=http://127.0.0.1:5200 \
+  --Kestrel:Endpoints:Grpc:Url=http://127.0.0.1:5201 \
   --BasicApp:Modules:Maguire:Enabled=true
 ```
 
-### 终端 4：平台前端 Vite（`9180`）
+### 终端 4：平台前端 Vite（`4200`）
 
 ```bash
 cd Maguire.Platform/frontend
 pnpm install
-VITE_PORT=9180 VITE_DEV_PROXY_TARGET=http://127.0.0.1:9780 pnpm dev --port 9180 --host 127.0.0.1
+VITE_PORT=4200 VITE_DEV_PROXY_TARGET=http://127.0.0.1:5200 pnpm dev --port 4200 --host 127.0.0.1
 ```
 
 ---
@@ -111,7 +111,7 @@ VITE_PORT=9180 VITE_DEV_PROXY_TARGET=http://127.0.0.1:9780 pnpm dev --port 9180 
 ## 五、全链路实操：从「采集三件套」到「商户授权与沙箱验证」
 
 ### 步骤 1：接入本地 Runtime（`集群运维 → 运行域设置`）
-1. 点击 **新增运行域**，填写：编码 `local-dev`、名称 `本地开发运行域`、BaseUrl `http://127.0.0.1:5080`、鉴权方式 `Bearer`、凭证 `mg-dev-admin-key`（若自行启动请填对应 Key）。
+1. 点击 **新增运行域**，填写：编码 `local-dev`、名称 `本地开发运行域`、BaseUrl `http://127.0.0.1:5202`、鉴权方式 `Bearer`、凭证 `mg-dev-admin-key`（若自行启动请填对应 Key）。
 2. 保存后点击 **连通探测**，确认健康状态、存储引擎与能力协商结果正常。
 3. 在顶部上下文栏选择具体运行域 `local-dev`（提示：「全部运行域」仅支持只读聚合，写操作前必须选中具体运行域）。
 

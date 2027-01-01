@@ -19,11 +19,11 @@
 | 文档 | 内容摘要 | 推荐对象 |
 |---|---|---|
 | **[00-START-HERE.md](./00-START-HERE.md)** | **先看这篇（大白话版）**：一张图看懂本地 4 进程与**生产分布式部署拓扑**（远端采集机只需部署 `Maguire.Host --role Worker`）、日常操作 8 步闭环、顶层 `运行总览` + 3 分组共 **11 页**怎么选、通用示例包（`samples/`）与独立高考包（`../Maguire.Spiders.Gaokao/`）的边界与用法 | **所有人（强烈推荐首读）** |
-| [01-QUICKSTART.md](./01-QUICKSTART.md) | 本地一键启动脚本（`start-local-stack.sh`）与分终端启动说明（`demo-relay.py` `18089` + `Maguire.Host` `5080`/`5081` + `XiHan.BasicApp.Host` `9780`/`9781` + Vite `9180`）、`superadmin` 登录与端到端采集/服务发布链路 | 首次体验者 / 实施人员 / QA |
+| [01-QUICKSTART.md](./01-QUICKSTART.md) | 本地一键启动脚本（`start-local-stack.sh`）与分终端启动说明（`demo-relay.py` `18089` + `Maguire.Host` `5202`/`5203` + `XiHan.BasicApp.Host` `5200`/`5201` + Vite `4200`）、`superadmin` 登录与端到端采集/服务发布链路 | 首次体验者 / 实施人员 / QA |
 | [02-OPERATION-MANUAL.md](./02-OPERATION-MANUAL.md) | 企业级实操手册：完整端到端日常 SOP（上传 `.spider` 包与内嵌文档 → 激活 → 引导式配置表单与批量 JSONL → HTTP 抓包 cURL·Python·C# 代码生成 + URL 解码 → 失败重放 → 调度计划 → 采集数据中文表头与 `valueMap` → 开放服务），以及逐页拆解全部 **11 个精简页面**（含 6 层 `02-quota` 配额图、3 页签集群节点、3 页签告警中心与 6 大预置发送通道） | 运营 / 爬虫工程师 / SRE / 商务交付 |
 | [03-OPENAPI-CUSTOMER-INTEGRATION.md](./03-OPENAPI-CUSTOMER-INTEGRATION.md) | 外部客户接入 `/api/open/v1` 开放网关指南（`X-Maguire-Api-Key`、`Idempotency-Key`、三种模式、RFC 7807 错误码、限流配额与退费、cURL / Python / C# 示例） | 外部 B2B 客户 / 集成研发 |
 | [04-ARCHITECTURE-AND-MODULES.md](./04-ARCHITECTURE-AND-MODULES.md) | `.NET 11` / `C# 15 Union` 升级现状、`@xihan-ui/viz` 原生图表、Tier-3 `XiHan.BasicApp.Maguire` 插件式架构（**102 个 HTTP 操作** / **29 个权限码** / **15 张 `mg_` 表** / **11 页**）、分布式部署模型（Platform 集中 1 套 + 远端纯 Worker）、空闲 CPU 退避与 `MaguireOptions` | 架构师 / 全栈开发者 |
-| **[05-AI-AGENT-PLAYBOOK.md](./05-AI-AGENT-PLAYBOOK.md)** | **AI Agent 与运维操作手册**：11 页面职责速查、Platform API (`9780`) 全流程调用（登录、调度、02-quota 配额、6 大通知通道与 19 个 `{{var}}` 模板变量、测试发送、排空节点、数据字典导出）、分布式部署拓扑问答与前后端门禁命令 | AI Agent / SRE / 二开工程师 |
+| **[05-AI-AGENT-PLAYBOOK.md](./05-AI-AGENT-PLAYBOOK.md)** | **AI Agent 与运维操作手册**：11 页面职责速查、Platform API (`5200`) 全流程调用（登录、调度、02-quota 配额、6 大通知通道与 19 个 `{{var}}` 模板变量、测试发送、排空节点、数据字典导出）、分布式部署拓扑问答与前后端门禁命令 | AI Agent / SRE / 二开工程师 |
 
 ---
 
