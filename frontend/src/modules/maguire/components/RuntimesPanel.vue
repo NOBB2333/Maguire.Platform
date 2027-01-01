@@ -488,10 +488,18 @@ const probeJsSandbox = computed(() => {
   const js = parsed.jsSandbox
   return {
     enabled: Boolean(js.enabled),
-    activeProcesses: typeof js.activeProcesses === 'number' ? js.activeProcesses : 0,
-    maxProcesses: typeof js.maxProcesses === 'number' ? js.maxProcesses : 0,
-    maxTimeoutMs: typeof js.maxTimeoutMs === 'number' ? js.maxTimeoutMs : 0,
-    maxMemoryMb: typeof js.maxMemoryMb === 'number' ? js.maxMemoryMb : 0,
+    activeProcesses: typeof js.activeProcesses === 'number'
+      ? js.activeProcesses
+      : 0,
+    maxProcesses: typeof js.maxProcesses === 'number'
+      ? js.maxProcesses
+      : 0,
+    maxTimeoutMs: typeof js.maxTimeoutMs === 'number'
+      ? js.maxTimeoutMs
+      : 0,
+    maxMemoryMb: typeof js.maxMemoryMb === 'number'
+      ? js.maxMemoryMb
+      : 0,
     permissionFlag: js.permissionFlag !== false,
     supportedProfiles: Array.isArray(js.supportedProfiles)
       ? js.supportedProfiles.filter((p): p is string => typeof p === 'string')
@@ -505,7 +513,9 @@ const probePlaywright = computed(() => {
     return null
   return {
     available: Boolean(parsed.playwright.available),
-    detail: typeof parsed.playwright.detail === 'string' ? parsed.playwright.detail : '',
+    detail: typeof parsed.playwright.detail === 'string'
+      ? parsed.playwright.detail
+      : '',
   }
 })
 
@@ -674,11 +684,15 @@ defineExpose({ reload })
               </XhDescriptionsItem>
               <XhDescriptionsItem>
                 <XhDescriptionsLabel>{{ t('maguire.runtimes.js_sandbox_slots') }}</XhDescriptionsLabel>
-                <XhDescriptionsValue class="mg-mono">{{ probeJsSandbox.activeProcesses }} / {{ probeJsSandbox.maxProcesses }}</XhDescriptionsValue>
+                <XhDescriptionsValue class="mg-mono">
+                  {{ probeJsSandbox.activeProcesses }} / {{ probeJsSandbox.maxProcesses }}
+                </XhDescriptionsValue>
               </XhDescriptionsItem>
               <XhDescriptionsItem>
                 <XhDescriptionsLabel>{{ t('maguire.runtimes.js_sandbox_limits') }}</XhDescriptionsLabel>
-                <XhDescriptionsValue class="mg-mono">{{ probeJsSandbox.maxTimeoutMs }} ms · {{ probeJsSandbox.maxMemoryMb }} MiB</XhDescriptionsValue>
+                <XhDescriptionsValue class="mg-mono">
+                  {{ probeJsSandbox.maxTimeoutMs }} ms · {{ probeJsSandbox.maxMemoryMb }} MiB
+                </XhDescriptionsValue>
               </XhDescriptionsItem>
             </XhDescriptionsRoot>
 
