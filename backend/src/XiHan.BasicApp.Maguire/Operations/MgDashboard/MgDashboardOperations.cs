@@ -162,44 +162,71 @@ public sealed class GetMgDashboardTrends(SqlSugarUnitOfWork unitOfWork, TimeProv
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(context);
         var now = clock.GetUtcNow();
-        var since = now.AddHours(-Math.Clamp(request.Hours, 1, 168));
+        var hours = Math.Clamp(request.Hours, 1, 168);
+        var since = now.AddHours(-hours);
 
-        var query = (await TenantScopedQuery.ForAsync<MgMetricBucket>(unitOfWork.ConnectionFor(typeof(MgMetricBucket)), context).ConfigureAwait(false))
+        var baseQuery = (await TenantScopedQuery.ForAsync<MgMetricBucket>(unitOfWork.ConnectionFor(typeof(MgMetricBucket)), context).ConfigureAwait(false))
             .OwnedByCurrentTenantOrPlatform(context)
             .Where(b => b.BucketUtc >= since);
 
         if (!string.IsNullOrWhiteSpace(request.RuntimeCode))
         {
             var code = request.RuntimeCode.Trim();
-            query = query.Where(b => b.RuntimeCode == code);
-        }
-
-        if (!string.IsNullOrWhiteSpace(request.TargetTenantId))
-        {
-            var tenant = request.TargetTenantId.Trim();
-            query = query.Where(b => b.TargetTenantId == tenant);
+            baseQuery = baseQuery.Where(b => b.RuntimeCode == code);
         }
 
         if (!string.IsNullOrWhiteSpace(request.MetricName))
         {
             var metric = request.MetricName.Trim();
-            query = query.Where(b => b.MetricName == metric);
+            baseQuery = baseQuery.Where(b => b.MetricName == metric);
         }
 
-        // 按时间倒序截取最新 2000 条后翻转，避免长窗口截断最新数据
-        var rows = await query.OrderBy(b => b.BucketUtc, OrderByType.Desc).Take(2000).ToListAsync(context.CancellationToken).ConfigureAwait(false);
-        rows.Reverse();
-        var points = rows.Select(static b => new MgMetricPointResponse(
-            b.RuntimeCode,
-            b.TargetTenantId,
-            b.MetricName,
-            b.DimensionKey,
-            b.BucketUtc,
-            b.SampleCount,
-            b.LatestValue,
-            b.MinValue,
-            b.MaxValue,
-            b.DeltaValue)).ToList();
+        var query = baseQuery;
+        string? requestedTenant = string.IsNullOrWhiteSpace(request.TargetTenantId) ? null : request.TargetTenantId.Trim();
+        if (requestedTenant is not null)
+        {
+            query = query.Where(b => b.TargetTenantId == requestedTenant);
+        }
+
+        // 按时间倒序截取最新 20,000 条（采样器固定写入 target_tenant_id="all"，指定租户无点位时回退聚合桶）
+        var rawRows = await query.OrderBy(b => b.BucketUtc, OrderByType.Desc).Take(20_000).ToListAsync(context.CancellationToken).ConfigureAwait(false);
+        if (rawRows.Count == 0 && requestedTenant is not null && !string.Equals(requestedTenant, "all", StringComparison.OrdinalIgnoreCase))
+        {
+            rawRows = await baseQuery
+                .Where(b => b.TargetTenantId == "all")
+                .OrderBy(b => b.BucketUtc, OrderByType.Desc)
+                .Take(20_000)
+                .ToListAsync(context.CancellationToken)
+                .ConfigureAwait(false);
+        }
+        rawRows.Reverse();
+
+        // 按窗口自适应降采样（1m / 5m / 30m / 60m），避免长窗口被 Take(2000) 静默截断
+        var bucketMinutes = hours <= 6 ? 1 : hours <= 24 ? 5 : hours <= 72 ? 30 : 60;
+        var points = rawRows
+            .GroupBy(b =>
+            {
+                var flooredTicks = b.BucketUtc.UtcTicks - (b.BucketUtc.UtcTicks % TimeSpan.FromMinutes(bucketMinutes).Ticks);
+                return (b.RuntimeCode, b.TargetTenantId, b.MetricName, b.DimensionKey, BucketUtc: new DateTimeOffset(flooredTicks, TimeSpan.Zero));
+            })
+            .OrderBy(g => g.Key.BucketUtc)
+            .Select(g =>
+            {
+                var ordered = g.OrderBy(x => x.BucketUtc).ToList();
+                var last = ordered[^1];
+                return new MgMetricPointResponse(
+                    g.Key.RuntimeCode,
+                    g.Key.TargetTenantId,
+                    g.Key.MetricName,
+                    g.Key.DimensionKey,
+                    g.Key.BucketUtc,
+                    ordered.Sum(x => x.SampleCount),
+                    last.LatestValue,
+                    ordered.Min(x => x.MinValue),
+                    ordered.Max(x => x.MaxValue),
+                    ordered.Sum(x => x.DeltaValue));
+            })
+            .ToList();
 
         var coverage = points.Count > 0 ? MaguireCoverage.Complete : MaguireCoverage.Partial;
         return new MgDashboardTrendsResponse(coverage, now, points);

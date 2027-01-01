@@ -285,10 +285,10 @@ onUnmounted(() => {
 
 .mg-context-bar__controls {
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   gap: var(--xh-space-2);
   align-items: center;
-  flex-shrink: 0;
+  justify-content: flex-end;
 }
 
 .mg-context-bar__field--runtime {
