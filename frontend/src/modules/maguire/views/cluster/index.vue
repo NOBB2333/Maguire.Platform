@@ -5,6 +5,7 @@
 
 <script setup lang="ts">
 import type { GraphLinkDatum, GraphNodeDatum } from '@xihan-ui/headless'
+import type { HostActivitySlice } from '../../components/HostSlotStack.vue'
 import type { JsonRecord } from '../../composables/maguire-helpers'
 import type { XDataTableColumn } from '~/components'
 import type { ResponseOf } from '~/contracts'
@@ -56,6 +57,7 @@ import { toast, toastLoadFailed } from '~/composables'
 import { mgCluster, mgPackages } from '~/contracts'
 import { useAuthStore } from '~/stores'
 import { copyToClipboard } from '~/utils'
+import HostSlotStack from '../../components/HostSlotStack.vue'
 import MaguireContextBar from '../../components/MaguireContextBar.vue'
 import MaguirePageCard from '../../components/MaguirePageCard.vue'
 import RuntimesPanel from '../../components/RuntimesPanel.vue'
@@ -72,6 +74,7 @@ import {
   statusTone,
   toPrettyJson,
 } from '../../composables/maguire-helpers'
+import { resolveSpiderPalette } from '../../composables/spider-palette'
 import { useMaguireContext } from '../../composables/useMaguireContext'
 
 type TopologyResp = ResponseOf<'mg-cluster.topology'>
@@ -79,11 +82,15 @@ type DrainPreviewResp = ResponseOf<'mg-cluster.drain-preview'>
 
 interface WorkerRow {
   workerId: string
+  hostRole: string | null
+  workerConcurrency: number | null
   zone: string | null
   state: string
   isStale: boolean
   isTelemetryStale: boolean
   lastSeenUtc: string
+  telemetryUpdatedAtUtc: string
+  processSampledAtUtc: string
   rssMb: number | null
   childRssMb: number | null
   gcHeapMb: number | null
@@ -97,6 +104,7 @@ interface WorkerRow {
   loadedPluginCount: number
   activeSpiders: string[]
   activeRuns: string[]
+  activitySlices: HostActivitySlice[]
 }
 
 interface ShardBalanceRow {
@@ -212,6 +220,7 @@ const rawMatrix = ref<unknown>(null)
 const topology = ref<TopologyResp | null>(null)
 const workers = ref<WorkerRow[]>([])
 const partitions = ref<PartitionRow[]>([])
+const lastRefreshedAt = ref('')
 
 const drainModalOpen = ref(false)
 const drainPreviewLoading = ref(false)
@@ -291,6 +300,57 @@ function formatMemorySummary(worker: WorkerRow): string {
   return `${main}${child}`
 }
 
+/** 将真实宿主进程角色映射为清晰标签（不再按是否持有分片错误推断为主节点） */
+function formatHostRoleLabel(role: string | null): string {
+  const norm = (role ?? '').trim().toLowerCase()
+  if (norm === 'all')
+    return t('maguire.cluster.host_role_all')
+  if (norm === 'coordinator')
+    return t('maguire.cluster.host_role_coordinator')
+  if (norm === 'worker')
+    return t('maguire.cluster.host_role_worker')
+  return t('maguire.cluster.host_role_unknown')
+}
+
+/** 将节点健康态与当前执行态拆分表达，避免空闲节点仅显示 Active 造成误解 */
+function formatHostActivityLabel(worker: WorkerRow): string {
+  if (worker.isStale || worker.isTelemetryStale)
+    return t('maguire.cluster.slot_state_stale')
+  if (worker.executing > 0)
+    return t('maguire.cluster.slot_state_executing')
+  return t('maguire.cluster.slot_state_idle')
+}
+
+/** 计算节点健康与活动综合色调 */
+function hostStatusTone(worker: WorkerRow): ReturnType<typeof healthTone> {
+  if (worker.isStale || worker.isTelemetryStale)
+    return 'warning'
+  if (isWorkerDraining(worker))
+    return 'warning'
+  if (worker.executing > 0)
+    return 'success'
+  return healthTone(worker.state)
+}
+
+/** 格式化本地 HH:mm:ss 时间戳，用于区分心跳/遥测/CPU 采样三类口径 */
+function formatClockTime(iso: string): string {
+  if (!iso)
+    return '-'
+  const dt = new Date(iso)
+  if (Number.isNaN(dt.getTime()))
+    return '-'
+  return dt.toLocaleTimeString('zh-CN', { hour12: false })
+}
+
+/** 构造三类独立时间戳悬浮提示 */
+function buildWorkerTimestampTitle(worker: WorkerRow): string {
+  return [
+    `${t('maguire.cluster.host_ts_heartbeat')}: ${formatClockTime(worker.lastSeenUtc)}`,
+    `${t('maguire.cluster.host_ts_telemetry')}: ${formatClockTime(worker.telemetryUpdatedAtUtc)}`,
+    `${t('maguire.cluster.host_ts_process')}: ${formatClockTime(worker.processSampledAtUtc)}`,
+  ].join(' · ')
+}
+
 /** 格式化节点心跳时间差或回退为本地时分秒 */
 function formatHeartbeatAge(iso: string): string {
   if (!iso)
@@ -300,7 +360,7 @@ function formatHeartbeatAge(iso: string): string {
     return iso
   const diffSeconds = Math.floor((Date.now() - timestamp) / 1000)
   // 若采样时钟略微超前于浏览器，则按“刚刚”展示
-  if (diffSeconds < 10)
+  if (diffSeconds < 1)
     return t('maguire.cluster.heartbeat_just_now')
   if (diffSeconds < 60)
     return t('maguire.cluster.heartbeat_seconds_ago', { n: diffSeconds })
@@ -474,16 +534,29 @@ async function fetchCluster(): Promise<void> {
       const activityRows = extractRecordList(activity, ['activities'])
       const pluginRows = extractRecordList(activity, ['plugins'])
 
-      // 汇总当前节点正在执行的 Spider 与 Run 集合
+      // 汇总当前节点正在执行的 Spider 与 Run 集合，并组装舱片栈切片数据
       const spiders = new Set<string>()
       const runs = new Set<string>()
+      const activitySlices: HostActivitySlice[] = []
       for (const act of activityRows) {
         const sid = pickString(act, ['spiderId'], '')
         const rid = pickString(act, ['runId'], '')
+        const executing = pickNumber(act, ['executing'], 0) ?? 0
+        const leasedPending = pickNumber(act, ['leasedPending'], 0) ?? 0
         if (sid)
           spiders.add(sid)
         if (rid)
           runs.add(rid)
+        if (sid && (executing > 0 || leasedPending > 0)) {
+          activitySlices.push({
+            runId: rid,
+            spiderId: sid,
+            spiderVersion: pickString(act, ['spiderVersion'], ''),
+            stage: pickString(act, ['stage'], ''),
+            executing,
+            leasedPending,
+          })
+        }
       }
 
       // 统计节点上已处于加载/活跃状态的爬虫包数量
@@ -532,17 +605,25 @@ async function fetchCluster(): Promise<void> {
       const isTelemetryStale = pickBoolean(activity, ['isTelemetryStale'], pickBoolean(item, ['isTelemetryStale'], false))
       const lastSeenUtc = pickString(activity, ['lastSeenUtc', 'telemetryUpdatedAtUtc'], '')
         || pickString(item, ['lastSeenUtc', 'telemetryUpdatedAtUtc'], '')
+      const telemetryUpdatedAtUtc = pickString(activity, ['telemetryUpdatedAtUtc'], '')
+      const processSampledAtUtc = pickString(processSample, ['sampledAtUtc'], '')
+      const hostRole = pickString(activity, ['hostRole'], '') || pickString(item, ['hostRole'], '') || null
+      const workerConcurrency = pickNumber(activity, ['workerConcurrency'], null) ?? pickNumber(item, ['workerConcurrency'], null)
       // 优先从节点主记录解析真实 zone 标签，缺失时回退读取实时活动快照
       const zoneRaw = pickString(item, ['zone'], '') || pickString(activity, ['zone'], '')
       const zone = zoneRaw.trim() || null
 
       return {
         workerId,
+        hostRole,
+        workerConcurrency,
         zone,
         state,
         isStale,
         isTelemetryStale,
         lastSeenUtc,
+        telemetryUpdatedAtUtc,
+        processSampledAtUtc,
         rssMb,
         childRssMb,
         gcHeapMb,
@@ -556,8 +637,10 @@ async function fetchCluster(): Promise<void> {
         loadedPluginCount,
         activeSpiders: [...spiders],
         activeRuns: [...runs],
+        activitySlices,
       }
     })
+    lastRefreshedAt.value = new Date().toLocaleTimeString('zh-CN', { hour12: false })
 
     // 解析 HRW 分片列表并按编号自然排序
     partitions.value = extractRecordList(resp.partitions, ['items', 'partitions', 'data'])
@@ -1564,6 +1647,16 @@ onMounted(() => {
           >
             <template #extra>
               <div class="mg-pills">
+                <XhTagRoot v-if="lastRefreshedAt" variant="outline" size="sm" tone="neutral">
+                  <XhTagLabel class="mg-mono">
+                    {{ t('maguire.cluster.host_last_updated', { time: lastRefreshedAt }) }}
+                  </XhTagLabel>
+                </XhTagRoot>
+                <XhTagRoot variant="outline" size="sm" tone="neutral">
+                  <XhTagLabel class="mg-mono">
+                    {{ t('maguire.cluster.host_sample_cycle', { sec: 10 }) }}
+                  </XhTagLabel>
+                </XhTagRoot>
                 <XhTagRoot variant="subtle" size="sm" tone="info">
                   <XhTagLabel>{{ t('maguire.cluster.workers_count') }}: {{ topology?.workerCount ?? workers.length }}</XhTagLabel>
                 </XhTagRoot>
@@ -1628,20 +1721,16 @@ onMounted(() => {
                         <span class="mg-worker-card__id mg-mono">{{ worker.workerId }}</span>
                       </div>
                       <div class="mg-worker-card__tags">
-                        <XhTagRoot size="sm" variant="subtle" :tone="healthTone(worker.state)">
-                          <XhTagLabel>{{ worker.state }}</XhTagLabel>
+                        <XhTagRoot size="sm" variant="subtle" :tone="hostStatusTone(worker)">
+                          <XhTagLabel>{{ formatHostActivityLabel(worker) }}</XhTagLabel>
                         </XhTagRoot>
                         <XhTagRoot
                           size="sm"
                           variant="subtle"
-                          :tone="(partitionsByWorker[worker.workerId]?.length ?? 0) > 0 ? 'brand' : 'neutral'"
+                          :tone="worker.hostRole?.toLowerCase() === 'all' || worker.hostRole?.toLowerCase() === 'coordinator' ? 'brand' : 'neutral'"
                         >
                           <XhTagLabel>
-                            {{
-                              (partitionsByWorker[worker.workerId]?.length ?? 0) > 0
-                                ? t('maguire.cluster.role_coordinator')
-                                : t('maguire.cluster.role_executor')
-                            }}
+                            {{ formatHostRoleLabel(worker.hostRole) }}
                           </XhTagLabel>
                         </XhTagRoot>
                         <XhTagRoot v-if="worker.zone" size="sm" variant="outline" tone="info">
@@ -1714,28 +1803,39 @@ onMounted(() => {
                       <span class="mg-worker-metric__value mg-worker-metric__value--sm">
                         {{ workerOwnedShardsText(worker.workerId) }}
                       </span>
-                      <span class="mg-worker-metric__sub" :title="worker.lastSeenUtc || undefined">
-                        {{ formatHeartbeatAge(worker.lastSeenUtc) }}
+                      <span class="mg-worker-metric__sub mg-mono" :title="buildWorkerTimestampTitle(worker)">
+                        {{ t('maguire.cluster.host_ts_heartbeat') }} {{ formatHeartbeatAge(worker.lastSeenUtc) }} · {{ t('maguire.cluster.host_ts_process') }} {{ formatClockTime(worker.processSampledAtUtc) }}
                       </span>
                     </div>
                   </div>
+
+                  <!-- Host 内部：进站队列 → 临时 Worker 舱片栈（按 Spider 同色贯通） -->
+                  <HostSlotStack
+                    :concurrency="worker.workerConcurrency"
+                    :leased-pending="worker.leasedPending"
+                    :executing="worker.executing"
+                    :activities="worker.activitySlices"
+                    :is-stale="worker.isStale || worker.isTelemetryStale"
+                  />
 
                   <!-- 底部：活跃 Spider 胶囊或空闲待命提示 -->
                   <footer class="mg-worker-card__footer">
                     <template v-if="worker.activeSpiders.length > 0">
                       <span class="mg-section-label">{{ t('maguire.cluster.worker_active_spiders') }}</span>
                       <div class="mg-pills">
-                        <XhTagRoot
+                        <span
                           v-for="spiderId in worker.activeSpiders"
                           :key="spiderId"
-                          size="sm"
-                          variant="subtle"
-                          tone="info"
+                          class="mg-spider-chip mg-mono"
+                          :style="{
+                            backgroundColor: resolveSpiderPalette(spiderId).bg,
+                            borderColor: resolveSpiderPalette(spiderId).border,
+                            color: resolveSpiderPalette(spiderId).color,
+                          }"
                         >
-                          <XhTagLabel class="mg-mono">
-                            {{ spiderId }}
-                          </XhTagLabel>
-                        </XhTagRoot>
+                          <i class="mg-spider-dot" :style="{ backgroundColor: resolveSpiderPalette(spiderId).color }" />
+                          {{ spiderId }}
+                        </span>
                       </div>
                     </template>
                     <span v-else class="mg-worker-idle">
@@ -2631,6 +2731,24 @@ onMounted(() => {
   flex-wrap: wrap;
   gap: var(--xh-space-1);
   align-items: center;
+}
+
+.mg-spider-chip {
+  display: inline-flex;
+  gap: var(--xh-space-1);
+  align-items: center;
+  padding: 0 var(--xh-space-2);
+  font-size: var(--xh-font-size-xs);
+  line-height: 1.6;
+  border: 1px solid;
+  border-radius: var(--xh-shape-pill);
+}
+
+.mg-spider-dot {
+  display: block;
+  inline-size: 0.4375rem;
+  block-size: 0.4375rem;
+  border-radius: var(--xh-shape-pill);
 }
 
 :deep(.mg-mono) {

@@ -5,6 +5,7 @@
 
 <script setup lang="ts">
 import type { JsonRecord, NormalizedResourceScope, NormalizedRunItem } from '../composables/maguire-helpers'
+import type { HostActivitySlice } from './HostSlotStack.vue'
 import type { ResponseOf } from '~/contracts'
 import { Icon } from '@iconify/vue'
 import {
@@ -29,6 +30,8 @@ import {
   pickString,
   statusTone,
 } from '../composables/maguire-helpers'
+import { resolveSpiderPalette } from '../composables/spider-palette'
+import HostSlotStack from './HostSlotStack.vue'
 
 type TopologyResp = ResponseOf<'mg-cluster.topology'>
 
@@ -89,6 +92,8 @@ interface RunGraphNode {
 interface WorkerGraphNode {
   id: string
   workerId: string
+  hostRole: string | null
+  workerConcurrency: number | null
   zone: string | null
   state: string
   partitions: number[]
@@ -106,6 +111,7 @@ interface WorkerGraphNode {
   isTelemetryStale: boolean
   activeSpiders: string[]
   activeRuns: string[]
+  activitySlices: HostActivitySlice[]
   primaryWaitCondition: string
   isOverflowSummary?: boolean
   overflowCount?: number
@@ -600,13 +606,26 @@ const rawWorkerEntries = computed(() => {
     const plugins = extractRecordList(activity, ['plugins'])
     const spiders = new Set<string>()
     const runs = new Set<string>()
+    const activitySlices: HostActivitySlice[] = []
     for (const act of rows) {
       const sid = pickString(act, ['spiderId'], '')
       const rid = pickString(act, ['runId'], '')
+      const executing = pickNumber(act, ['executing'], 0) ?? 0
+      const leasedPending = pickNumber(act, ['leasedPending'], 0) ?? 0
       if (sid)
         spiders.add(sid)
       if (rid)
         runs.add(rid)
+      if (sid && (executing > 0 || leasedPending > 0)) {
+        activitySlices.push({
+          runId: rid,
+          spiderId: sid,
+          spiderVersion: pickString(act, ['spiderVersion'], ''),
+          stage: pickString(act, ['stage'], ''),
+          executing,
+          leasedPending,
+        })
+      }
     }
 
     const rssMb = bytesToMb(
@@ -619,9 +638,13 @@ const rawWorkerEntries = computed(() => {
 
     const partitions = (partitionMap.get(workerId) ?? []).sort((a, b) => a - b)
     const zoneRaw = pickString(item, ['zone'], '') || pickString(activity, ['zone'], '')
+    const hostRole = pickString(activity, ['hostRole'], '') || pickString(item, ['hostRole'], '') || null
+    const workerConcurrency = pickNumber(activity, ['workerConcurrency'], null) ?? pickNumber(item, ['workerConcurrency'], null)
 
     return {
       workerId,
+      hostRole,
+      workerConcurrency,
       zone: zoneRaw.trim() || null,
       state: pickString(activity ?? item, ['state', 'status', 'healthState'], 'Unknown'),
       partitions,
@@ -639,6 +662,7 @@ const rawWorkerEntries = computed(() => {
       isTelemetryStale: pickBoolean(activity, ['isTelemetryStale', 'isStale'], pickBoolean(item, ['isTelemetryStale'], false)),
       activeSpiders: [...spiders],
       activeRuns: [...runs],
+      activitySlices,
       primaryWaitCondition: pickString(activity, ['primaryWaitCondition'], 'None'),
     }
   })
@@ -776,6 +800,8 @@ const diagram = computed(() => {
     visibleWorkerSpecs.push({
       id: 'worker:__overflow__',
       workerId: '',
+      hostRole: null,
+      workerConcurrency: null,
       zone: null,
       state: 'Active',
       partitions: [],
@@ -797,6 +823,7 @@ const diagram = computed(() => {
       isTelemetryStale: false,
       activeSpiders: [],
       activeRuns: [],
+      activitySlices: [],
       primaryWaitCondition: 'None',
       isOverflowSummary: true,
       overflowCount: rest.length,
@@ -937,7 +964,7 @@ const diagram = computed(() => {
   // 第 6 层：服务器 / Worker 节点实时运行态
   const workerNodes: WorkerGraphNode[] = []
   const workerY = cursorY + 58
-  const workerH = 166
+  const workerH = 224
   if (visibleWorkerSpecs.length > 0) {
     const totalRowW = visibleWorkerSpecs.length * workerW + (visibleWorkerSpecs.length - 1) * workerGap
     const startX = (width - totalRowW) / 2
@@ -1140,6 +1167,44 @@ const diagram = computed(() => {
     edges,
   }
 })
+
+/** 提取当前悬停节点对应的 Spider / Run，联动高亮 Host 内部同色 Worker 舱片 */
+const hoveredSpiderId = computed<string | null>(() => {
+  const hovered = hoveredNodeId.value
+  if (!hovered)
+    return null
+  if (hovered.startsWith('spider:'))
+    return hovered.slice('spider:'.length)
+  if (hovered.startsWith('run:')) {
+    const rid = hovered.slice('run:'.length)
+    return diagram.value.runNodes.find(r => r.scope.scopeId === rid)?.parentSpiderId ?? null
+  }
+  return null
+})
+
+const hoveredRunId = computed<string | null>(() => {
+  const hovered = hoveredNodeId.value
+  return hovered?.startsWith('run:')
+    ? hovered.slice('run:'.length)
+    : null
+})
+
+/** 将 Host 在线状态与实际任务执行态拆分表达 */
+function formatArchHostStatus(worker: WorkerGraphNode): string {
+  if (worker.isTelemetryStale)
+    return t('maguire.resources.arch_worker_status_stale')
+  if (worker.executing > 0)
+    return t('maguire.resources.arch_worker_status_executing')
+  return t('maguire.resources.arch_worker_status_idle')
+}
+
+function archHostStatusTone(worker: WorkerGraphNode): ReturnType<typeof healthTone> {
+  if (worker.isTelemetryStale)
+    return 'warning'
+  if (worker.executing > 0)
+    return 'success'
+  return healthTone(worker.state)
+}
 
 /** 计算悬停某节点时的关联边集合，用于高亮上下游调度路径 */
 const highlightedEdgeIds = computed(() => {
@@ -1434,7 +1499,10 @@ function formatWorkerPartitions(partitions: number[]): string {
                 @click="onSelectScope(spider.scope)"
               >
                 <div class="mg-node__top">
-                  <span class="mg-node__name mg-mono" :title="spider.scope.scopeId">{{ spider.scope.scopeId }}</span>
+                  <span class="mg-node__name mg-node__name--dot mg-mono" :title="spider.scope.scopeId">
+                    <i class="mg-spider-dot" :style="{ backgroundColor: resolveSpiderPalette(spider.scope.scopeId).color }" />
+                    <span>{{ spider.scope.scopeId }}</span>
+                  </span>
                   <span class="mg-node__badge mg-node__badge--info mg-mono">
                     {{ spider.scope.maxConcurrency !== null ? `≤ ${formatCount(spider.scope.maxConcurrency)}` : '∞' }}
                   </span>
@@ -1482,7 +1550,10 @@ function formatWorkerPartitions(partitions: number[]): string {
                   </XhTagRoot>
                 </div>
                 <div class="mg-node__meta mg-mono">
-                  <span>{{ run.parentSpiderId }}</span>
+                  <span class="mg-node__name--dot">
+                    <i class="mg-spider-dot" :style="{ backgroundColor: resolveSpiderPalette(run.parentSpiderId).color }" />
+                    <span>{{ run.parentSpiderId }}</span>
+                  </span>
                   <span>{{ run.routingLabel || (run.isActive ? `${t('maguire.resources.live_executing')} ${run.executing}` : `${run.succeeded}/${run.total}`) }}</span>
                 </div>
               </button>
@@ -1654,8 +1725,8 @@ function formatWorkerPartitions(partitions: number[]): string {
                       <XhTagRoot v-if="worker.zone" size="sm" variant="outline" tone="info">
                         <XhTagLabel>{{ worker.zone }}</XhTagLabel>
                       </XhTagRoot>
-                      <XhTagRoot size="sm" variant="subtle" :tone="worker.isTelemetryStale ? 'warning' : healthTone(worker.state)">
-                        <XhTagLabel>{{ worker.isTelemetryStale ? `${worker.state} · Stale` : worker.state }}</XhTagLabel>
+                      <XhTagRoot size="sm" variant="subtle" :tone="archHostStatusTone(worker)">
+                        <XhTagLabel>{{ formatArchHostStatus(worker) }}</XhTagLabel>
                       </XhTagRoot>
                     </div>
                   </div>
@@ -1665,15 +1736,18 @@ function formatWorkerPartitions(partitions: number[]): string {
                     <span v-if="worker.processorCount">{{ worker.processorCount }} vCPU</span>
                   </div>
 
+                  <HostSlotStack
+                    :concurrency="worker.workerConcurrency"
+                    :leased-pending="worker.leasedPending"
+                    :executing="worker.executing"
+                    :activities="worker.activitySlices"
+                    :is-stale="worker.isTelemetryStale"
+                    :highlight-spider-id="hoveredSpiderId"
+                    :highlight-run-id="hoveredRunId"
+                    compact
+                  />
+
                   <div class="mg-worker__grid">
-                    <div class="mg-worker__cell">
-                      <span class="mg-worker__k">{{ t('maguire.resources.arch_worker_exec_pending') }}</span>
-                      <strong class="mg-mono">{{ worker.executing }} / {{ worker.leasedPending }}</strong>
-                    </div>
-                    <div class="mg-worker__cell">
-                      <span class="mg-worker__k">HTTP / {{ t('maguire.resources.browser_sessions') }}</span>
-                      <strong class="mg-mono">{{ formatCount(worker.httpInUse) }} / {{ worker.browserSlots }}</strong>
-                    </div>
                     <div class="mg-worker__cell">
                       <span class="mg-worker__k">CPU</span>
                       <strong class="mg-mono">{{ formatCpu(worker.cpuPercent) }}</strong>
@@ -1690,6 +1764,11 @@ function formatWorkerPartitions(partitions: number[]): string {
                         v-for="sid in worker.activeSpiders.slice(0, 2)"
                         :key="sid"
                         class="mg-worker__pill mg-mono"
+                        :style="{
+                          backgroundColor: resolveSpiderPalette(sid).bg,
+                          borderColor: resolveSpiderPalette(sid).border,
+                          color: resolveSpiderPalette(sid).color,
+                        }"
                       >
                         {{ sid }}
                       </span>
@@ -2175,7 +2254,7 @@ function formatWorkerPartitions(partitions: number[]): string {
 
 .mg-limit-chip {
   display: inline-flex;
-  gap: var(--xh-space-1);
+  gap: var(--xh-space-2);
   align-items: center;
   padding: var(--xh-space-0_5) var(--xh-space-2);
   font: inherit;
@@ -2186,6 +2265,12 @@ function formatWorkerPartitions(partitions: number[]): string {
   border: 1px solid color-mix(in srgb, var(--xh-fg-warning) 42%, var(--xh-border-subtle));
   border-radius: var(--xh-shape-control);
   transition: border-color 0.15s ease;
+}
+
+.mg-limit-chip__val,
+.mg-limit-chip__rps {
+  padding-inline-start: var(--xh-space-2);
+  border-inline-start: 1px solid var(--xh-border-subtle);
 }
 
 .mg-limit-chip:not(:disabled):hover {
@@ -2352,6 +2437,21 @@ function formatWorkerPartitions(partitions: number[]): string {
   align-items: center;
   justify-content: space-between;
   font-size: var(--xh-font-size-xs);
+}
+
+.mg-node__name--dot {
+  display: inline-flex;
+  gap: var(--xh-space-1);
+  align-items: center;
+  min-inline-size: 0;
+}
+
+.mg-spider-dot {
+  display: block;
+  flex-shrink: 0;
+  inline-size: 0.4375rem;
+  block-size: 0.4375rem;
+  border-radius: var(--xh-shape-pill);
 }
 
 .mg-worker__pill {
