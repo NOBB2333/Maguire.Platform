@@ -838,20 +838,36 @@ const highlightedWorkerId = computed(() => {
 })
 
 const clusterCapabilities = computed(() => {
-  const caps = isRecord(topology.value?.capabilities) ? topology.value.capabilities as JsonRecord : null
+  const caps = isRecord(topology.value?.capabilities)
+    ? topology.value.capabilities as JsonRecord
+    : null
   if (!caps)
     return null
-  const js = isRecord(caps.jsSandbox) ? caps.jsSandbox as JsonRecord : null
-  const pw = isRecord(caps.playwright) ? caps.playwright as JsonRecord : null
+  const js = isRecord(caps.jsSandbox)
+    ? caps.jsSandbox as JsonRecord
+    : null
+  const pw = isRecord(caps.playwright)
+    ? caps.playwright as JsonRecord
+    : null
   return {
     jsEnabled: Boolean(js?.enabled),
-    jsActive: typeof js?.activeProcesses === 'number' ? js.activeProcesses : 0,
-    jsMax: typeof js?.maxProcesses === 'number' ? js.maxProcesses : 0,
-    jsTimeoutMs: typeof js?.maxTimeoutMs === 'number' ? js.maxTimeoutMs : 0,
-    jsMemoryMb: typeof js?.maxMemoryMb === 'number' ? js.maxMemoryMb : 0,
+    jsActive: typeof js?.activeProcesses === 'number'
+      ? js.activeProcesses
+      : 0,
+    jsMax: typeof js?.maxProcesses === 'number'
+      ? js.maxProcesses
+      : 0,
+    jsTimeoutMs: typeof js?.maxTimeoutMs === 'number'
+      ? js.maxTimeoutMs
+      : 0,
+    jsMemoryMb: typeof js?.maxMemoryMb === 'number'
+      ? js.maxMemoryMb
+      : 0,
     jsPermission: js?.permissionFlag !== false,
     pwAvailable: Boolean(pw?.available),
-    pwDetail: typeof pw?.detail === 'string' ? pw.detail : '',
+    pwDetail: typeof pw?.detail === 'string'
+      ? pw.detail
+      : '',
   }
 })
 

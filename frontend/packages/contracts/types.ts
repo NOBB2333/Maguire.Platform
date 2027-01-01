@@ -49782,7 +49782,7 @@ export interface operations {
                     reason?: string | null;
                     /** @description 可选目标租户 */
                     targetTenantId?: string | null;
-                    /** @description 暂停模式（Drain 或 HardPause） */
+                    /** @description 暂停模式（Drain 或 HardPause）或重跑模式（scrubbed 或 raw） */
                     mode?: string | null;
                     /**
                      * Format: int64
@@ -49866,7 +49866,7 @@ export interface operations {
                     reason?: string | null;
                     /** @description 可选目标租户 */
                     targetTenantId?: string | null;
-                    /** @description 暂停模式（Drain 或 HardPause） */
+                    /** @description 暂停模式（Drain 或 HardPause）或重跑模式（scrubbed 或 raw） */
                     mode?: string | null;
                     /**
                      * Format: int64
@@ -49950,7 +49950,7 @@ export interface operations {
                     reason?: string | null;
                     /** @description 可选目标租户 */
                     targetTenantId?: string | null;
-                    /** @description 暂停模式（Drain 或 HardPause） */
+                    /** @description 暂停模式（Drain 或 HardPause）或重跑模式（scrubbed 或 raw） */
                     mode?: string | null;
                     /**
                      * Format: int64
@@ -50034,7 +50034,7 @@ export interface operations {
                     reason?: string | null;
                     /** @description 可选目标租户 */
                     targetTenantId?: string | null;
-                    /** @description 暂停模式（Drain 或 HardPause） */
+                    /** @description 暂停模式（Drain 或 HardPause）或重跑模式（scrubbed 或 raw） */
                     mode?: string | null;
                     /**
                      * Format: int64

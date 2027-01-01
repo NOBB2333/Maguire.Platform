@@ -35,8 +35,8 @@ describe('extractSpiderDisplayNames', () => {
     })
 
     expect(map).toEqual({
-      schools: '高考院校库',
-      majors: '专业目录采集',
+      'schools': '高考院校库',
+      'majors': '专业目录采集',
       'weather-forecast': '天气预报采集',
     })
   })
@@ -75,7 +75,13 @@ describe('extractSpiderDisplayNames', () => {
     // Old rt-iso-a response MUST land in rt-iso-a only, NOT rt-iso-b
     resolveA({
       data: {
-        items: [{ packageId: 'pkg-a', spiderIds: ['s-a'], spiderDisplayNames: { 's-a': '运行域A名称' } }],
+        items: [
+          {
+            packageId: 'pkg-a',
+            spiderIds: ['s-a'],
+            spiderDisplayNames: { 's-a': '运行域A名称' },
+          },
+        ],
       },
     })
     await pendingA
@@ -84,7 +90,13 @@ describe('extractSpiderDisplayNames', () => {
     // Failed rt-iso-b MUST NOT cache empty forever; retry succeeds cleanly
     listSpy.mockResolvedValueOnce({
       data: {
-        items: [{ packageId: 'pkg-b', spiderIds: ['s-a'], spiderDisplayNames: { 's-a': '运行域B名称' } }],
+        items: [
+          {
+            packageId: 'pkg-b',
+            spiderIds: ['s-a'],
+            spiderDisplayNames: { 's-a': '运行域B名称' },
+          },
+        ],
       },
     } as Awaited<ReturnType<typeof mgSpiders.list>>)
     await names.ensureLoaded()
@@ -112,7 +124,13 @@ describe('extractSpiderDisplayNames', () => {
         httpStatus: 200,
         sampledAtUtc: new Date().toISOString(),
         data: {
-          items: [{ packageId: 'pkg-u', spiderIds: ['s-u'], spiderDisplayNames: { 's-u': '恢复后中文名' } }],
+          items: [
+            {
+              packageId: 'pkg-u',
+              spiderIds: ['s-u'],
+              spiderDisplayNames: { 's-u': '恢复后中文名' },
+            },
+          ],
         },
       })
 
@@ -125,7 +143,17 @@ describe('extractSpiderDisplayNames', () => {
     expect(names.displayNameOf('s-u')).toBe('恢复后中文名')
 
     // registerFromResponse also ignores unreachable responses and isolates targetKey
-    names.registerFromResponse({ coverage: 'unreachable', data: { items: [{ spiderIds: ['s-u'], spiderDisplayNames: { 's-u': '不应覆盖' } }] } }, 'rt-unreachable', true)
+    names.registerFromResponse({
+      coverage: 'unreachable',
+      data: {
+        items: [
+          {
+            spiderIds: ['s-u'],
+            spiderDisplayNames: { 's-u': '不应覆盖' },
+          },
+        ],
+      },
+    }, 'rt-unreachable', true)
     expect(names.displayNameOf('s-u')).toBe('恢复后中文名')
   })
 })

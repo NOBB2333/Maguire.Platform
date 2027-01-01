@@ -49,7 +49,7 @@ function makeTrace(exchangeId: string, taskId: string) {
   }
 }
 
-describe('HttpTraceInspector', () => {
+describe('httpTraceInspector', () => {
   beforeEach(() => {
     vi.restoreAllMocks()
     setActivePinia(createPinia())
@@ -82,7 +82,9 @@ describe('HttpTraceInspector', () => {
         coverage: 'complete',
         sampledAtUtc: '2027-01-01T00:00:01Z',
         totalCount: 1,
-        items: [makeTrace('ex-2', req.taskId)],
+        items: [
+          makeTrace('ex-2', req.taskId),
+        ],
         errorMessage: null,
       }
     })
@@ -162,7 +164,9 @@ describe('HttpTraceInspector', () => {
       coverage: 'complete',
       sampledAtUtc: '2027-01-01T00:00:01Z',
       totalCount: 1,
-      items: [makeTrace('ex-10', '18202')],
+      items: [
+        makeTrace('ex-10', '18202'),
+      ],
       errorMessage: null,
     })
 

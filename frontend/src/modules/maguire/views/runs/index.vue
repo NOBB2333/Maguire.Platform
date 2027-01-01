@@ -431,8 +431,12 @@ const spiderSelectOptions = computed(() => {
     label: spiderNames.formatSpiderLabel(item.spiderId),
     value: item.spiderId,
   }))
-  if (createForm.spiderId && !list.some(item => item.value === createForm.spiderId))
-    list.unshift({ label: spiderNames.formatSpiderLabel(createForm.spiderId), value: createForm.spiderId })
+  if (createForm.spiderId && !list.some(item => item.value === createForm.spiderId)) {
+    list.unshift({
+      label: spiderNames.formatSpiderLabel(createForm.spiderId),
+      value: createForm.spiderId,
+    })
+  }
   return list
 })
 

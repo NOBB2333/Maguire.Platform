@@ -49729,7 +49729,7 @@
                     "maxLength": 64
                   },
                   "mode": {
-                    "description": "\u6682\u505C\u6A21\u5F0F\uFF08Drain \u6216 HardPause\uFF09",
+                    "description": "\u6682\u505C\u6A21\u5F0F\uFF08Drain \u6216 HardPause\uFF09\u6216\u91CD\u8DD1\u6A21\u5F0F\uFF08scrubbed \u6216 raw\uFF09",
                     "type": [
                       "string",
                       "null"
@@ -49911,7 +49911,7 @@
                     "maxLength": 64
                   },
                   "mode": {
-                    "description": "\u6682\u505C\u6A21\u5F0F\uFF08Drain \u6216 HardPause\uFF09",
+                    "description": "\u6682\u505C\u6A21\u5F0F\uFF08Drain \u6216 HardPause\uFF09\u6216\u91CD\u8DD1\u6A21\u5F0F\uFF08scrubbed \u6216 raw\uFF09",
                     "type": [
                       "string",
                       "null"
@@ -50093,7 +50093,7 @@
                     "maxLength": 64
                   },
                   "mode": {
-                    "description": "\u6682\u505C\u6A21\u5F0F\uFF08Drain \u6216 HardPause\uFF09",
+                    "description": "\u6682\u505C\u6A21\u5F0F\uFF08Drain \u6216 HardPause\uFF09\u6216\u91CD\u8DD1\u6A21\u5F0F\uFF08scrubbed \u6216 raw\uFF09",
                     "type": [
                       "string",
                       "null"
@@ -50275,7 +50275,7 @@
                     "maxLength": 64
                   },
                   "mode": {
-                    "description": "\u6682\u505C\u6A21\u5F0F\uFF08Drain \u6216 HardPause\uFF09",
+                    "description": "\u6682\u505C\u6A21\u5F0F\uFF08Drain \u6216 HardPause\uFF09\u6216\u91CD\u8DD1\u6A21\u5F0F\uFF08scrubbed \u6216 raw\uFF09",
                     "type": [
                       "string",
                       "null"

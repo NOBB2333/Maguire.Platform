@@ -386,7 +386,9 @@ const fields = computed<ListFieldSchema[]>(() => [
     order: 6,
     render: (row) => {
       const r = asRow(row)
-      const caps = r.requiredCapabilities.length > 0 ? r.requiredCapabilities : ['http']
+      const caps = r.requiredCapabilities.length > 0
+        ? r.requiredCapabilities
+        : ['http']
       return h('div', { class: 'mg-cap-tags' }, caps.map((cap) => {
         const meta = capabilityLabel(cap)
         return renderTag(meta.text, meta.tone)
@@ -740,7 +742,9 @@ function launchRun(row: SpiderRow, operationId?: string): void {
   const sameActive = activeSpider.value?.spiderId === row.spiderId
   if (sameActive && selectedVersion.value && selectedVersion.value !== row.defaultVersion)
     query.version = selectedVersion.value
-  const resolvedOp = operationId ?? (sameActive && !opsLoading.value ? operations.value[0]?.operationId : undefined)
+  const resolvedOp = operationId ?? (sameActive && !opsLoading.value
+    ? operations.value[0]?.operationId
+    : undefined)
   if (resolvedOp && isActionableId(resolvedOp))
     query.operationId = resolvedOp
   if (ctx.runtimeCode)
@@ -758,7 +762,9 @@ function launchCreatePlan(row: SpiderRow, operationId?: string): void {
   const sameActive = activeSpider.value?.spiderId === row.spiderId
   if (sameActive && selectedVersion.value && selectedVersion.value !== row.defaultVersion)
     query.version = selectedVersion.value
-  const resolvedOp = operationId ?? (sameActive && !opsLoading.value ? operations.value[0]?.operationId : undefined)
+  const resolvedOp = operationId ?? (sameActive && !opsLoading.value
+    ? operations.value[0]?.operationId
+    : undefined)
   if (resolvedOp && isActionableId(resolvedOp))
     query.operationId = resolvedOp
   if (ctx.runtimeCode)

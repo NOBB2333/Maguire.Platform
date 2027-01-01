@@ -24,7 +24,9 @@ export function extractSpiderDisplayNames(rawData: unknown): Record<string, stri
     if (mapRaw && typeof mapRaw === 'object' && !Array.isArray(mapRaw)) {
       for (const [id, label] of Object.entries(mapRaw as Record<string, unknown>)) {
         const trimmedId = id.trim()
-        const trimmedLabel = typeof label === 'string' ? label.trim() : ''
+        const trimmedLabel = typeof label === 'string'
+          ? label.trim()
+          : ''
         if (trimmedId && trimmedLabel && !result[trimmedId])
           result[trimmedId] = trimmedLabel
       }
@@ -37,8 +39,12 @@ export function extractSpiderDisplayNames(rawData: unknown): Record<string, stri
     const expandedIds = pickStringArray(item, ['spiderIds'])
     const targetIds = expandedIds.length > 0
       ? expandedIds
-      : [pickString(item, ['spiderId', 'id'], '')].filter(Boolean)
-    const singleId = targetIds.length === 1 ? targetIds[0] : undefined
+      : [
+          pickString(item, ['spiderId', 'id'], ''),
+        ].filter(Boolean)
+    const singleId = targetIds.length === 1
+      ? targetIds[0]
+      : undefined
     if (singleId && !result[singleId])
       result[singleId] = fallbackLabel
   }
@@ -130,7 +136,9 @@ export function useSpiderDisplayNames() {
     if (!trimmed)
       return '-'
     const displayName = displayNameOf(trimmed)
-    return displayName ? `${displayName} (${trimmed})` : trimmed
+    return displayName
+      ? `${displayName} (${trimmed})`
+      : trimmed
   }
 
   /** 渲染「主标题中文名 + 副标题等宽 spiderId」双行单元格，无中文名时仅显示 ID */
