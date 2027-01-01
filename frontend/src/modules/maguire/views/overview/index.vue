@@ -310,9 +310,9 @@ function parseTopologyWorkers(resp: TopologyResp | null): OverviewWorkerRow[] {
   })
 }
 
-/** 解析逻辑 Spider 目录摘要，并顺带更新共享显示名缓存 */
+/** 按 spiderId 去重解析默认激活逻辑 Spider 目录，避免历史版本重复计数 */
 function parseSpiderRows(rawData: unknown): OverviewSpiderRow[] {
-  const rows: OverviewSpiderRow[] = []
+  const byId = new Map<string, { row: OverviewSpiderRow, active: boolean }>()
   for (const item of extractRecordList(rawData, ['items', 'spiders', 'data'])) {
     const spiderIds = Array.isArray(item.spiderIds)
       ? item.spiderIds.map(v => String(v)).filter(Boolean)
@@ -325,19 +325,34 @@ function parseSpiderRows(rawData: unknown): OverviewSpiderRow[] {
           : [])
     const defaultVersion = pickString(item, ['defaultVersion', 'activeVersion', 'version'], '-')
     const packageId = pickString(item, ['packageId', 'packageCode'], '-')
+    const isActive = pickBoolean(item, ['isDefaultActive'], false)
+      || pickString(item, ['state'], '').toLowerCase() === 'active'
     const operations = Array.isArray(item.operations)
       ? item.operations.length
       : (pickNumber(item, ['operationCount'], 0) ?? 0)
     for (const tid of targets) {
-      rows.push({
+      const candidate = {
         spiderId: tid,
         defaultVersion,
         operationCount: operations,
         packageId,
-      })
+      }
+      const prev = byId.get(tid)
+      // 优先保留默认激活版本；同激活态时保留更高版本号
+      if (!prev) {
+        byId.set(tid, { row: candidate, active: isActive })
+      }
+      else if (isActive && !prev.active) {
+        byId.set(tid, { row: candidate, active: isActive })
+      }
+      else if (isActive === prev.active && defaultVersion.localeCompare(prev.row.defaultVersion, undefined, { numeric: true }) > 0) {
+        byId.set(tid, { row: candidate, active: isActive })
+      }
     }
   }
-  return rows
+  return [
+    ...byId.values(),
+  ].map(entry => entry.row)
 }
 
 /** 解析 Cronos 调度计划列表 */
@@ -1203,17 +1218,20 @@ const secondaryStripItems = computed(() => {
   ]
 })
 
-/** 数据集 Top 5 排行表列定义 */
-const topDatasets = computed(() => datasetItems.value.slice(0, 5))
+/** 数据集明细排行表（全宽展示避免左右不对称） */
+const topDatasets = computed(() => datasetItems.value.slice(0, 8))
 
 const datasetColumns = computed<XDataTableColumn<DatasetItem>[]>(() => [
   {
     key: 'tableName',
     title: t('maguire.overview.ds_table_size'),
-    render: row => h('div', { class: 'mg-cell-stack' }, [
-      h('span', { class: 'mg-cell-primary' }, row.displayName || row.tableName),
-      h('span', { class: 'mg-cell-sub mg-mono' }, row.tableName),
-    ]),
+    render: (row) => {
+      const shortTable = row.tableName.replace(/^datasets\./i, '')
+      return h('div', { class: 'mg-cell-stack', title: `${row.displayName || shortTable} (${row.tableName})` }, [
+        h('span', { class: 'mg-cell-primary mg-cell-ellipsis-wide' }, row.displayName || shortTable),
+        h('span', { class: 'mg-cell-sub mg-mono mg-cell-ellipsis-wide' }, shortTable),
+      ])
+    },
   },
   {
     key: 'spiderId',
@@ -1224,13 +1242,33 @@ const datasetColumns = computed<XDataTableColumn<DatasetItem>[]>(() => [
     key: 'rowCount',
     title: t('maguire.overview.ds_rows'),
     width: '5.5rem',
-    render: row => formatCount(row.rowCount),
+    align: 'right',
+    render: row => h('span', { class: 'mg-mono' }, formatCount(row.rowCount)),
   },
   {
     key: 'totalSizeBytes',
     title: t('maguire.overview.sub_size'),
     width: '6rem',
-    render: row => formatFileSize(row.totalSizeBytes ?? 0),
+    align: 'right',
+    render: row => h('span', { class: 'mg-mono' }, formatFileSize(row.totalSizeBytes ?? 0)),
+  },
+  {
+    key: 'latestRunId',
+    title: t('maguire.overview.col_run_id'),
+    width: '5.25rem',
+    render: row => row.latestRunId && isActionableId(row.latestRunId)
+      ? h('button', {
+          type: 'button',
+          class: 'mg-link-btn mg-mono',
+          onClick: () => jumpToRun(row.latestRunId!),
+        }, `#${row.latestRunId}`)
+      : '-',
+  },
+  {
+    key: 'latestCollectedAtUtc',
+    title: t('maguire.overview.col_time'),
+    width: '7rem',
+    render: row => formatShortTime(row.latestCollectedAtUtc, true),
   },
   {
     key: 'actions',
@@ -1257,7 +1295,7 @@ const recentRunColumns = computed<XDataTableColumn<NormalizedRunItem>[]>(() => [
   {
     key: 'runId',
     title: t('maguire.overview.col_run_id'),
-    width: '5.5rem',
+    width: '4.25rem',
     render: row => h('button', {
       type: 'button',
       class: 'mg-link-btn mg-mono',
@@ -1267,18 +1305,20 @@ const recentRunColumns = computed<XDataTableColumn<NormalizedRunItem>[]>(() => [
   {
     key: 'spiderId',
     title: t('maguire.overview.col_spider'),
+    minWidth: 120,
+    ellipsis: true,
     render: row => spiderNames.renderSpiderCell(row.spiderId, () => jumpToRun(row.runId)),
   },
   {
     key: 'state',
     title: t('maguire.overview.col_state'),
-    width: '6rem',
+    width: '4.5rem',
     render: row => renderRunStateTag(row.state),
   },
   {
     key: 'progress',
     title: t('maguire.overview.col_progress'),
-    width: '9.5rem',
+    width: '7rem',
     render: (row) => {
       const denom = Math.max(row.discoveredCount, row.totalMaterializedTaskCount, 0)
       const pct = denom > 0
@@ -1303,35 +1343,29 @@ const recentRunColumns = computed<XDataTableColumn<NormalizedRunItem>[]>(() => [
   {
     key: 'startedAtUtc',
     title: t('maguire.overview.col_started'),
-    width: '7rem',
+    width: '5.5rem',
     render: row => formatShortTime(row.startedAtUtc || row.createdAtUtc, true),
   },
   {
     key: 'actions',
     title: t('maguire.overview.col_actions'),
-    width: '6.5rem',
-    render: row => h('div', { class: 'mg-inline-actions' }, [
-      h(XhButton, {
-        size: 'sm',
-        variant: 'ghost',
-        class: 'mg-nowrap',
+    width: '4.75rem',
+    render: row => h('div', { class: 'mg-inline-links' }, [
+      h('button', {
+        type: 'button',
+        class: 'mg-link-btn mg-nowrap',
         onClick: () => drillTo('/maguire/results', {
           runId: row.runId,
           ...(ctx.runtimeCode
             ? { runtimeCode: ctx.runtimeCode }
             : {}),
         }),
-      }, {
-        default: () => h(XhButtonLabel, null, () => t('maguire.overview.action_view_data')),
-      }),
-      h(XhButton, {
-        size: 'sm',
-        variant: 'ghost',
-        class: 'mg-nowrap',
+      }, t('maguire.overview.action_view_data')),
+      h('button', {
+        type: 'button',
+        class: 'mg-link-btn mg-nowrap',
         onClick: () => jumpToRun(row.runId, 'traces'),
-      }, {
-        default: () => h(XhButtonLabel, null, () => t('maguire.overview.action_view_traces')),
-      }),
+      }, t('maguire.overview.action_view_traces')),
     ]),
   },
 ])
@@ -1341,30 +1375,34 @@ const incidentColumns = computed<XDataTableColumn<AlertIncidentRow>[]>(() => [
   {
     key: 'severity',
     title: t('maguire.overview.col_severity'),
-    width: '4.5rem',
+    width: '4rem',
     render: row => renderTag(severityLabel(row.severity), severityTone(row.severity)),
   },
   {
     key: 'runtimeCode',
     title: t('maguire.overview.col_runtime'),
-    width: '6.5rem',
-    render: row => row.runtimeCode,
+    width: '7rem',
+    ellipsis: true,
+    render: row => h('span', { class: 'mg-cell-ellipsis', title: row.runtimeCode }, row.runtimeCode),
   },
   {
     key: 'targetKey',
     title: t('maguire.overview.col_target'),
+    minWidth: 110,
+    ellipsis: true,
     render: row => h('span', { class: 'mg-cell-ellipsis', title: row.targetKey }, row.targetKey),
   },
   {
     key: 'occurrenceCount',
     title: t('maguire.overview.col_count'),
-    width: '3.5rem',
-    render: row => formatCount(row.occurrenceCount),
+    width: '3.25rem',
+    align: 'right',
+    render: row => h('span', { class: 'mg-mono' }, formatCount(row.occurrenceCount)),
   },
   {
     key: 'lastOccurredAtUtc',
     title: t('maguire.overview.col_time'),
-    width: '6.5rem',
+    width: '5.75rem',
     render: row => formatShortTime(row.lastOccurredAtUtc, true),
   },
 ])
@@ -1374,21 +1412,23 @@ const workerColumns = computed<XDataTableColumn<OverviewWorkerRow>[]>(() => [
   {
     key: 'workerId',
     title: t('maguire.overview.col_node'),
-    render: row => h('div', { class: 'mg-cell-stack' }, [
-      h('span', { class: 'mg-cell-primary mg-mono' }, row.workerId),
+    minWidth: 140,
+    ellipsis: true,
+    render: row => h('div', { class: 'mg-cell-stack', title: row.workerId }, [
+      h('span', { class: 'mg-cell-primary mg-mono mg-cell-ellipsis-node' }, row.workerId),
       h('span', { class: 'mg-cell-sub' }, hostRoleLabel(row.hostRole)),
     ]),
   },
   {
     key: 'zone',
     title: t('maguire.overview.col_zone'),
-    width: '5rem',
+    width: '4.25rem',
     render: row => row.zone || '-',
   },
   {
     key: 'cpuPercent',
     title: t('maguire.overview.col_cpu'),
-    width: '6.5rem',
+    width: '4.5rem',
     render: (row) => {
       if (row.cpuPercent === null)
         return h('span', { class: 'mg-cell-sub' }, '-')
@@ -1413,7 +1453,7 @@ const workerColumns = computed<XDataTableColumn<OverviewWorkerRow>[]>(() => [
   {
     key: 'rssMb',
     title: t('maguire.overview.col_rss'),
-    width: '6.5rem',
+    width: '4.25rem',
     render: (row) => {
       if (row.rssMb === null)
         return '-'
@@ -1426,13 +1466,14 @@ const workerColumns = computed<XDataTableColumn<OverviewWorkerRow>[]>(() => [
   {
     key: 'shardCount',
     title: t('maguire.overview.col_shards'),
-    width: '3.5rem',
-    render: row => formatCount(row.shardCount),
+    width: '2.75rem',
+    align: 'right',
+    render: row => h('span', { class: 'mg-mono' }, formatCount(row.shardCount)),
   },
   {
     key: 'state',
     title: t('maguire.overview.col_heartbeat'),
-    width: '6.5rem',
+    width: '5rem',
     render: (row) => {
       if (row.isStale || row.isTelemetryStale)
         return renderTag(t('maguire.overview.state_stale'), 'warning')
@@ -1872,8 +1913,8 @@ onMounted(() => {
         </button>
       </section>
 
-      <!-- Row 2 (8:4)：运行时指标趋势 + 集群容量与配额水位 -->
-      <div class="mg-grid-8-4">
+      <!-- Row 2 (7:5)：运行时指标趋势 + 集群容量与配额水位（等高拉伸对齐） -->
+      <div class="mg-grid-7-5">
         <MaguirePageCard
           v-if="canReadDashboard"
           icon="lucide:trending-up"
@@ -2149,6 +2190,7 @@ onMounted(() => {
                 name-field="name"
                 value-field="value"
                 layout="treemap"
+                color-by="value"
                 :format="formatFileSize"
                 :locale="locale"
                 :aria-label="t('maguire.overview.viz_datasets_title')"
@@ -2173,7 +2215,7 @@ onMounted(() => {
             </XhEmptyStateRoot>
           </div>
 
-          <!-- 统一产出与 CAS 去重摘要胶囊 -->
+          <!-- 统一产出与 CAS 去重摘要胶囊（与右侧调用结果 4 格镜像对齐） -->
           <div class="mg-output-chips">
             <div class="mg-output-chip">
               <span class="mg-cell-sub">{{ t('maguire.overview.output_json_records') }}</span>
@@ -2192,14 +2234,6 @@ onMounted(() => {
               <strong class="mg-mono">{{ outputSummary.dedupSavingsBytes !== null ? formatFileSize(outputSummary.dedupSavingsBytes) : '-' }}</strong>
             </div>
           </div>
-
-          <XDataTable
-            v-if="topDatasets.length > 0"
-            :columns="datasetColumns"
-            :data="topDatasets"
-            row-key="schemaId"
-            :loading="loading"
-          />
         </MaguirePageCard>
 
         <MaguirePageCard
@@ -2289,7 +2323,7 @@ onMounted(() => {
             </div>
           </div>
 
-          <div v-else class="mg-empty-box">
+          <div v-else class="mg-empty-box mg-delivery-empty">
             <XhEmptyStateRoot size="sm">
               <XhEmptyStateIndicator>
                 <Icon icon="lucide:radar" width="22" height="22" />
@@ -2303,11 +2337,31 @@ onMounted(() => {
               <XhButtonLabel>{{ t('maguire.overview.action_open_tryit') }}</XhButtonLabel>
             </XhButton>
           </div>
+
+          <!-- 与左侧数据集产出 4 格芯片镜像对齐的调用结果分布 -->
+          <div class="mg-output-chips">
+            <div class="mg-output-chip">
+              <span class="mg-cell-sub">{{ t('maguire.overview.del_succeeded') }}</span>
+              <strong class="mg-mono">{{ formatCount(effectiveCalls.succeeded) }}</strong>
+            </div>
+            <div class="mg-output-chip">
+              <span class="mg-cell-sub">{{ t('maguire.overview.del_failed') }}</span>
+              <strong class="mg-mono">{{ formatCount(effectiveCalls.failed) }}</strong>
+            </div>
+            <div class="mg-output-chip">
+              <span class="mg-cell-sub">{{ t('maguire.overview.del_rejected') }}</span>
+              <strong class="mg-mono">{{ formatCount(effectiveCalls.rejected) }}</strong>
+            </div>
+            <div class="mg-output-chip">
+              <span class="mg-cell-sub">{{ t('maguire.overview.del_async_jobs') }}</span>
+              <strong class="mg-mono">{{ formatCount(effectiveCalls.asyncJobs) }}</strong>
+            </div>
+          </div>
         </MaguirePageCard>
       </div>
 
-      <!-- Row 4 (7:5)：最近采集运行 + 待处置告警 -->
-      <div class="mg-grid-7-5">
+      <!-- Row 4 (6:6)：最近采集运行 + 待处置告警（对称等高） -->
+      <div class="mg-grid-2">
         <MaguirePageCard
           v-if="canReadRuns"
           icon="lucide:list-checks"
@@ -2322,7 +2376,7 @@ onMounted(() => {
           <XDataTable
             v-if="recentRuns.length > 0"
             :columns="recentRunColumns"
-            :data="recentRuns"
+            :data="recentRuns.slice(0, 5)"
             row-key="runId"
             :loading="loading"
           />
@@ -2354,7 +2408,7 @@ onMounted(() => {
           <XDataTable
             v-if="unresolvedIncidents.length > 0"
             :columns="incidentColumns"
-            :data="unresolvedIncidents.slice(0, 6)"
+            :data="unresolvedIncidents.slice(0, 5)"
             row-key="id"
             :loading="loading"
           />
@@ -2368,6 +2422,17 @@ onMounted(() => {
                 {{ t('maguire.overview.alerts_empty_desc', { count: enabledRulesCount }) }}
               </XhEmptyStateDescription>
             </XhEmptyStateRoot>
+            <div v-if="alertRules.length > 0" class="mg-chip-row">
+              <XhTagRoot
+                v-for="rule in alertRules.filter(r => r.isEnabled).slice(0, 4)"
+                :key="rule.id"
+                variant="subtle"
+                size="sm"
+                :tone="severityTone(rule.severity)"
+              >
+                <XhTagLabel>{{ rule.name }}</XhTagLabel>
+              </XhTagRoot>
+            </div>
             <XhButton size="sm" variant="outline" class="mg-nowrap" @click="drillTo('/maguire/alerts', { tab: 'rules' })">
               <XhButtonLabel>{{ t('maguire.overview.action_manage_rules') }}</XhButtonLabel>
             </XhButton>
@@ -2465,19 +2530,40 @@ onMounted(() => {
           <XDataTable
             v-if="catalogMode === 'spiders'"
             :columns="spiderColumns"
-            :data="spiderRows.slice(0, 8)"
+            :data="spiderRows.slice(0, 5)"
             row-key="spiderId"
             :loading="loading"
           />
           <XDataTable
             v-else
             :columns="planColumns"
-            :data="planRows.slice(0, 8)"
+            :data="planRows.slice(0, 5)"
             row-key="planId"
             :loading="loading"
           />
         </MaguirePageCard>
       </div>
+
+      <!-- Row 6（全宽）：物理数据集明细排行，避免嵌套在双栏卡内导致左右失衡 -->
+      <MaguirePageCard
+        v-if="(canReadResults || canReadDashboard) && topDatasets.length > 0"
+        icon="lucide:table-2"
+        :title="t('maguire.overview.ds_table_size')"
+        :subtitle="t('maguire.overview.viz_datasets_desc')"
+        :loading="loading"
+      >
+        <template #extra>
+          <XhButton size="sm" variant="ghost" class="mg-nowrap" @click="drillTo('/maguire/results')">
+            <XhButtonLabel>{{ t('maguire.overview.action_view_all') }}</XhButtonLabel>
+          </XhButton>
+        </template>
+        <XDataTable
+          :columns="datasetColumns"
+          :data="topDatasets"
+          row-key="schemaId"
+          :loading="loading"
+        />
+      </MaguirePageCard>
     </div>
   </XPageShell>
 </template>
@@ -2704,18 +2790,35 @@ onMounted(() => {
   display: grid;
   grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
   gap: var(--xh-space-3);
+  align-items: stretch;
 }
 
 .mg-grid-7-5 {
   display: grid;
   grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
   gap: var(--xh-space-3);
+  align-items: stretch;
 }
 
 .mg-grid-2 {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--xh-space-3);
+  align-items: stretch;
+}
+
+.mg-overview :deep(.mg-card) {
+  block-size: 100%;
+}
+
+.mg-overview :deep(.mg-card__body) {
+  justify-content: space-between;
+}
+
+.mg-overview :deep(.mg-card__subtitle) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .mg-chart-meta-bar {
@@ -2725,13 +2828,19 @@ onMounted(() => {
 }
 
 .mg-chart-stage {
-  min-block-size: 17rem;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: center;
+  min-block-size: 17.5rem;
 }
 
 .mg-capacity-panel {
   display: flex;
+  flex: 1;
   flex-direction: column;
   gap: var(--xh-space-3);
+  justify-content: space-between;
 }
 
 .mg-donut-wrap {
@@ -2770,7 +2879,6 @@ onMounted(() => {
   gap: var(--xh-space-2);
   padding: var(--xh-space-2_5) var(--xh-space-3);
   background-color: var(--xh-bg-subtle);
-  border: 1px solid var(--xh-border-subtle);
   border-radius: var(--xh-shape-inset);
 }
 
@@ -2813,11 +2921,10 @@ onMounted(() => {
   display: flex;
   gap: var(--xh-space-1_5);
   align-items: center;
-  padding: var(--xh-space-1_5) var(--xh-space-2_5);
+  padding: var(--xh-space-2) var(--xh-space-2_5);
   font-size: var(--xh-text-caption-size);
   color: var(--xh-fg-success);
   background-color: var(--xh-bg-subtle);
-  border: 1px solid var(--xh-border-subtle);
   border-radius: var(--xh-shape-inset);
 }
 
@@ -2839,13 +2946,15 @@ onMounted(() => {
 }
 
 .mg-treemap-box {
-  min-block-size: 14rem;
+  flex: 1;
+  min-block-size: 15.5rem;
 }
 
 .mg-output-chips {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: var(--xh-space-2);
+  margin-block-start: auto;
 }
 
 .mg-output-chip {
@@ -2855,6 +2964,10 @@ onMounted(() => {
   padding: var(--xh-space-2);
   background-color: var(--xh-bg-subtle);
   border-radius: var(--xh-shape-inset);
+}
+
+.mg-output-chip strong {
+  font-variant-numeric: tabular-nums;
 }
 
 .mg-micro-stats {
@@ -2868,8 +2981,11 @@ onMounted(() => {
 
 .mg-stacked-charts {
   display: flex;
+  flex: 1;
   flex-direction: column;
   gap: var(--xh-space-3);
+  justify-content: center;
+  min-block-size: 15.5rem;
 }
 
 .mg-stacked-chart-item {
@@ -2886,18 +3002,23 @@ onMounted(() => {
 
 .mg-empty-box {
   display: flex;
+  flex: 1;
   flex-direction: column;
   gap: var(--xh-space-2);
   align-items: center;
   justify-content: center;
-  min-block-size: 11rem;
+  min-block-size: 12rem;
   padding: var(--xh-space-3);
   background-color: var(--xh-bg-subtle);
   border-radius: var(--xh-shape-inset);
 }
 
+.mg-delivery-empty {
+  min-block-size: 15.5rem;
+}
+
 .mg-empty-box--healthy {
-  min-block-size: 12rem;
+  min-block-size: 13rem;
 }
 
 .mg-icon-success {
@@ -2969,6 +3090,7 @@ onMounted(() => {
 
 .mg-mono {
   font-family: var(--xh-font-family-mono);
+  font-variant-numeric: tabular-nums;
 }
 
 :deep(.mg-cell-stack) {
@@ -2991,9 +3113,33 @@ onMounted(() => {
 
 :deep(.mg-cell-ellipsis) {
   display: block;
-  max-inline-size: 12rem;
+  max-inline-size: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:deep(.mg-cell-ellipsis-node) {
+  display: block;
+  max-inline-size: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:deep(.mg-cell-ellipsis-wide) {
+  display: block;
+  max-inline-size: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:deep(.mg-inline-links) {
+  display: inline-flex;
+  gap: var(--xh-space-2);
+  align-items: center;
+  font-size: var(--xh-text-caption-size);
   white-space: nowrap;
 }
 

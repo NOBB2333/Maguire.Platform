@@ -1,0 +1,29 @@
+{
+  "datasets": {
+    "BrowserSnapshotDto": {
+      "displayName": "浏览器渲染快照",
+      "description": "Playwright Chromium 渲染后的网页 DOM 标题、H1、链接数、脚本数与耗时快照",
+      "fields": {
+        "requestedUrl": { "label": "请求地址" },
+        "finalUrl": { "label": "最终地址" },
+        "statusCode": { "label": "HTTP 状态码" },
+        "title": { "label": "页面标题" },
+        "metaDescription": { "label": "Meta 描述" },
+        "primaryHeading": { "label": "主标题 H1" },
+        "linkCount": { "label": "超链接数" },
+        "scriptCount": { "label": "脚本标签数" },
+        "htmlBytes": { "label": "HTML 字节数" },
+        "renderElapsedMs": { "label": "渲染总耗时(ms)" }
+      }
+    },
+    "BrowserSnapshotBatchDto": {
+      "displayName": "快照批次汇总",
+      "description": "单次 snapshot.tour 扇出任务批次摘要",
+      "fields": {
+        "batchKey": { "label": "批次标识" },
+        "urlCount": { "label": "目标网页数" },
+        "targetUrls": { "label": "目标 URL 列表" }
+      }
+    }
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "manifestVersion": 2,
+  "packageId": "maguire.samples.browser-dynamic-probe",
+  "version": "1.0.0",
+  "sdkVersion": "1.2.0",
+  "runtime": "managed",
+  "entryAssembly": "Maguire.Spiders.BrowserDynamicProbe.dll",
+  "entryType": "Maguire.Sdk.Generated.GeneratedSpiderPackageRegistration_Maguire_Spiders_BrowserDynamicProbe",
+  "spiders": [
+    {
+      "id": "browser-dynamic-probe",
+      "displayName": "动态页面渲染探针",
+      "operations": [
+        "probe.batch",
+        "probe.page"
+      ]
+    }
+  ],
+  "requiredCapabilities": [
+    "transport.playwright.v1"
+  ],
+  "configurationSchema": "schemas/config.json",
+  "datasetSchema": "schemas/datasets.json",
+  "documentation": {
+    "root": "docs",
+    "entry": "docs/README.md"
+  }
+}

@@ -296,7 +296,7 @@ onUnmounted(() => {
 }
 
 .mg-context-bar__field--tenant {
-  inline-size: 8.5rem;
+  inline-size: 10.5rem;
 }
 
 .mg-context-bar__auto-group {

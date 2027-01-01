@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <PackageReference Include="Maguire.Sdk" Version="1.2.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Update="spider.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="schemas\**\*" CopyToOutputDirectory="PreserveNewest" Link="schemas\%(RecursiveDir)%(Filename)%(Extension)" />
+    <None Include="docs\**\*" CopyToOutputDirectory="PreserveNewest" Link="docs\%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

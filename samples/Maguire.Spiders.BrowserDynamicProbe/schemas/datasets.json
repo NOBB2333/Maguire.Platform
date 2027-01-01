@@ -1,0 +1,30 @@
+{
+  "datasets": {
+    "DynamicProbeResultDto": {
+      "displayName": "动态页面探针结果",
+      "description": "Playwright 渲染后正文完整性、标题/脚本标签与关键字命中探测结果",
+      "fields": {
+        "targetUrl": { "label": "目标地址" },
+        "finalUrl": { "label": "最终地址" },
+        "statusCode": { "label": "HTTP 状态码" },
+        "responseHeaderCount": { "label": "响应头数量" },
+        "hasHeadingTag": { "label": "包含标题/Main标签" },
+        "hasScriptTag": { "label": "包含脚本标签" },
+        "expectedKeyword": { "label": "预期关键字" },
+        "keywordMatched": { "label": "关键字命中" },
+        "visibleTextLength": { "label": "可见正文长度" },
+        "textSample": { "label": "正文摘要" },
+        "renderElapsedMs": { "label": "渲染耗时(ms)" }
+      }
+    },
+    "DynamicProbeBatchDto": {
+      "displayName": "探针批次汇总",
+      "description": "单次 probe.batch 扇出探针任务摘要",
+      "fields": {
+        "batchKey": { "label": "批次标识" },
+        "targetCount": { "label": "探测页数" },
+        "expectedKeyword": { "label": "预期关键字" }
+      }
+    }
+  }
+}

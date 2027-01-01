@@ -1,0 +1,25 @@
+{
+  "type": "object",
+  "title": "动态页面渲染探针配置",
+  "properties": {
+    "url": {
+      "type": "string",
+      "title": "目标网页 URL（probe.page 使用）",
+      "default": "https://example.com/"
+    },
+    "expectedKeyword": {
+      "type": "string",
+      "title": "预期正文关键字（留空不校验）",
+      "default": "Example"
+    },
+    "urls": {
+      "type": "array",
+      "items": { "type": "string" },
+      "title": "批量目标网页 URL 列表（probe.batch 使用）",
+      "default": [
+        "https://example.com/",
+        "https://httpbin.org/html"
+      ]
+    }
+  }
+}
