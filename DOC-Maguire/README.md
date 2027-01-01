@@ -40,7 +40,7 @@
 
 | 位置 | 包含内容 | 打包/导入方式 |
 |---|---|---|
-| `Maguire.Platform/samples/` | 3 个基础示例（`weather-forecast@1.1.2`、`gold-quote@1.1.2`、`fx-rates@1.1.2`）+ 1 分钟 24 城实时监控演示包 **`global-pulse@1.0.1`** + **2 个 Node.js 24+ 补环境示例包**（`js-pure-sign@1.0.0` 零构建纯 JS、`js-dom-challenge@1.0.0` DOM 原型链预构建单文件，详阅 `Maguire.Framework/DOC-Maguire/06-JS-SANDBOX-AND-NODE.md`） | 位于 `samples/dist/*.spider`（通过「爬虫管理 → 上传制品包」拖拽上传） |
+| `Maguire.Platform/samples/` | **8 个默认示例包**：3 个基础 HTTP 示例（`weather-forecast@1.1.3`、`gold-quote@1.1.3`、`fx-rates@1.1.3`）+ 1 分钟 24 城实时监控演示包（`global-pulse@1.0.2`）+ 2 个 Node.js 24+ 补环境示例包（`js-pure-sign@1.0.3`、`js-dom-challenge@1.0.3`，详阅 `Maguire.Framework/doc-Maguire/06-JS-SANDBOX-AND-NODE.md`）+ **2 个 Playwright 浏览器示例包**（`browser-snapshot@1.0.0`、`browser-dynamic-probe@1.0.0`，`manifestVersion: 2`、`requiredCapabilities: ["transport.playwright.v1"]`） | **空库启动不会自动导入示例包**。可运行 `bash Maguire.Platform/samples/pack-default.sh`（调官方 `Maguire.Host.dll pack`）与 `bash Maguire.Platform/samples/upload-default-samples.sh` 批量上传激活，或在「爬虫管理 → 上传制品包」拖拽上传 `samples/dist/*.spider` |
 | `../Maguire.Spiders.Gaokao/` | 独立维护的掌上高考统一业务包 `maguire.gaokao`（当前 **`v1.1.1`**，含 140 详情字段 + 46 摘要字段全量审计入库，内嵌 `docs/` 与 `schemas/datasets.json`） | 执行 `bash Maguire.Spiders.Gaokao/pack.sh` 生成 `dist/maguire.gaokao-1.1.1.spider`，在「爬虫管理 → 上传制品包」拖拽上传 |
 
 ---

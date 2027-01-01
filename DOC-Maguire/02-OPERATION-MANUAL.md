@@ -20,7 +20,7 @@ bash Maguire.Platform/samples/start-local-stack.sh
 
 ### 2. 日常 8 步标准操作闭环
 1. **上传 `.spider` 包**：在 **数据采集 → 爬虫管理** 工具栏点击 **「上传制品包」**，将 `.spider` 文件拖入 `XhFileUploadDropzone`。
-   - 通用示例包位于 `Maguire.Platform/samples/dist/`（`weather-forecast`、`gold-quote`、`fx-rates`，版本 `1.1.1`，均含中文注释）。
+   - **8 个默认示例包**位于 `Maguire.Platform/samples/dist/`（`weather-forecast@1.1.3`、`gold-quote@1.1.3`、`fx-rates@1.1.3`、`global-pulse@1.0.2`、`js-pure-sign@1.0.3`、`js-dom-challenge@1.0.3`、`browser-snapshot@1.0.0`、`browser-dynamic-probe@1.0.0`）。**空库启动不会自动导入示例包**，可运行 `bash Maguire.Platform/samples/pack-default.sh` 与 `upload-default-samples.sh` 一键打包并激活。
    - 独立掌上高考包位于 `../Maguire.Spiders.Gaokao/`（`packageId: maguire.gaokao`），先执行 `bash Maguire.Spiders.Gaokao/pack.sh` 生成 `dist/maguire.gaokao-1.0.0.spider`，再通过「上传制品包」拖入。
 2. **激活版本**：打开工具栏 **「制品包台账」** 宽抽屉（自动同步 Runtime 版本）或点击对应 Spider 进入 **「契约与版本」** Tab 原地**激活**；下线旧版本时遵循「先**排空**（Allow In-Flight 收敛），再**卸载**（热卸载 ALC）」顺序。
 3. **发起运行（含线上 JSON 入参 & `sealInput`）**：在 **爬虫管理** 契约行或 **运行与失败** 点击 **「发起运行」**，选择 Spider 与 Operation 并填入 JSON 入参。**一次性采集任务务必勾选「封口输入流」或在请求体中带 `"sealInput": true`**，否则任务全部完成后 Run 会保持 `Running` 等待追加输入。
@@ -46,20 +46,19 @@ bash Maguire.Platform/samples/start-local-stack.sh
 ## 二、顶层入口（无套壳目录）
 
 ### 1. 运行总览（`/maguire/overview`）
-- **定位**：跨运行域统一监控驾驶舱，全部图表基于零依赖原生 `@xihan-ui/viz`。
-- **核心模块**：
-  - **8 项 KPI**：可达运行域、活动运行、在线节点、近期失败、浏览器会话、未处置告警、24h API 调用、API 成功率。
-  - **动态任务发现与完成趋势**：按时间桶展示发现/完成/失败曲线，按净消耗斜率推算预计 **ETA**（区分「采样中」「已完成」「队列仍在扩张」）。
-  - **运行域健康覆盖率（环形图）**：按新鲜完整 / 部分过期 / 缺失不可达展示 `runtime-health` 口径占比，支持一键补采。
+- **定位**：重构后的跨运行域双平面等高均衡监控驾驶舱，全部图表基于零依赖原生 `@xihan-ui/viz`。
+- **核心模块与口径校准**：
+  - **KPI 概览与真实采样指标**：直连 `active_runs`、`browser_active_sessions`、`failures`、`queue_wait_ms` 等真实 `mg_metric_bucket` 指标；未处置告警汇总 `open + acked`（排除 `resolved`）；无外部 API 调用时诚实显示 **`暂无调用`**（不再显示虚假 `100.0%`）。
+  - **自适应趋势分桶（`GetMgDashboardTrends`）**：按查询时间窗自适应聚合 `1m / 5m / 30m / 60m` 桶，后端按 `OrderByDescending().Take(20_000)` 再 `Reverse()` 避免长窗口丢失最新数据。
+  - **等高均衡双平面布局**：左右分栏严格等高对齐，含任务发现/完成趋势、运行域健康覆盖率、去重后的 Spider 层次树图（`color-by="value"`，超过 8 个分支依然正常着色）、节点与运行速览，以及底部全宽物理数据集表（自动去掉冗余 `datasets.` 前缀）。
   - **统一采集产出统计**：汇总有效 JSON 记录数、JSON 载荷体积、CAS 附件引用数、CAS 去重物理存储及节省空间，可一键跳转 **采集数据集**。
-  - **联邦运行域状态 / 活动告警事件 / 最近采集运行**速览列表。
 
 ---
 
 ## 三、数据采集（4 页，`MenuDirectories.MaguireControl`）
 
 ### 2. 爬虫管理（`/maguire/spiders`）
-- **页面形态**：单视图标准 `SchemaPage`，工具栏提供 **「上传制品包」**（`XhFileUploadDropzone` 拖拽上传 `.spider`）与 **「制品包台账」**（宽抽屉，打开时自动同步 Runtime 已安装版本）。
+- **页面形态**：单视图标准 `SchemaPage`，工具栏提供 **「上传制品包」**（`XhFileUploadDropzone` 拖拽上传 `.spider`）与 **「制品包台账」**（宽抽屉，打开时自动同步 Runtime 已安装版本）；「运行能力」列按 `requiredCapabilities` 显式渲染能力徽章（如 `transport.playwright.v1` 显示橙色 **`Playwright`** 徽章，`js.node.v1` 显示 Node 徽章）。
 - **包内文档阅读器（`PackageDocsViewer`）**：自动读取并安全渲染 `.spider` 包内 `docs/` 目录（Markdown + PNG/JPG/WebP/GIF 附图预览，禁止 `.svg`）。
 - **制品包台账关键字段**：包编码、版本、默认激活、生命周期状态、`SDK 版本`、入口程序集、SHA-256 内容哈希、制品路径、包含 Spider 列表。
 - **Spider 详情工作台（2 个 Tab）**：

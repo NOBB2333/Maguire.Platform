@@ -57,7 +57,7 @@ bash Maguire.Platform/samples/start-local-stack.sh
 
 | 分组 | 页面 | 你什么时候点它？ |
 | --- | --- | --- |
-| **顶层入口** | **运行总览**（`/maguire/overview`） | 一眼看整体健不健康：在线节点、活动运行、近期失败、未处理告警、产出汇总、24h API 调用 |
+| **顶层入口** | **运行总览**（`/maguire/overview`） | 双平面等高均衡看板：在线节点、活动运行、近期失败、浏览器会话、未处理告警、自适应 `1m/5m/30m/60m` 趋势曲线、树状层次图、全宽数据集表与真实 0 调用态（`暂无调用`） |
 | **数据采集（4 页）** | **爬虫管理**（`/maguire/spiders`） | 拖拽上传 `.spider` 制品包、查看制品包台账与**内嵌说明文档/附图**（Markdown + PNG/JPG/WebP，禁 `.svg`）；点进 Spider 激活/排空/卸载 |
 | | **运行记录**（`/maguire/runs`） | 宽抽屉引导式配置表单 + 批量 JSONL 示例；看实时进度/任务分页/**HTTP 抓包（cURL·Python·C# 代码生成 + URL 解码）**；以及失败任务阶梯瀑布图与 Dry-Run 批量重放 |
 | | **调度计划**（`/maguire/plans`） | 给爬虫设 Cron / 固定间隔定时任务，支持立即触发、启停与查看触发历史 |
@@ -88,11 +88,12 @@ bash Maguire.Platform/samples/start-local-stack.sh
 
 为了保持平台仓库干净通用，**演示示例**与**业务爬虫**严格分离：
 
-- **通用演示示例（在 `Maguire.Platform/samples/`）**：包含 3 个基础示例（包版本 **`1.1.2`**）+ 1 个 1 分钟实时监控演示包 **`global-pulse@1.0.1`**：
-  - `weather-forecast@1.1.2`（`maguire.samples.weather`）— 天气预报
-  - `gold-quote@1.1.2`（`maguire.samples.gold-quote`）— 黄金报价
-  - `fx-rates@1.1.2`（`maguire.samples.fx-rates`）— 汇率行情
-  - `global-pulse@1.0.1`（`maguire.samples.global-pulse`）— 24 城实时监控演示（配合 `Spider:global-pulse` `maxConcurrency=2, maxRequestsPerSecond=0.4` 实现平滑约 60 秒可观测执行）
+- **通用演示示例（在 `Maguire.Platform/samples/`，共 8 个，空库启动不会自动导入）**：
+  - 基础 HTTP 示例：`weather-forecast@1.1.3`（`maguire.samples.weather`）— 天气预报、`gold-quote@1.1.3`（`maguire.samples.gold-quote`）— 黄金报价、`fx-rates@1.1.3`（`maguire.samples.fx-rates`）— 汇率行情
+  - 实时监控演示：`global-pulse@1.0.2`（`maguire.samples.global-pulse`）— 24 城平滑约 60 秒可观测执行
+  - Node.js 24+ 补环境示例：`js-pure-sign@1.0.3`（零构建纯 JS）、`js-dom-challenge@1.0.3`（DOM 原型链预构建单文件）
+  - **Playwright 浏览器示例**：`browser-snapshot@1.0.0`（浏览器渲染快照采集）、`browser-dynamic-probe@1.0.0`（动态页面渲染探针），`requiredCapabilities: ["transport.playwright.v1"]`；在「爬虫管理」运行能力列显示橙色 `Playwright` 徽章
+  - 批量打包与导入：`bash Maguire.Platform/samples/pack-default.sh`（调官方 `Maguire.Host.dll pack`）与 `MAGUIRE_HOST_URL=http://127.0.0.1:5202 MAGUIRE_API_KEY=<key> bash Maguire.Platform/samples/upload-default-samples.sh`（不含高考等独立业务包）
 - **掌上高考独立业务包（在仓库外侧同级目录 `../Maguire.Spiders.Gaokao/`）**：
   - 统一包 ID：**`maguire.gaokao`**（当前版本 **`1.1.1`**，基于 `Maguire.Sdk 1.1.1`，含 140 详情字段 + 46 摘要字段全量审计入库与内嵌 `docs/`）。
   - 打包方式：

@@ -55,7 +55,7 @@ Maguire-V7/
 │  │  ├─ XiHan.BasicApp.Maguire/                                               # ★ Tier 3 Maguire 控制面与 B2B 交付包
 │  │  └─ XiHan.BasicApp.Host/                                                  # 宿主装配（BasicApp:Modules:Maguire:Enabled）
 │  ├─ frontend/src/modules/maguire/                                            # ★ 独立前端模块（菜单/权限全由后端下发）
-│  └─ samples/                                                                 # 仅保留 3 个通用示例爬虫（weather/gold-quote/fx-rates）
+│  └─ samples/                                                                 # 8 个默认示例爬虫（含 HTTP/监控/Node 24+/Playwright）与打包上传脚本
 ├─ Maguire.Framework/                                                          # 底座运行时引擎（Maguire.Host / Maguire.Sdk）
 └─ Maguire.Spiders.Gaokao/                                                     # 独立业务爬虫项目（maguire.gaokao，按需打包上传）
 ```
@@ -72,11 +72,16 @@ Maguire-V7/
   - **`MaguireDataApi`（`custom.maguire-data-api`，开放服务，3 页）**：`服务目录` · `客户管理` · `调用监控`
   - **`MaguireOps`（`custom.maguire-ops`，系统运维，3 页）**：`集群节点`（服务器与分片 / 节点版本一致矩阵 / 多运行域接入） · `并发策略`（6 层 `02-quota` SVG 全景图 `QuotaFlowTree.vue` + 阻塞诊断与策略台账） · `告警中心`（异常预警 / 定时通知 / 发送通道 + `NotificationTemplateEditor.vue`）
 
-### 分布式生产部署拓扑（Platform 集中 1 套 + 远端纯 Worker）
+### 分布式生产部署拓扑与 NucBox Linux 运维备忘
 - **采集执行节点（远端 Worker 服务器 × N 台）**：**仅部署 `Maguire.Framework`（`Maguire.Host --role Worker`）**，通过 `--coordinator-grpc` 连接主节点，**不需要部署 `Maguire.Platform` 后端或前端**。
 - **控制调度主节点（Coordinator，1 台或双活）**：运行 `Maguire.Host --role Coordinator`（或 `--role All` 兼任 Worker），连接 PostgreSQL（默认状态库 + `datasets.tbl_*` + 180 天 `runtime.http_exchange` + 配额锁；超高并发可选 Redis/Garnet 互斥替代）。
 - **管理平台与开放网关（`Maguire.Platform`）**：全网仅集中部署 1 套，在「集群节点 → 多运行域接入」通过 HTTP/SSE 联邦纳管多个集群。
 - **空闲 CPU 自适应退避**：Worker `15ms → 500ms` 退避、Coordinator `50ms → 1000ms` 退避，配合 `RunCompletionNotifier` 0ms 即时唤醒。
+- **NucBox（Linux）实机部署备忘**：
+  - 宿主服务使用 `--user` 作用域 systemd 单元（`maguire-host.service`、`maguire-platform.service`），`run-host.sh` 显式传入 `--playwright-executable /usr/bin/google-chrome --enable-js-sandbox`。
+  - 若跨机迁移 `maguire_runtime` 数据库，须同步将 `runtime.plugin_version.artifact_path` 改写为目标机绝对路径（例如 `/home/wong/Desktop/Application/Maguire/packages/host-packages/...`）并清理旧节点记录。
+  - `mg_runtime_connection` 中托管凭证由 `MaguireCredentialProtector` 加密，密文格式为 `aesgcm:v1:` + Base64（**`nonce[12] + tag[16] + ciphertext`**，注意 `tag` 在 `ciphertext` 之前）。
+  - 趋势查询 `GetMgDashboardTrends` 支持 `target_tenant_id="all"` 回退、按 `OrderByDescending().Take(20_000)` + `Reverse()` 抓取最新样本，并按时间窗自适应 `1m / 5m / 30m / 60m` 分桶。
 
 ---
 

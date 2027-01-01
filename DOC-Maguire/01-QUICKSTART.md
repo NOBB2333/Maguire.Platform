@@ -56,6 +56,8 @@ dotnet run --project host/Maguire.Host/Maguire.Host.csproj -c Release -- \
   --packages-root /tmp/maguire-dev/packages \
   --host 127.0.0.1 --port 5202 --grpc-port 5203 \
   --allow-loopback 127.0.0.1:18089 --allow-loopback-webhooks \
+  --enable-js-sandbox \
+  --playwright-executable /usr/bin/google-chrome \
   --print-ready-json
 ```
 
@@ -115,11 +117,20 @@ VITE_PORT=4200 VITE_DEV_PROXY_TARGET=http://127.0.0.1:5200 pnpm dev --port 4200 
 2. 保存后点击 **连通探测**，确认健康状态、存储引擎与能力协商结果正常。
 3. 在顶部上下文栏选择具体运行域 `local-dev`（提示：「全部运行域」仅支持只读聚合，写操作前必须选中具体运行域）。
 
-### 步骤 2：上传并激活 3 个通用示例 `.spider` 包（`数据采集 → 爬虫管理`）
-点击工具栏 **「上传制品包」**，通过 `XhFileUploadDropzone` 拖拽上传 `Maguire.Platform/samples/dist/` 下的 `.spider` 包（均含中文注释，当前最新版 `1.1.1`）：
-- `maguire.samples.weather-1.1.1.spider`（`weather-forecast`）
-- `maguire.samples.gold-quote-1.1.1.spider`（`gold-quote`）
-- `maguire.samples.fx-rates-1.1.1.spider`（`fx-rates`）
+### 步骤 2：打包、上传并激活 8 个默认示例 `.spider` 包（`数据采集 → 爬虫管理`）
+**空库启动不会自动导入示例包**。可一键使用官方打包与批量上传脚本（不含 `gaokao` 等独立业务包）：
+```bash
+bash Maguire.Platform/samples/pack-default.sh
+MAGUIRE_HOST_URL=http://127.0.0.1:5202 MAGUIRE_API_KEY=mg-dev-admin-key \
+  bash Maguire.Platform/samples/upload-default-samples.sh
+```
+也可以点击工具栏 **「上传制品包」**，通过 `XhFileUploadDropzone` 手动拖拽上传 `Maguire.Platform/samples/dist/` 下的 `.spider` 包：
+- 基础 HTTP 示例：`maguire.samples.weather-1.1.3.spider`、`maguire.samples.gold-quote-1.1.3.spider`、`maguire.samples.fx-rates-1.1.3.spider`
+- 实时监控演示：`maguire.samples.global-pulse-1.0.2.spider`
+- Node.js 24+ 补环境示例（需 `--enable-js-sandbox`）：`maguire.samples.js-pure-sign-1.0.3.spider`、`maguire.samples.js-dom-challenge-1.0.3.spider`
+- Playwright 浏览器示例（需本地 Chrome/Chromium 并按需传 `--playwright-executable`）：`maguire.samples.browser-snapshot-1.0.0.spider`、`maguire.samples.browser-dynamic-probe-1.0.0.spider`
+
+> macOS 若未安装 Playwright 默认版本（如 `1259`），可将 `--playwright-executable` 指向已有的 `Google Chrome for Testing` 或系统 Chrome，启动后访问 `GET /v1/capabilities` 确认 `playwright.available: true`。
 
 打开 **「制品包台账」** 宽抽屉确认已自动同步 Runtime 版本；如尚未激活，点击对应 Spider 进入 **「契约与版本」** Tab 原地激活。
 
