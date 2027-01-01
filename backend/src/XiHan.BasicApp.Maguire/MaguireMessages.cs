@@ -178,6 +178,61 @@ public static class MaguireMessages
     /// </summary>
     public const string CredentialUnreadable = "maguire.runtime.credential_unreadable";
 
+    /// <summary>
+    /// 后台任务「告警规则评估」的标题
+    /// </summary>
+    public const string AlertsEvaluatorJobTitle = "jobs.maguire.alerts.evaluator.title";
+
+    /// <summary>
+    /// 后台任务「告警规则评估」的说明
+    /// </summary>
+    public const string AlertsEvaluatorJobDescription = "jobs.maguire.alerts.evaluator.description";
+
+    /// <summary>
+    /// 后台任务「指标采样」的标题
+    /// </summary>
+    public const string MetricsSamplerJobTitle = "jobs.maguire.metrics.sampler.title";
+
+    /// <summary>
+    /// 后台任务「指标采样」的说明
+    /// </summary>
+    public const string MetricsSamplerJobDescription = "jobs.maguire.metrics.sampler.description";
+
+    /// <summary>
+    /// 操作 <c>mg-alerts.channels</c> 的说明
+    /// </summary>
+    public const string AlertChannelsDescription = "mg_alerts.channels.description";
+
+    /// <summary>
+    /// 操作 <c>mg-alerts.create-channel</c> 的说明
+    /// </summary>
+    public const string CreateAlertChannelDescription = "mg_alerts.create_channel.description";
+
+    /// <summary>
+    /// 操作 <c>mg-alerts.update-channel</c> 的说明
+    /// </summary>
+    public const string UpdateAlertChannelDescription = "mg_alerts.update_channel.description";
+
+    /// <summary>
+    /// 操作 <c>mg-alerts.delete-channel</c> 的说明
+    /// </summary>
+    public const string DeleteAlertChannelDescription = "mg_alerts.delete_channel.description";
+
+    /// <summary>
+    /// 操作 <c>mg-alerts.test-channel</c> 的说明
+    /// </summary>
+    public const string TestAlertChannelDescription = "mg_alerts.test_channel.description";
+
+    /// <summary>
+    /// 操作 <c>mg-cluster.rebalance</c> 的说明
+    /// </summary>
+    public const string ClusterRebalanceDescription = "mg_cluster.rebalance.description";
+
+    /// <summary>
+    /// 操作 <c>mg-runs.update-routing</c> 的说明
+    /// </summary>
+    public const string RunUpdateRoutingDescription = "mg_runs.update_routing.description";
+
     private static readonly Lazy<MessageCatalog> _catalog = new(static () => MessageCatalog.FromEmbeddedResources(CatalogName, typeof(MaguireMessages)));
 
     /// <summary>

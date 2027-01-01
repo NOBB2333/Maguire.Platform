@@ -107,21 +107,21 @@ jobs:
 
   # 集成测试整套换一种库跑：XIHAN_TEST_DB 选库，每个用例在该库上建临时库（Oracle 是临时用户）
   # 库用 docker run 起，不用 services：services 传不了启动参数，测试库要关掉刷盘，否则 MySQL 每个用例建表要几十秒
-  # 每种库分 4 片并行：每个用例都在新库上起宿主（SQL Server 上一次约 15 秒），一片只跑分到的测试类，各片自己起库、互不相干
+  # 每种库分 8 片并行：每个用例都在新库上起宿主（SQL Server 上一次约 15 秒），一片只跑分到的测试类，各片自己起库、互不相干
   backend-databases:
-    name: 集成测试（${{ matrix.db }} ${{ matrix.shard }}/4）
+    name: 集成测试（${{ matrix.db }} ${{ matrix.shard }}/8）
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        # 常规 push/PR 仅并行跑 PostgreSQL（4 分片约 6–8 分钟）；MySQL 与 SQL Server（39–46 分钟）仅在每周 schedule 或手动 dispatch 触发
+        # 常规 push/PR 仅并行跑 PostgreSQL（8 分片约 8–9 分钟）；MySQL 与 SQL Server（39–46 分钟）仅在每周 schedule 或手动 dispatch 触发
         db: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && fromJSON('["postgresql","mysql","sqlserver"]') || fromJSON('["postgresql"]') }}
-        # 改片数要同时改下面的 SHARDS 与作业名里的 /4
-        shard: [1, 2, 3, 4]
+        # 改片数要同时改下面的 SHARDS 与作业名里的 /8
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     env:
       DB_PASSWORD: XiHan_Test_2026
-      SHARDS: 4
+      SHARDS: 8
     steps:
       - name: 检出 BasicApp
         uses: actions/checkout@v7

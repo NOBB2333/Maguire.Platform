@@ -82,9 +82,11 @@ public sealed class ListMgPackages(
     }
 
     /// <summary>
-    /// 从目标运行时拉取 <c>/v1/spiders</c> 并按 (runtimeCode, packageCode, version) 幂等同步至本地台账；
-    /// 运行时不可达或返回异常时静默跳过，避免影响本地台账查询
+    /// 从目标运行时拉取并幂等同步爬虫包台账
     /// </summary>
+    /// <remarks>
+    /// 按 (runtimeCode, packageCode, version) 同步 <c>/v1/spiders</c>；运行时不可达或返回异常时静默跳过，避免影响本地台账查询
+    /// </remarks>
     private async Task SyncRuntimePackagesAsync(
         string? runtimeCodeFilter,
         string ownerTenantId,

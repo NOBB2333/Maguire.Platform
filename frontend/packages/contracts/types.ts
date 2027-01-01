@@ -7497,7 +7497,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description 需要权限 maguire.mg-packages.read（查看爬虫包管理）。 */
+        /**
+         * 读取爬虫包文档文件
+         * @description 需要权限 maguire.mg-packages.read（查看爬虫包管理）。
+         */
         get: operations["mg-packages.doc-file"];
         put?: never;
         post?: never;
@@ -7514,7 +7517,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description 需要权限 maguire.mg-packages.read（查看爬虫包管理）。 */
+        /**
+         * 查询爬虫包文档目录
+         * @description 需要权限 maguire.mg-packages.read（查看爬虫包管理）。
+         */
         get: operations["mg-packages.docs"];
         put?: never;
         post?: never;
@@ -7783,7 +7789,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description 需要权限 maguire.mg-results.read（查看采集结果）。 */
+        /**
+         * 导出业务数据集字典
+         * @description 需要权限 maguire.mg-results.read（查看采集结果）。
+         */
         get: operations["mg-results.dataset-dictionary"];
         put?: never;
         post?: never;

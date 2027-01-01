@@ -46129,6 +46129,7 @@
         "tags": [
           "mg-packages"
         ],
+        "summary": "\u8BFB\u53D6\u722C\u866B\u5305\u6587\u6863\u6587\u4EF6",
         "description": "\u9700\u8981\u6743\u9650 maguire.mg-packages.read\uFF08\u67E5\u770B\u722C\u866B\u5305\u7BA1\u7406\uFF09\u3002",
         "x-xihan-stability": "Preview",
         "x-xihan-permission": "maguire.mg-packages.read",
@@ -46302,6 +46303,7 @@
         "tags": [
           "mg-packages"
         ],
+        "summary": "\u67E5\u8BE2\u722C\u866B\u5305\u6587\u6863\u76EE\u5F55",
         "description": "\u9700\u8981\u6743\u9650 maguire.mg-packages.read\uFF08\u67E5\u770B\u722C\u866B\u5305\u7BA1\u7406\uFF09\u3002",
         "x-xihan-stability": "Preview",
         "x-xihan-permission": "maguire.mg-packages.read",
@@ -48399,6 +48401,7 @@
         "tags": [
           "mg-results"
         ],
+        "summary": "\u5BFC\u51FA\u4E1A\u52A1\u6570\u636E\u96C6\u5B57\u5178",
         "description": "\u9700\u8981\u6743\u9650 maguire.mg-results.read\uFF08\u67E5\u770B\u91C7\u96C6\u7ED3\u679C\uFF09\u3002",
         "x-xihan-stability": "Preview",
         "x-xihan-permission": "maguire.mg-results.read",
