@@ -427,3 +427,6 @@ appsettings.Production.json
 !/samples/host-packages/maguire.samples.fx-rates/
 !/samples/host-packages/maguire.samples.gold-quote/
 !/samples/host-packages/maguire.samples.weather/
+
+# 可选离线 IP 归属地库（约 46MB），不纳入 Git 版本控制；本地或发布环境按需放入即可
+/backend/src/XiHan.BasicApp.Host/IpDatabases/*.xdb

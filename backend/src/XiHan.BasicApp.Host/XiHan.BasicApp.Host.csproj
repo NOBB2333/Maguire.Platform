@@ -94,11 +94,11 @@
 
   <ItemGroup>
     <None Include="Schema\**\*.sql" CopyToOutputDirectory="PreserveNewest" />
-    <None Update="IpDatabases\ip2region_v4.xdb">
-      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+    <None Update="IpDatabases\ip2region_v4.xdb" Condition="Exists('IpDatabases\ip2region_v4.xdb')">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
-    <None Update="IpDatabases\ip2region_v6.xdb">
-      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+    <None Update="IpDatabases\ip2region_v6.xdb" Condition="Exists('IpDatabases\ip2region_v6.xdb')">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
   </ItemGroup>
 </Project>
