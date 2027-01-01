@@ -31,6 +31,7 @@ import {
   statusTone,
 } from '../composables/maguire-helpers'
 import { resolveSpiderPalette } from '../composables/spider-palette'
+import { useSpiderDisplayNames } from '../composables/useSpiderDisplayNames'
 import HostSlotStack from './HostSlotStack.vue'
 
 type TopologyResp = ResponseOf<'mg-cluster.topology'>
@@ -178,6 +179,7 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const spiderNames = useSpiderDisplayNames()
 
 const BYTES_PER_MB = 1024 * 1024
 const HIERARCHY_PARENTS = new Set(['tenant', 'solution'])
@@ -1499,9 +1501,9 @@ function formatWorkerPartitions(partitions: number[]): string {
                 @click="onSelectScope(spider.scope)"
               >
                 <div class="mg-node__top">
-                  <span class="mg-node__name mg-node__name--dot mg-mono" :title="spider.scope.scopeId">
+                  <span class="mg-node__name mg-node__name--dot" :title="spiderNames.formatSpiderLabel(spider.scope.scopeId)">
                     <i class="mg-spider-dot" :style="{ backgroundColor: resolveSpiderPalette(spider.scope.scopeId).color }" />
-                    <span>{{ spider.scope.scopeId }}</span>
+                    <span>{{ spiderNames.displayNameOf(spider.scope.scopeId) || spider.scope.scopeId }}</span>
                   </span>
                   <span class="mg-node__badge mg-node__badge--info mg-mono">
                     {{ spider.scope.maxConcurrency !== null ? `≤ ${formatCount(spider.scope.maxConcurrency)}` : '∞' }}
@@ -1550,9 +1552,9 @@ function formatWorkerPartitions(partitions: number[]): string {
                   </XhTagRoot>
                 </div>
                 <div class="mg-node__meta mg-mono">
-                  <span class="mg-node__name--dot">
+                  <span class="mg-node__name--dot" :title="spiderNames.formatSpiderLabel(run.parentSpiderId)">
                     <i class="mg-spider-dot" :style="{ backgroundColor: resolveSpiderPalette(run.parentSpiderId).color }" />
-                    <span>{{ run.parentSpiderId }}</span>
+                    <span>{{ spiderNames.displayNameOf(run.parentSpiderId) || run.parentSpiderId }}</span>
                   </span>
                   <span>{{ run.routingLabel || (run.isActive ? `${t('maguire.resources.live_executing')} ${run.executing}` : `${run.succeeded}/${run.total}`) }}</span>
                 </div>

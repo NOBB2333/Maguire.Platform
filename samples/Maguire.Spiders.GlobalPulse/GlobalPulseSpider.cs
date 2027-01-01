@@ -10,7 +10,7 @@ namespace Maguire.Spiders.GlobalPulse;
 /// 专为体验中长耗时运行（默认全程约 60–80 秒）设计，便于从容观察总览大盘、运行详情、
 /// 双 Worker 集群拓扑、并发限流槽位与实时落库结果。
 /// </summary>
-[Spider("global-pulse")]
+[Spider("global-pulse", DisplayName = "全球城市脉动巡检")]
 public sealed class GlobalPulseSpider : Spider
 {
     private const string DefaultOpenMeteoEndpoint = "https://api.open-meteo.com/v1/forecast";

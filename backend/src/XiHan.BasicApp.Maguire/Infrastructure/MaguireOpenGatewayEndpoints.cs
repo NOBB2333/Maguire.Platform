@@ -299,7 +299,12 @@ public static partial class MaguireOpenGatewayEndpoints
 
         // 第三阶段：每分钟 RPM 限流与原子日/月配额预扣
         var quotaWatch = Stopwatch.StartNew();
-        var (rpmAllowed, retryAfterSeconds) = await TryAcquireRpmAsync(scopes, grant, startedAt, ct).ConfigureAwait(false);
+        var (rpmAllowed, retryAfterSeconds) = await TryAcquireRpmAsync(
+            scopes,
+            http.RequestServices.GetService<IMaguireRpmLimiter>(),
+            grant,
+            startedAt,
+            ct).ConfigureAwait(false);
         if (!rpmAllowed)
         {
             quotaWatch.Stop();
@@ -1363,18 +1368,22 @@ public static partial class MaguireOpenGatewayEndpoints
     }
 
     /// <summary>
-    /// 使用数据库原子计数校验授权级 UTC 分钟桶 RPM 限流
+    /// 校验授权级 UTC 固定分钟 RPM 限流
     /// </summary>
     /// <remarks>
-    /// 复用 <c>mg_quota_usage</c>（<c>period_kind = "rpm"</c>），在多副本部署下保持严格一致的每分钟上限
+    /// 启用 Redis 时交由宿主注入的 <see cref="IMaguireRpmLimiter"/>（Lua 严格固定分钟桶）；
+    /// 未启用 Redis 时回落至 <c>mg_quota_usage</c>（<c>period_kind = "rpm"</c>）数据库原子计数，两者语义完全一致；
+    /// 日/月计费配额与调用明细始终以数据库为准
     /// </remarks>
     /// <param name="scopes">作用域工厂</param>
+    /// <param name="rpmLimiter">可选分布式固定分钟限流器</param>
     /// <param name="grant">授权实体</param>
     /// <param name="nowUtc">当前 UTC 时间</param>
     /// <param name="ct">取消令牌</param>
     /// <returns>是否放行及建议重试秒数</returns>
     private static async Task<(bool Allowed, int RetryAfterSeconds)> TryAcquireRpmAsync(
         IServiceScopeFactory scopes,
+        IMaguireRpmLimiter? rpmLimiter,
         MgApiGrant grant,
         DateTimeOffset nowUtc,
         CancellationToken ct)
@@ -1384,6 +1393,11 @@ public static partial class MaguireOpenGatewayEndpoints
         if (grant.RpmLimit <= 0)
         {
             return (true, retryAfterSeconds);
+        }
+
+        if (rpmLimiter is not null)
+        {
+            return await rpmLimiter.TryAcquireAsync(grant.Id, grant.RpmLimit, utcNow, ct).ConfigureAwait(false);
         }
 
         var minuteKey = utcNow.ToString("yyyyMMddHHmm", CultureInfo.InvariantCulture);

@@ -837,6 +837,24 @@ const highlightedWorkerId = computed(() => {
   return match?.ownerWorkerId || null
 })
 
+const clusterCapabilities = computed(() => {
+  const caps = isRecord(topology.value?.capabilities) ? topology.value.capabilities as JsonRecord : null
+  if (!caps)
+    return null
+  const js = isRecord(caps.jsSandbox) ? caps.jsSandbox as JsonRecord : null
+  const pw = isRecord(caps.playwright) ? caps.playwright as JsonRecord : null
+  return {
+    jsEnabled: Boolean(js?.enabled),
+    jsActive: typeof js?.activeProcesses === 'number' ? js.activeProcesses : 0,
+    jsMax: typeof js?.maxProcesses === 'number' ? js.maxProcesses : 0,
+    jsTimeoutMs: typeof js?.maxTimeoutMs === 'number' ? js.maxTimeoutMs : 0,
+    jsMemoryMb: typeof js?.maxMemoryMb === 'number' ? js.maxMemoryMb : 0,
+    jsPermission: js?.permissionFlag !== false,
+    pwAvailable: Boolean(pw?.available),
+    pwDetail: typeof pw?.detail === 'string' ? pw.detail : '',
+  }
+})
+
 /** 4 个核心集群状态 KPI 汇总指标 */
 const clusterSummary = computed(() => {
   const totalNodes = workers.value.length
@@ -1632,6 +1650,31 @@ onMounted(() => {
                     ? t('maguire.cluster.kpi_cluster_load_child', { childRss: clusterSummary.totalChildRssMb.toFixed(0) })
                     : t('maguire.cluster.kpi_cluster_load_no_child')
                 }}
+              </span>
+            </div>
+
+            <div v-if="clusterCapabilities" class="mg-tile">
+              <div class="mg-tile-head">
+                <span class="mg-tile__label">{{ t('maguire.runtimes.js_sandbox_status') }}</span>
+                <Icon icon="lucide:terminal" width="15" height="15" class="mg-tile-icon" />
+              </div>
+              <span class="mg-tile__value">
+                <template v-if="clusterCapabilities.jsEnabled">
+                  {{ clusterCapabilities.jsActive }} / {{ clusterCapabilities.jsMax }}
+                  <span class="mg-tile-unit">slots (Host)</span>
+                </template>
+                <template v-else>
+                  {{ t('maguire.common.disabled') }}
+                </template>
+              </span>
+              <span class="mg-tile__meta">
+                <template v-if="clusterCapabilities.jsEnabled">
+                  {{ clusterCapabilities.jsTimeoutMs }} ms · {{ clusterCapabilities.jsMemoryMb }} MiB
+                  · Playwright: {{ clusterCapabilities.pwAvailable ? 'OK' : 'Off' }}
+                </template>
+                <template v-else>
+                  Playwright: {{ clusterCapabilities.pwAvailable ? 'OK' : 'Off' }}
+                </template>
               </span>
             </div>
           </section>

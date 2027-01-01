@@ -27,6 +27,7 @@
   "maguire.runtime.disabled": "运行时连接 '{code}' 当前已停用。",
   "maguire.runtime.not_found": "运行时连接 '{code}' 不存在。",
   "maguire.runtime.request_failed": "Maguire 运行时 '{code}' 返回错误状态码 HTTP {status}。",
+  "maguire.runtime.request_failed_detail": "Maguire 运行时 '{code}' 返回错误状态码 HTTP {status}：{detail}",
   "maguire.runtime.unreachable": "无法连接 Maguire 运行时 '{code}'：{reason}。",
   "maguire.runtime.url_invalid": "运行时地址 '{url}' 不合法或命中安全限制（仅允许不带凭据的 http/https 地址，禁止云元数据及未指定地址）。",
   "maguire.sandbox.forbidden_field": "客户请求载荷不允许传入控制平面保留字段 '{field}'。",

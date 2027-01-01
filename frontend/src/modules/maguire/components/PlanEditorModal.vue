@@ -30,6 +30,7 @@ import {
   pickStringArray,
 } from '../composables/maguire-helpers'
 import { useMaguireContext } from '../composables/useMaguireContext'
+import { useSpiderDisplayNames } from '../composables/useSpiderDisplayNames'
 
 export interface EditablePlanRecord {
   planId: string
@@ -64,10 +65,12 @@ const props = withDefaults(defineProps<{
   plan?: EditablePlanRecord | null
   defaultSpiderId?: string
   defaultOperationId?: string
+  defaultVersion?: string
 }>(), {
   plan: null,
   defaultSpiderId: '',
   defaultOperationId: '',
+  defaultVersion: '',
 })
 
 const emit = defineEmits<{
@@ -77,6 +80,7 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 const ctx = useMaguireContext()
+const spiderNames = useSpiderDisplayNames()
 const spiderGuard = createRequestGuard()
 const opGuard = createRequestGuard()
 
@@ -148,11 +152,11 @@ const misfireOptions = MISFIRE_VALUES.map(value => ({ label: value, value }))
 
 const spiderOptions = computed(() => {
   const list = spiderCatalog.value.map(item => ({
-    label: item.spiderId,
+    label: spiderNames.formatSpiderLabel(item.spiderId),
     value: item.spiderId,
   }))
   if (form.spiderId && !list.some(item => item.value === form.spiderId))
-    list.unshift({ label: form.spiderId, value: form.spiderId })
+    list.unshift({ label: spiderNames.formatSpiderLabel(form.spiderId), value: form.spiderId })
   return list
 })
 
@@ -199,6 +203,7 @@ async function loadSpiders(): Promise<void> {
     return
   }
   const seq = spiderGuard.next()
+  const targetCacheKey = spiderNames.currentCacheKey.value
   spidersLoading.value = true
   try {
     const resp = await mgSpiders.list({
@@ -206,8 +211,12 @@ async function loadSpiders(): Promise<void> {
     })
     if (!spiderGuard.isLatest(seq))
       return
+    spiderNames.registerFromResponse(resp, targetCacheKey, resp.coverage === 'complete')
     const bySpider = new Map<string, Set<string>>()
     for (const entry of extractRecordList(resp.data, ['items', 'spiders', 'data'])) {
+      const state = pickString(entry, ['state', 'status'], 'Active')
+      if (state.toLowerCase() !== 'active')
+        continue
       const version = pickString(entry, ['version', 'defaultVersion'], '')
       const ids = pickStringArray(entry, ['spiderIds'])
       if (ids.length > 0) {
@@ -275,16 +284,19 @@ async function loadOperations(spiderId: string, version: string | null): Promise
       }))
       .filter(op => op.operationId !== '')
     operationList.value = nextOps
-    // 若未手选或预设值不在新列表中，则自动回退到首个真实 Operation（绝不填充 'crawl'）
-    if (props.defaultOperationId && nextOps.some(item => item.operationId === props.defaultOperationId) && !form.targetOperation)
+    // 若未手选或预设值不在新列表中，则自动回退到首个真实 Operation（绝不填充 'crawl' 或保留旧 Spider 的操作）
+    if (props.defaultOperationId && nextOps.some(item => item.operationId === props.defaultOperationId) && !nextOps.some(item => item.operationId === form.targetOperation))
       form.targetOperation = props.defaultOperationId
-    else if (!form.targetOperation && nextOps.length > 0)
+    else if (nextOps.length > 0 && !nextOps.some(item => item.operationId === form.targetOperation))
       form.targetOperation = nextOps[0]!.operationId
+    else if (nextOps.length === 0)
+      form.targetOperation = ''
   }
   catch {
     if (!opGuard.isLatest(seq))
       return
     operationList.value = []
+    form.targetOperation = ''
   }
   finally {
     if (opGuard.isLatest(seq))
@@ -319,8 +331,11 @@ function hydrateForm(): void {
   else {
     form.planId = ''
     form.spiderId = props.defaultSpiderId
-    form.spiderVersion = ''
-    versionStrategy.value = 'default'
+    const presetVer = props.defaultVersion.trim()
+    form.spiderVersion = presetVer
+    versionStrategy.value = presetVer
+      ? 'pin'
+      : 'default'
     form.targetOperation = props.defaultOperationId
     scheduleMode.value = 'cron'
     form.cronExpression = '0 */15 * * * *'
@@ -376,6 +391,8 @@ async function onSubmit(): Promise<void> {
     toast.warning(t('maguire.context.explicit_runtime_required'))
     return
   }
+  if (opsLoading.value)
+    return
   if (!fieldErrors.check())
     return
 
@@ -460,7 +477,7 @@ watch(() => props.show, (open) => {
     :show="props.show"
     :title="isEditing ? t('maguire.plans.edit_title') : t('maguire.plans.create_title')"
     :loading="submitting"
-    :save-disabled="!canSave"
+    :save-disabled="!canSave || opsLoading"
     :form-id="FORM_ID"
     :width="700"
     @update:show="value => emit('update:show', value)"

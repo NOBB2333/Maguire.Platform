@@ -27,6 +27,7 @@
   "maguire.runtime.disabled": "Maguire runtime '{code}' is currently disabled.",
   "maguire.runtime.not_found": "Maguire runtime '{code}' was not found.",
   "maguire.runtime.request_failed": "Maguire runtime '{code}' returned HTTP {status}.",
+  "maguire.runtime.request_failed_detail": "Maguire runtime '{code}' returned HTTP {status}: {detail}",
   "maguire.runtime.unreachable": "Unable to reach Maguire runtime '{code}': {reason}.",
   "maguire.runtime.url_invalid": "Runtime URL '{url}' is invalid or blocked by security policy.",
   "maguire.sandbox.forbidden_field": "Customer payload must not contain reserved control-plane field '{field}'.",

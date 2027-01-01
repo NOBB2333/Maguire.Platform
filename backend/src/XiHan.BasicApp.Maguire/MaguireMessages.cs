@@ -174,6 +174,11 @@ public static class MaguireMessages
     public const string RuntimeRequestFailed = "maguire.runtime.request_failed";
 
     /// <summary>
+    /// 运行时返回失败状态码并附带详情
+    /// </summary>
+    public const string RuntimeRequestFailedWithDetail = "maguire.runtime.request_failed_detail";
+
+    /// <summary>
     /// 运行时凭据无法解密
     /// </summary>
     public const string CredentialUnreadable = "maguire.runtime.credential_unreadable";

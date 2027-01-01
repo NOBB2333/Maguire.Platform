@@ -1,0 +1,40 @@
+{
+  "manifestVersion": 2,
+  "packageId": "maguire.samples.js-pure-sign",
+  "version": "1.0.3",
+  "sdkVersion": "1.2.0",
+  "runtime": "managed",
+  "entryAssembly": "Maguire.Spiders.JsPureSign.dll",
+  "entryType": "Maguire.Sdk.Generated.GeneratedSpiderPackageRegistration_Maguire_Spiders_JsPureSign",
+  "spiders": [
+    {
+      "id": "js-pure-sign",
+      "displayName": "JS 纯算法签名示例",
+      "operations": [
+        "sign.tour",
+        "sign.verify"
+      ]
+    }
+  ],
+  "requiredCapabilities": [
+    "js.node.v1"
+  ],
+  "jsBundles": [
+    {
+      "id": "sign",
+      "root": "js/sign",
+      "entry": "js/sign/sign.js",
+      "export": "sign",
+      "format": "commonjs",
+      "envProfile": "js.node.v1",
+      "timeoutMs": 3000,
+      "memoryLimitMb": 128
+    }
+  ],
+  "configurationSchema": "schemas/config.json",
+  "datasetSchema": "schemas/datasets.json",
+  "documentation": {
+    "root": "docs",
+    "entry": "docs/README.md"
+  }
+}

@@ -105,7 +105,7 @@ public sealed record AppendMgRunTasksRequest(
 /// <param name="RuntimeCode">可选运行时编码</param>
 /// <param name="Reason">操作原因说明</param>
 /// <param name="TargetTenantId">可选目标租户</param>
-/// <param name="Mode">暂停模式（Drain 或 HardPause）</param>
+/// <param name="Mode">暂停模式（Drain 或 HardPause）或重跑模式（scrubbed 或 raw）</param>
 /// <param name="ExpectedRevision">期望命令版本号</param>
 /// <param name="IdempotencyKey">幂等键</param>
 /// <param name="OperationId">控制操作标识</param>

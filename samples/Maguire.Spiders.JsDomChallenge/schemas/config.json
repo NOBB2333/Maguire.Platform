@@ -1,0 +1,11 @@
+{
+  "type": "object",
+  "title": "DOM 补环境自检挑战配置",
+  "properties": {
+    "count": { "type": "integer", "title": "批量任务数（challenge.tour 使用，1..50）", "default": 16 },
+    "stepDelayMs": { "type": "integer", "title": "单条 Node 延时毫秒（0..2500）", "default": 1200 },
+    "delayMs": { "type": "integer", "title": "单次调用延时毫秒（challenge.verify 使用，0..2500）", "default": 0 },
+    "nonce": { "type": "string", "title": "随机挑战串（留空自动生成）", "default": "" },
+    "timestampMs": { "type": "integer", "title": "毫秒时间戳（0 自动取当前时间）", "default": 0 }
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "datasets": {
+    "DomChallengeResultDto": {
+      "displayName": "DOM 补环境挑战结果",
+      "description": "预构建 bundle.cjs 原型链 / [native code] / Canvas 桩自检结果（ADR-0018 场景 B）",
+      "fields": {
+        "allPassed": { "label": "全部通过" },
+        "passedCount": { "label": "通过项数" },
+        "totalChecks": { "label": "总检查项" },
+        "failedChecks": { "label": "失败项" },
+        "fingerprintHash": { "label": "指纹哈希" },
+        "challengeToken": { "label": "挑战令牌" }
+      }
+    }
+  }
+}

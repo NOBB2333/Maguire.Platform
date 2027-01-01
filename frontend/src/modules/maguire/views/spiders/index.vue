@@ -52,6 +52,19 @@ import {
   statusTone,
 } from '../../composables/maguire-helpers'
 import { useMaguireContext } from '../../composables/useMaguireContext'
+import { extractSpiderDisplayNames, useSpiderDisplayNames } from '../../composables/useSpiderDisplayNames'
+
+interface SpiderJsBundleInfo {
+  id: string
+  root: string
+  entry: string
+  exportName: string
+  format: string
+  envProfile: string
+  timeoutMs: number
+  memoryLimitMb: number
+  sha256: string
+}
 
 interface SpiderVersionDeployment {
   packageId: string
@@ -62,6 +75,9 @@ interface SpiderVersionDeployment {
   isDefaultActive: boolean
   revision: number
   updatedAtUtc: string
+  manifestVersion: number
+  requiredCapabilities: string[]
+  jsBundles: SpiderJsBundleInfo[]
 }
 
 interface SpiderRow {
@@ -74,6 +90,9 @@ interface SpiderRow {
   deployments: SpiderVersionDeployment[]
   status: string
   description: string
+  manifestVersion: number
+  requiredCapabilities: string[]
+  jsBundles: SpiderJsBundleInfo[]
 }
 
 interface SpiderOperationItem {
@@ -96,6 +115,7 @@ const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const ctx = useMaguireContext()
+const spiderNames = useSpiderDisplayNames()
 const auth = useAuthStore()
 
 const opGuard = createRequestGuard()
@@ -128,15 +148,17 @@ const spiderRuns = ref<NormalizedRunItem[]>([])
 const runsPage = ref(1)
 const runsPageSize = ref(10)
 
-/** 当前选中版本对应的制品包编码（用于说明文档读取，兼容多包部署同 ID Spider） */
-const activeDocsPackageId = computed(() => {
+/** 当前选中版本对应的制品包部署元数据（随版本下拉切换实时更新能力与 JS Bundle 清单） */
+const selectedDeployment = computed<SpiderVersionDeployment | null>(() => {
   const spider = activeSpider.value
   if (!spider)
-    return ''
+    return null
   const targetVersion = selectedVersion.value || spider.defaultVersion
-  const deployment = spider.deployments.find(dep => dep.version === targetVersion)
-  return deployment?.packageId || spider.packageId
+  return spider.deployments.find(dep => dep.version === targetVersion) ?? spider.deployments[0] ?? null
 })
+
+/** 当前选中版本对应的制品包编码（用于说明文档读取，兼容多包部署同 ID Spider） */
+const activeDocsPackageId = computed(() => selectedDeployment.value?.packageId || activeSpider.value?.packageId || '')
 
 const pagedSpiderRuns = computed(() => {
   if (spiderRuns.value.length <= 10)
@@ -150,9 +172,40 @@ function reloadCatalog(): void {
   void catalogPageRef.value?.reload()
 }
 
+/** 解析宿主返回的 JS Bundle 列表 */
+function parseJsBundles(raw: unknown): SpiderJsBundleInfo[] {
+  if (!Array.isArray(raw))
+    return []
+  return raw
+    .filter((b): b is Record<string, unknown> => Boolean(b && typeof b === 'object'))
+    .map(b => ({
+      id: pickString(b, ['id'], '-'),
+      root: pickString(b, ['root'], '-'),
+      entry: pickString(b, ['entry'], '-'),
+      exportName: pickString(b, ['export'], '-'),
+      format: pickString(b, ['format'], 'commonjs'),
+      envProfile: pickString(b, ['envProfile'], 'js.node.v1'),
+      timeoutMs: pickNumber(b, ['timeoutMs'], 0) ?? 0,
+      memoryLimitMb: pickNumber(b, ['memoryLimitMb'], 0) ?? 0,
+      sha256: pickString(b, ['sha256'], ''),
+    }))
+}
+
+/** 渲染能力徽标文本与色调 */
+function capabilityLabel(cap: string): { text: string, tone: 'info' | 'success' | 'warning' | 'neutral' } {
+  if (cap === 'js.node.v1')
+    return { text: 'Node 24+', tone: 'success' }
+  if (cap === 'transport.playwright.v1')
+    return { text: 'Playwright', tone: 'warning' }
+  if (cap === 'http')
+    return { text: 'HTTP', tone: 'neutral' }
+  return { text: cap, tone: 'info' }
+}
+
 /** 聚合宿主 `/v1/spiders` 响应为按 spiderId 索引的逻辑 Spider 列表 */
 function aggregateSpiderRows(rawData: unknown): SpiderRow[] {
   const bySpider = new Map<string, SpiderRow>()
+  const displayNameMap = extractSpiderDisplayNames(rawData)
   for (const item of extractRecordList(rawData, ['items', 'spiders', 'data'])) {
     const packageId = pickString(item, ['packageId', 'packageCode'], '-')
     const version = pickString(item, ['version', 'defaultVersion'], '')
@@ -164,6 +217,9 @@ function aggregateSpiderRows(rawData: unknown): SpiderRow[] {
     const updatedAtUtc = pickString(item, ['updatedAtUtc'], '')
     const displayNameFallback = pickString(item, ['displayName', 'name'], '')
     const description = pickString(item, ['description', 'summary'], '')
+    const manifestVersion = pickNumber(item, ['manifestVersion'], 1) ?? 1
+    const requiredCapabilities = pickStringArray(item, ['requiredCapabilities'])
+    const jsBundles = parseJsBundles(item.jsBundles)
 
     const expandedIds = pickStringArray(item, ['spiderIds'])
     const targetIds = expandedIds.length > 0
@@ -173,9 +229,10 @@ function aggregateSpiderRows(rawData: unknown): SpiderRow[] {
         ].filter(Boolean)
 
     for (const spiderId of targetIds) {
+      const resolvedDisplayName = displayNameMap[spiderId] || displayNameFallback || spiderId
       const existing = bySpider.get(spiderId) ?? {
         spiderId,
-        displayName: displayNameFallback || spiderId,
+        displayName: resolvedDisplayName,
         packageId,
         defaultVersion: version || 'unknown',
         versions: [],
@@ -183,7 +240,12 @@ function aggregateSpiderRows(rawData: unknown): SpiderRow[] {
         deployments: [],
         status: state,
         description,
+        manifestVersion,
+        requiredCapabilities,
+        jsBundles,
       }
+      if (existing.displayName === spiderId && resolvedDisplayName !== spiderId)
+        existing.displayName = resolvedDisplayName
       if (version && !existing.versions.includes(version))
         existing.versions.push(version)
       const depKey = `${packageId}@${version}`
@@ -197,12 +259,18 @@ function aggregateSpiderRows(rawData: unknown): SpiderRow[] {
           isDefaultActive,
           revision,
           updatedAtUtc,
+          manifestVersion,
+          requiredCapabilities,
+          jsBundles,
         })
       }
       if (isDefaultActive && version) {
         existing.defaultVersion = version
         existing.packageId = packageId
         existing.status = state
+        existing.manifestVersion = manifestVersion
+        existing.requiredCapabilities = requiredCapabilities
+        existing.jsBundles = jsBundles
       }
       if (!existing.description && description)
         existing.description = description
@@ -226,11 +294,13 @@ const catalogResource: SchemaResource<SpiderRow> = {
       const kw = typeof params.filters.keyword === 'string'
         ? params.filters.keyword.trim().toLowerCase()
         : ''
+      const targetCacheKey = spiderNames.currentCacheKey.value
       const resp = await mgSpiders.list({
         ...ctx.queryContext(),
         packageId: packageIdFilter,
       })
       coverage.value = resp.coverage
+      spiderNames.registerFromResponse(resp, targetCacheKey, !packageIdFilter && resp.coverage === 'complete')
 
       let rows = aggregateSpiderRows(resp.data)
       if (kw) {
@@ -267,14 +337,13 @@ const fields = computed<ListFieldSchema[]>(() => [
     key: 'spiderId',
     title: t('maguire.spiders.spider_id'),
     dataType: 'string',
-    minWidth: 180,
+    minWidth: 200,
     ellipsis: true,
     order: 1,
-    render: row => h('button', {
-      type: 'button',
-      class: 'mg-link-btn',
-      onClick: () => openWorkbench(asRow(row)),
-    }, asRow(row).spiderId),
+    render: (row) => {
+      const r = asRow(row)
+      return spiderNames.renderSpiderCell(r.spiderId, () => openWorkbench(r))
+    },
   },
   {
     key: 'packageId',
@@ -310,13 +379,28 @@ const fields = computed<ListFieldSchema[]>(() => [
     render: row => renderTag(asRow(row).status, statusTone(asRow(row).status)),
   },
   {
+    key: 'capabilities',
+    title: t('maguire.spiders.capabilities_label'),
+    dataType: 'string',
+    minWidth: 160,
+    order: 6,
+    render: (row) => {
+      const r = asRow(row)
+      const caps = r.requiredCapabilities.length > 0 ? r.requiredCapabilities : ['http']
+      return h('div', { class: 'mg-cap-tags' }, caps.map((cap) => {
+        const meta = capabilityLabel(cap)
+        return renderTag(meta.text, meta.tone)
+      }))
+    },
+  },
+  {
     key: 'description',
     title: t('maguire.common.description'),
     dataType: 'string',
     visible: false,
     minWidth: 200,
     ellipsis: true,
-    order: 6,
+    order: 7,
   },
 ])
 
@@ -398,6 +482,7 @@ function onCatalogAction(payload: SchemaActionPayload): void {
 async function openWorkbench(row: SpiderRow, initialTab: 'contracts' | 'runs' | 'docs' = 'contracts'): Promise<void> {
   activeSpider.value = row
   selectedVersion.value = row.defaultVersion
+  operations.value = []
   detailTab.value = initialTab
   runsPage.value = 1
   drawerOpen.value = true
@@ -652,7 +737,10 @@ function launchRun(row: SpiderRow, operationId?: string): void {
     action: 'create',
     spiderId: row.spiderId,
   }
-  const resolvedOp = operationId ?? operations.value[0]?.operationId
+  const sameActive = activeSpider.value?.spiderId === row.spiderId
+  if (sameActive && selectedVersion.value && selectedVersion.value !== row.defaultVersion)
+    query.version = selectedVersion.value
+  const resolvedOp = operationId ?? (sameActive && !opsLoading.value ? operations.value[0]?.operationId : undefined)
   if (resolvedOp && isActionableId(resolvedOp))
     query.operationId = resolvedOp
   if (ctx.runtimeCode)
@@ -667,7 +755,10 @@ function launchCreatePlan(row: SpiderRow, operationId?: string): void {
     action: 'create',
     spiderId: row.spiderId,
   }
-  const resolvedOp = operationId ?? operations.value[0]?.operationId
+  const sameActive = activeSpider.value?.spiderId === row.spiderId
+  if (sameActive && selectedVersion.value && selectedVersion.value !== row.defaultVersion)
+    query.version = selectedVersion.value
+  const resolvedOp = operationId ?? (sameActive && !opsLoading.value ? operations.value[0]?.operationId : undefined)
   if (resolvedOp && isActionableId(resolvedOp))
     query.operationId = resolvedOp
   if (ctx.runtimeCode)
@@ -865,7 +956,7 @@ onMounted(() => {
     <XhDrawerRoot v-model:open="drawerOpen" placement="right">
       <XhDrawerContent class="mg-drawer-wide">
         <XhDrawerHeader>
-          <XhDrawerTitle>{{ t('maguire.spiders.detail_drawer_title') }} · {{ activeSpider?.spiderId }}</XhDrawerTitle>
+          <XhDrawerTitle>{{ t('maguire.spiders.detail_drawer_title') }} · {{ spiderNames.formatSpiderLabel(activeSpider?.spiderId) }}</XhDrawerTitle>
         </XhDrawerHeader>
         <XhDrawerCloseTrigger />
         <XhDrawerBody class="mg-drawer-body">
@@ -878,6 +969,18 @@ onMounted(() => {
                 </XhTagRoot>
                 <XhTagRoot variant="subtle" size="sm" :tone="statusTone(activeSpider.status)">
                   <XhTagLabel>{{ activeSpider.status }}</XhTagLabel>
+                </XhTagRoot>
+                <XhTagRoot
+                  v-for="cap in ((selectedDeployment?.requiredCapabilities?.length ?? 0) > 0 ? selectedDeployment!.requiredCapabilities : ['http'])"
+                  :key="cap"
+                  variant="subtle"
+                  size="sm"
+                  :tone="capabilityLabel(cap).tone"
+                >
+                  <XhTagLabel>{{ capabilityLabel(cap).text }}</XhTagLabel>
+                </XhTagRoot>
+                <XhTagRoot v-if="(selectedDeployment?.manifestVersion ?? activeSpider.manifestVersion) >= 2" variant="outline" size="sm" tone="info">
+                  <XhTagLabel>manifest v{{ selectedDeployment?.manifestVersion ?? activeSpider.manifestVersion }}</XhTagLabel>
                 </XhTagRoot>
               </div>
               <div class="mg-drawer-actions">
@@ -893,7 +996,7 @@ onMounted(() => {
                   size="sm"
                   variant="solid"
                   class="mg-nowrap-btn"
-                  :disabled="!ctx.hasExplicitRuntime"
+                  :disabled="!ctx.hasExplicitRuntime || opsLoading"
                   @click="launchRun(activeSpider)"
                 >
                   <XhButtonLabel>{{ t('maguire.spiders.launch_run') }}</XhButtonLabel>
@@ -903,7 +1006,7 @@ onMounted(() => {
                   size="sm"
                   variant="outline"
                   class="mg-nowrap-btn"
-                  :disabled="!ctx.hasExplicitRuntime"
+                  :disabled="!ctx.hasExplicitRuntime || opsLoading"
                   @click="launchCreatePlan(activeSpider)"
                 >
                   <XhButtonLabel>{{ t('maguire.spiders.create_plan') }}</XhButtonLabel>
@@ -949,6 +1052,30 @@ onMounted(() => {
               </XhTabsList>
 
               <XhTabsContent value="contracts" class="mg-tab-body">
+                <section v-if="(selectedDeployment?.jsBundles?.length ?? 0) > 0" class="mg-drawer-section">
+                  <h4 class="mg-section-heading">
+                    {{ t('maguire.spiders.js_bundles_title') }} ({{ selectedDeployment!.jsBundles.length }})
+                  </h4>
+                  <div v-for="bundle in selectedDeployment!.jsBundles" :key="bundle.id" class="mg-op-card">
+                    <div class="mg-op-card__head">
+                      <div class="mg-toolbar">
+                        <strong class="mg-mono">{{ bundle.id }}</strong>
+                        <XhTagRoot variant="subtle" size="sm" tone="success">
+                          <XhTagLabel>{{ bundle.envProfile }}</XhTagLabel>
+                        </XhTagRoot>
+                        <XhTagRoot variant="outline" size="sm" tone="neutral">
+                          <XhTagLabel>{{ bundle.format }}</XhTagLabel>
+                        </XhTagRoot>
+                      </div>
+                      <span class="mg-mono mg-op-card__desc">{{ bundle.timeoutMs }} ms · {{ bundle.memoryLimitMb }} MiB</span>
+                    </div>
+                    <p class="mg-op-card__desc mg-mono">
+                      {{ bundle.entry }} → {{ bundle.exportName }}()
+                      <span v-if="bundle.sha256"> · {{ bundle.sha256.slice(0, 19) }}…</span>
+                    </p>
+                  </div>
+                </section>
+
                 <section class="mg-drawer-section">
                   <h4 class="mg-section-heading">
                     {{ t('maguire.spiders.tab_operations') }} ({{ operations.length }})
@@ -1179,6 +1306,13 @@ onMounted(() => {
 .mg-schema-label {
   font-size: var(--xh-text-caption-size);
   color: var(--xh-fg-muted);
+}
+
+.mg-cap-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--xh-space-1);
+  align-items: center;
 }
 
 .mg-type-box {

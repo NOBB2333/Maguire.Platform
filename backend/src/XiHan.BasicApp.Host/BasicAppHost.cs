@@ -152,6 +152,7 @@ public static class BasicAppHost
             {
                 // 显式 Provider 顶替 Full Profile 的内存缓存：ISharedCache、字节存储与分布式锁走 Redis，ICache 是本机 L1 + Redis L2，写入经 Redis 频道失效各实例的 L1
                 xihan.UseFeature<RedisCachingFeature>().UseFeature<HybridCachingFeature>();
+                builder.Services.AddSingleton<XiHan.BasicApp.Maguire.Infrastructure.IMaguireRpmLimiter, RedisMaguireRpmLimiter>();
             }
 
             if (providers.WebAuthn)

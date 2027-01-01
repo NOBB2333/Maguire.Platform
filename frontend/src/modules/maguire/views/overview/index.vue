@@ -50,6 +50,7 @@ import {
   statusTone,
 } from '../../composables/maguire-helpers'
 import { useMaguireContext } from '../../composables/useMaguireContext'
+import { useSpiderDisplayNames } from '../../composables/useSpiderDisplayNames'
 
 type OverviewResp = ResponseOf<'mg-dashboard.overview'>
 type TrendsResp = ResponseOf<'mg-dashboard.trends'>
@@ -60,6 +61,7 @@ type AlertIncidentRow = ResponseOf<'mg-alerts.incidents'>['items'][number]
 const { t, locale } = useI18n()
 const router = useRouter()
 const ctx = useMaguireContext()
+const spiderNames = useSpiderDisplayNames()
 const auth = useAuthStore()
 const reqGuard = createRequestGuard()
 
@@ -431,8 +433,9 @@ const recentRunColumns = computed<XDataTableColumn<NormalizedRunItem>[]>(() => [
   {
     key: 'spiderId',
     title: t('maguire.spiders.spider_id'),
-    minWidth: 130,
+    minWidth: 160,
     ellipsis: true,
+    render: row => spiderNames.renderSpiderCell(row.spiderId),
   },
   {
     key: 'state',

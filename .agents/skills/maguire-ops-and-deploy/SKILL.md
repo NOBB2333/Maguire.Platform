@@ -27,6 +27,11 @@ description: 协助用户部署分布式 Maguire 集群、通过 API/控制台�
 - `--allow-loopback 127.0.0.1:18089`：仅开发联调放行本地回环中继，生产禁用 Fake-IP TUN。
 - `--http-trace-level`（`Full` / `MetadataOnly` / `ErrorsOnly` / `Off`）、`--http-trace-max-body-bytes`（默认 2 MiB）、`--http-trace-retention-days`（默认 180 天）。
 - 可选分布式适配器：`--redis`（全局配额权威）、`--object-store s3`（CAS 资产）、`--rabbitmq-*` / `--kafka-*`（Outbox 投递）。
+- **OpenAPI 网关 Redis + PG 双轨限流（Platform 侧）**：`MaguireOpenGatewayEndpoints` 在宿主启用 `XiHan:Caching:Redis:Configuration`（或 `cache` 绑定）时自动注册 `RedisMaguireRpmLimiter`（`IMaguireRpmLimiter`，Lua 严格 UTC 固定分钟桶）；未启用 Redis 时自动回落 PostgreSQL `mg_quota_usage`（`period_kind = "rpm"`）原子条件更新，两者语义完全一致；日/月计费配额与调用明细始终落库为权威账本。
+- **Spider 中文名 & 台账同步**：`[Spider("id", DisplayName = "中文名")]` 与 `spider.json` `spiders[].displayName` 经 `/v1/spiders` `spiderDisplayNames` 透传至平台全视图（`useSpiderDisplayNames`）。`ListMgPackages` 仅读本地台账（不再读时同步远端），远端同步由后台 `MaguireMetricSamplerJob` 统一负责。
+- **本机轻量容器（Kiri）**：无需 Docker Desktop，macOS 可用 `/Users/wong/.kiri/bin/kiri daemon`（~15MB 内存、空闲休眠）+ `DOCKER_CONFIG=/tmp/kiri-nocreds /Users/wong/.kiri/bin/docker` 拉起测试 PostgreSQL / Redis。
+- **Fake-IP 代理排错**：遇到 `RFC 6890 special-purpose IPv4 address '198.18.x.x' is blocked`，系本机 Clash/Mihomo/Surge TUN Fake-IP 模式将公网域名解析至 `198.18.0.0/15`；将域名加入 `fake-ip-filter` 直连白名单或改用显式 HTTP 代理端口，严禁全局关闭 `EndpointSecurityPolicy`。
+- **Playwright 浏览器基线**：已显式开启 `ChromiumSandbox = true`；只需维护 Chromium（无需 Firefox/WebKit），生产环境固定安装与 `Microsoft.Playwright` 匹配的 revision（当前 `1259`）。
 - 部署前验证：`maguire doctor --storage postgres --connection "<cs>"`；独立迁移：`maguire migrate`（幂等至 Schema `V14`，含 `routing_policy_json` 分布式路由字段）。
 - **横向扩容与队列均衡**：控制台「集群节点」右上角提供「+ 接入新采集节点」向导（一键生成 Linux/macOS 与 Docker 纯 Worker 启动命令）；Coordinator 每 5 秒自动运行有界 HRW 分片均衡，也可通过 Host `POST /v1/cluster/rebalance` 或 Platform `POST /api/mg-cluster:rebalance` 立即重均衡。
 

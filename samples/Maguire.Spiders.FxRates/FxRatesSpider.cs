@@ -8,7 +8,7 @@ namespace Maguire.Spiders.FxRates;
 /// 公共汇率参考价示例爬虫（数据源：Frankfurter / 欧洲央行 ECB，免 API Key）。
 /// 支持多币种批量快照（<c>rates.latest</c>）与单货币对实时查询（<c>rates.pair</c>）。
 /// </summary>
-[Spider("fx-rates")]
+[Spider("fx-rates", DisplayName = "外汇汇率采集")]
 public sealed class FxRatesSpider : Spider
 {
     private const string FrankfurterBaseUrl = "https://api.frankfurter.dev/v1/latest";

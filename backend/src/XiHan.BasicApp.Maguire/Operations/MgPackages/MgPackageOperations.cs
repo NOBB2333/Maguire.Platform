@@ -21,20 +21,18 @@ using XiHan.Framework.Primitives;
 namespace XiHan.BasicApp.Maguire.Operations.MgPackages;
 
 /// <summary>
-/// 分页查询已登记的爬虫包版本列表（查询前自动从启用运行时同步 /v1/spiders）
+/// 分页查询本地已同步的爬虫包版本台账
 /// </summary>
+/// <remarks>
+/// 远端运行时同步由后台 <c>MaguireMetricSamplerJob</c> 统一调度，不在读接口中同步远端
+/// </remarks>
 /// <param name="unitOfWork">SqlSugar 工作单元</param>
-/// <param name="gateway">运行时网关</param>
-/// <param name="scopes">作用域工厂（用于在只读 list 管道外提交同步写入）</param>
 [Operation(Id, Stability = Stability.Preview, Expose = Expose.Http, Permission = MaguirePermissions.PackagesRead)]
 public sealed class ListMgPackages(
-    SqlSugarUnitOfWork unitOfWork,
-    MaguireRuntimeGateway gateway,
-    IServiceScopeFactory scopes) : IOperation<PageRequest, PageResult<MgSpiderPackageResponse>>
+    SqlSugarUnitOfWork unitOfWork) : IOperation<PageRequest, PageResult<MgSpiderPackageResponse>>
 {
     private static readonly TimeSpan _syncSuccessCooldown = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan _syncFailureCooldown = TimeSpan.FromSeconds(15);
-    private static readonly TimeSpan _readPathSyncTimeout = TimeSpan.FromMilliseconds(1500);
     private static readonly ConcurrentDictionary<Guid, DateTimeOffset> _nextRuntimeSyncUtc = new();
     private static readonly ConcurrentDictionary<Guid, SemaphoreSlim> _runtimeSyncLocks = new();
 
@@ -85,7 +83,6 @@ public sealed class ListMgPackages(
         ArgumentNullException.ThrowIfNull(context);
         var ct = context.CancellationToken;
 
-        string? runtimeCodeFilter = null;
         var query = (await TenantScopedQuery.ForAsync<MgSpiderPackage>(unitOfWork.ConnectionFor(typeof(MgSpiderPackage)), context).ConfigureAwait(false)).OwnedByCurrentTenantOrPlatform(context);
         if (!string.IsNullOrWhiteSpace(request.Keyword))
         {
@@ -96,11 +93,6 @@ public sealed class ListMgPackages(
         foreach (var filter in request.Filters)
         {
             var value = filter.Value ?? string.Empty;
-            if (filter.Field == "runtimeCode" && filter.Operator == "eq")
-            {
-                runtimeCodeFilter = value;
-            }
-
             var filtered = (filter.Field, filter.Operator) switch
             {
                 ("runtimeCode", "eq") => Result.Success(query.Where(p => p.RuntimeCode == value)),
@@ -115,39 +107,10 @@ public sealed class ListMgPackages(
             }
         }
 
-        await SyncRuntimePackagesAsync(runtimeCodeFilter, MaguireOwnership.OwnerOf(context), ct).ConfigureAwait(false);
-
         query = query.OrderBy(p => p.CreatedAt, OrderByType.Desc);
         var total = new RefAsync<int>();
         var rows = await query.ToStablePageAsync(request.Page, total, ct).ConfigureAwait(false);
         return new PageResult<MgSpiderPackageResponse>(rows.Select(MgSpiderPackageResponse.From).ToList(), total.Value, request.Page);
-    }
-
-    /// <summary>
-    /// 按冷却窗口与短超时从目标运行时同步爬虫包台账
-    /// </summary>
-    /// <remarks>
-    /// 仅在冷却期到期时触发单飞同步，避免高频翻页或节点抖动反复发起远端请求与写事务
-    /// </remarks>
-    private async Task SyncRuntimePackagesAsync(
-        string? runtimeCodeFilter,
-        string ownerTenantId,
-        CancellationToken cancellationToken)
-    {
-        IReadOnlyList<MgRuntimeConnection> runtimes;
-        try
-        {
-            runtimes = await gateway.ListEnabledRuntimesAsync(runtimeCodeFilter, cancellationToken, ownerTenantId).ConfigureAwait(false);
-        }
-        catch (Exception) when (!cancellationToken.IsCancellationRequested)
-        {
-            return;
-        }
-
-        foreach (var runtime in runtimes)
-        {
-            await SyncSingleRuntimeAsync(scopes, runtime, ignoreCooldown: false, _readPathSyncTimeout, cancellationToken).ConfigureAwait(false);
-        }
     }
 
     private static async Task SyncSingleRuntimeAsync(

@@ -40,7 +40,7 @@
 
 | 位置 | 包含内容 | 打包/导入方式 |
 |---|---|---|
-| `Maguire.Platform/samples/` | 3 个基础示例（`weather-forecast@1.1.2`、`gold-quote@1.1.2`、`fx-rates@1.1.2`）+ 1 分钟 24 城实时监控演示包 **`global-pulse@1.0.1`**（搭配 `Spider:global-pulse` `maxConcurrency=2, maxRequestsPerSecond=0.4` 平滑约 60s） | 位于 `samples/dist/*.spider`（通过「爬虫管理 → 上传制品包」拖拽上传） |
+| `Maguire.Platform/samples/` | 3 个基础示例（`weather-forecast@1.1.2`、`gold-quote@1.1.2`、`fx-rates@1.1.2`）+ 1 分钟 24 城实时监控演示包 **`global-pulse@1.0.1`** + **2 个 Node.js 24+ 补环境示例包**（`js-pure-sign@1.0.0` 零构建纯 JS、`js-dom-challenge@1.0.0` DOM 原型链预构建单文件，详阅 `Maguire.Framework/DOC-Maguire/06-JS-SANDBOX-AND-NODE.md`） | 位于 `samples/dist/*.spider`（通过「爬虫管理 → 上传制品包」拖拽上传） |
 | `../Maguire.Spiders.Gaokao/` | 独立维护的掌上高考统一业务包 `maguire.gaokao`（当前 **`v1.1.1`**，含 140 详情字段 + 46 摘要字段全量审计入库，内嵌 `docs/` 与 `schemas/datasets.json`） | 执行 `bash Maguire.Spiders.Gaokao/pack.sh` 生成 `dist/maguire.gaokao-1.1.1.spider`，在「爬虫管理 → 上传制品包」拖拽上传 |
 
 ---

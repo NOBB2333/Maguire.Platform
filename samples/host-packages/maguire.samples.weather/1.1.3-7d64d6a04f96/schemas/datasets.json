@@ -1,0 +1,139 @@
+{
+  "schemaVersion": 1,
+  "packageId": "maguire.samples.weather",
+  "datasets": {
+    "Maguire.Spiders.Weather.WeatherForecastDto": {
+      "displayName": "城市天气实况与多日预报",
+      "description": "来自 Open-Meteo 公共免 Key 接口（api.open-meteo.com/v1/forecast）的城市实时气象与未来最高/最低气温预报数据。",
+      "fields": {
+        "city": {
+          "label": "城市名称",
+          "description": "目标采集城市英文名称（如 Beijing、Shanghai、Tokyo、London）。"
+        },
+        "latitude": {
+          "label": "纬度",
+          "description": "Open-Meteo 解析后的观测点纬度（十进制度，北正南负）。"
+        },
+        "longitude": {
+          "label": "经度",
+          "description": "Open-Meteo 解析后的观测点经度（十进制度，东正西负）。"
+        },
+        "time_zone": {
+          "label": "时区",
+          "description": "IANA 时区标识（如 Asia/Shanghai、Asia/Tokyo、Europe/London）。"
+        },
+        "observed_at": {
+          "label": "观测时间",
+          "description": "上游返回的当前天气观测本地时间。"
+        },
+        "temperature_c": {
+          "label": "当前气温（°C）",
+          "description": "距地面 2 米处实时空气温度（temperature_2m），单位摄氏度。"
+        },
+        "humidity_pct": {
+          "label": "相对湿度（%）",
+          "description": "距地面 2 米处相对湿度（relative_humidity_2m），范围 0~100%。"
+        },
+        "wind_speed_kmh": {
+          "label": "风速（km/h）",
+          "description": "距地面 10 米处实时风速（wind_speed_10m），单位公里/小时。"
+        },
+        "weather_code": {
+          "label": "WMO 天气现象代码",
+          "description": "世界气象组织（WMO 4677）标准天气现象数字编码。",
+          "valueMap": {
+            "-1": "未知",
+            "0": "晴朗",
+            "1": "大部晴朗",
+            "2": "多云",
+            "3": "阴天",
+            "45": "雾",
+            "48": "冻雾",
+            "51": "小毛毛雨",
+            "53": "中毛毛雨",
+            "55": "大毛毛雨",
+            "56": "小冻毛毛雨",
+            "57": "大冻毛毛雨",
+            "61": "小雨",
+            "63": "中雨",
+            "65": "大雨",
+            "66": "小冻雨",
+            "67": "大冻雨",
+            "71": "小雪",
+            "73": "中雪",
+            "75": "大雪",
+            "77": "米雪/雪粒",
+            "80": "小阵雨",
+            "81": "中阵雨",
+            "82": "强阵雨",
+            "85": "小阵雪",
+            "86": "强阵雪",
+            "95": "雷暴",
+            "96": "雷暴伴小冰雹",
+            "99": "雷暴伴大冰雹"
+          }
+        },
+        "condition": {
+          "label": "天气状态（英文）",
+          "description": "由 WMO weather_code 映射出的简短英文天气描述。",
+          "valueMap": {
+            "Clear sky": "晴朗",
+            "Partly cloudy": "多云/阴天",
+            "Fog": "雾",
+            "Drizzle": "毛毛雨",
+            "Rain": "降雨",
+            "Snow": "降雪",
+            "Rain showers": "阵雨",
+            "Thunderstorm": "雷暴",
+            "Unknown": "未知"
+          }
+        },
+        "forecast": {
+          "label": "未来多日预报",
+          "description": "未来 N 天每日最低/最高气温数组（date、minC、maxC）。"
+        },
+        "source": {
+          "label": "数据源",
+          "description": "上游接口来源标识。",
+          "valueMap": {
+            "open-meteo.com": "Open-Meteo 气象开放接口"
+          }
+        },
+        "f_collected_at_utc": {
+          "label": "采集时间（UTC）",
+          "description": "爬虫生成该条天气记录的 UTC 时间戳。"
+        },
+        "collected_at_utc": {
+          "label": "入库时间（UTC）",
+          "description": "Maguire 管道记录的 UTC 入库时间。"
+        }
+      }
+    },
+    "Maguire.Spiders.Weather.WeatherBatchSummaryDto": {
+      "displayName": "天气采集批次汇总",
+      "description": "每次执行 forecast.cities 向 Frontier 异步扇出多城市任务时生成的汇总记录。",
+      "fields": {
+        "batch_key": {
+          "label": "批次键",
+          "description": "按 UTC 分钟生成的批次标识（yyyyMMddHHmm）。"
+        },
+        "city_count": {
+          "label": "城市数量",
+          "description": "本批次派发的城市子任务总数。"
+        },
+        "forecast_days": {
+          "label": "预报天数",
+          "description": "每个城市拉取的未来预报天数（1~7 天）。"
+        },
+        "cities": {
+          "label": "目标城市列表",
+          "description": "本批次覆盖的城市名称数组。"
+        },
+        "collected_at_utc": {
+          "label": "入库时间（UTC）",
+          "description": "Maguire 管道记录的 UTC 入库时间。"
+        }
+      }
+    }
+  }
+}

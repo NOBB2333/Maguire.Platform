@@ -54,7 +54,7 @@ import {
   XhTagLabel,
   XhTagRoot,
 } from '@xihan-ui/vue'
-import { computed, h, onMounted, reactive, ref, watch } from 'vue'
+import { computed, h, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { renderTag, SchemaPage, XDataTable, XEditModal, XFieldLabel, XInput, XJsonBlock, XJsonInput, XNumberInput, XSegmented, XSelect } from '~/components'
@@ -95,6 +95,7 @@ import {
   schemaValuesToPayloadJson,
 } from '../../composables/schema-form'
 import { useMaguireContext } from '../../composables/useMaguireContext'
+import { useSpiderDisplayNames } from '../../composables/useSpiderDisplayNames'
 import { buildAttemptWaterfall } from '../../composables/waterfall'
 
 type RunDetailResp = ResponseOf<'mg-runs.get'>
@@ -148,6 +149,7 @@ const { t, locale } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const ctx = useMaguireContext()
+const spiderNames = useSpiderDisplayNames()
 const auth = useAuthStore()
 
 const detailGuard = createRequestGuard()
@@ -426,11 +428,11 @@ const createModeOptions = computed(() => {
 
 const spiderSelectOptions = computed(() => {
   const list = spiderCatalog.value.map(item => ({
-    label: item.spiderId,
+    label: spiderNames.formatSpiderLabel(item.spiderId),
     value: item.spiderId,
   }))
   if (createForm.spiderId && !list.some(item => item.value === createForm.spiderId))
-    list.unshift({ label: createForm.spiderId, value: createForm.spiderId })
+    list.unshift({ label: spiderNames.formatSpiderLabel(createForm.spiderId), value: createForm.spiderId })
   return list
 })
 
@@ -589,9 +591,10 @@ const runFields = computed<ListFieldSchema[]>(() => [
     dataType: 'string',
     searchable: true,
     searchPlaceholder: t('maguire.runs.spider_filter_placeholder'),
-    minWidth: 160,
+    minWidth: 180,
     ellipsis: true,
     order: 2,
+    render: row => spiderNames.renderSpiderCell(asRun(row).spiderId),
   },
   {
     key: 'state',
@@ -711,6 +714,16 @@ const runsSchema = computed<PageSchema>(() => ({
       icon: 'lucide:database',
     },
     {
+      key: 'rerunRaw',
+      title: t('maguire.runs.action_rerun_raw'),
+      scope: 'row',
+      icon: 'lucide:copy',
+      confirm: true,
+      confirmText: row => t('maguire.runs.confirm_rerun_raw_desc', { runId: asRun(row).runId }),
+      disabled: () => !ctx.hasExplicitRuntime,
+      permission: 'maguire.mg-runs.manage',
+    },
+    {
       key: 'rerun',
       title: t('maguire.runs.action_rerun_scrubbed'),
       scope: 'row',
@@ -765,9 +778,10 @@ const failureFields = computed<ListFieldSchema[]>(() => [
     dataType: 'string',
     searchable: true,
     searchPlaceholder: t('maguire.failures.spider_id_placeholder'),
-    minWidth: 132,
+    minWidth: 160,
     ellipsis: true,
     order: 3,
+    render: row => spiderNames.renderSpiderCell(asFailure(row).spiderId),
   },
   {
     key: 'businessKey',
@@ -895,9 +909,13 @@ function onRunsAction(payload: SchemaActionPayload): void {
       if (row)
         viewRunData(row.runId)
       break
+    case 'rerunRaw':
+      if (row)
+        void rerunDirectly(row.runId, 'raw')
+      break
     case 'rerun':
       if (row)
-        void rerunDirectly(row.runId)
+        void rerunDirectly(row.runId, 'scrubbed')
       break
   }
 }
@@ -1396,20 +1414,25 @@ async function openDetail(runId: string, initialTab: 'overview' | 'tasks' | 'tra
   }
 }
 
-async function rerunDirectly(runId: string): Promise<void> {
+/**
+ * 从运行列表行直接发起重跑（默认脱敏模式，可选 raw 原样克隆根任务）
+ */
+async function rerunDirectly(runId: string, mode: 'scrubbed' | 'raw' = 'scrubbed'): Promise<void> {
   if (!canMutateRuns.value) {
     toast.warning(t('maguire.context.explicit_runtime_required'))
     return
   }
   try {
-    await mgRuns.rerun({
+    const resp = await mgRuns.rerun({
       ...ctx.queryContext(),
       runId,
-      mode: null,
+      mode,
       expectedRevision: null,
-      idempotencyKey: nextIdempotencyKey('rerun', runId),
+      idempotencyKey: nextIdempotencyKey(`rerun-${mode}`, runId),
     })
-    toast.success(t('maguire.runs.control_success', { action: 'rerun' }))
+    const newRunId = resp.runId || runId
+    const scrubbedCount = pickNumber(resp.data, ['scrubbedFieldCount'], 0)
+    toast.success(t('maguire.runs.rerun_created_success', { runId: newRunId, scrubbed: scrubbedCount }))
     reloadRuns()
   }
   catch (error) {
@@ -1767,14 +1790,19 @@ async function loadSpiderOptions(): Promise<void> {
     return
   }
   const seq = spiderGuard.next()
+  const targetCacheKey = spiderNames.currentCacheKey.value
   try {
     const resp = await mgSpiders.list({
       ...ctx.queryContext(),
     })
     if (!spiderGuard.isLatest(seq))
       return
+    spiderNames.registerFromResponse(resp, targetCacheKey, resp.coverage === 'complete')
     const bySpider = new Map<string, Set<string>>()
     for (const entry of extractRecordList(resp.data, ['items', 'spiders', 'data'])) {
+      const state = pickString(entry, ['state', 'status'], 'Active')
+      if (state.toLowerCase() !== 'active')
+        continue
       const ver = pickString(entry, ['version', 'defaultVersion'], '')
       const ids = pickStringArray(entry, ['spiderIds'])
       const targetIds = ids.length > 0
@@ -2123,8 +2151,10 @@ async function loadOperationOptions(spiderId: string, version?: string | null, p
     operationOptions.value = list
     if (preferredOp && list.some(item => item.operationId === preferredOp))
       createForm.targetName = preferredOp
-    else if (!createForm.targetName && list.length > 0)
+    else if (list.length > 0 && !list.some(item => item.operationId === createForm.targetName))
       createForm.targetName = list[0]!.operationId
+    else if (list.length === 0)
+      createForm.targetName = ''
 
     // 读取包内 configurationSchema 并自动切换引导表单模式，同时刷新批量 JSONL 示例
     const rawSchema = pickRecord(resp.data, ['configurationSchema', 'configSchema'])
@@ -2143,6 +2173,7 @@ async function loadOperationOptions(spiderId: string, version?: string | null, p
     if (!opGuard.isLatest(seq))
       return
     operationOptions.value = []
+    createForm.targetName = ''
     configSchema.value = null
     if (createMode.value === 'guided')
       createMode.value = 'single'
@@ -2213,20 +2244,21 @@ function onCreateSpiderChange(val: string | number | Array<string | number> | nu
   createForm.spiderId = typeof val === 'string'
     ? val
     : ''
+  createForm.spiderVersion = ''
   createForm.targetName = ''
   createForm.overrideRunPolicy = false
   editingSpiderDefault.value = false
-  void loadOperationOptions(createForm.spiderId, createForm.spiderVersion || null)
+  void loadOperationOptions(createForm.spiderId, null)
   void loadCreatePolicyContext(createForm.spiderId)
 }
 
-function openCreate(presetSpiderId?: string, presetOperationId?: string): void {
+function openCreate(presetSpiderId?: string, presetOperationId?: string, presetVersion?: string): void {
   if (!canMutateRuns.value) {
     toast.warning(t('maguire.context.explicit_runtime_required'))
     return
   }
   createForm.spiderId = presetSpiderId ?? ''
-  createForm.spiderVersion = ''
+  createForm.spiderVersion = presetVersion ?? ''
   createForm.targetName = presetOperationId ?? ''
   createForm.sourceId = ''
   createForm.sealInput = true
@@ -2259,7 +2291,7 @@ function openCreate(presetSpiderId?: string, presetOperationId?: string): void {
   void loadCreatePolicyContext(createForm.spiderId)
   void loadClusterTopology()
   if (createForm.spiderId)
-    void loadOperationOptions(createForm.spiderId, null, presetOperationId)
+    void loadOperationOptions(createForm.spiderId, createForm.spiderVersion || null, presetOperationId)
 }
 
 function buildCreatePayload(): string {
@@ -2307,6 +2339,9 @@ async function onCreateSubmit(): Promise<void> {
     toast.warning(t('maguire.context.explicit_runtime_required'))
     return
   }
+  // 操作列表仍在加载中时阻止提交，避免将旧 Spider 的操作或空操作提交到后端
+  if (opsLoading.value)
+    return
   // 引导表单模式下提交前再同步一次 JSON，确保校验与提交内容一致
   if (createMode.value === 'guided')
     createForm.payloadJson = schemaValuesToPayloadJson(schemaFields.value, schemaFormValues, schemaExtraPayload.value)
@@ -2433,14 +2468,21 @@ async function onAppendSubmit(): Promise<void> {
   }
 }
 
-async function controlRun(action: 'pause' | 'resume' | 'cancel' | 'rerun'): Promise<void> {
+/**
+ * 在运行详情抽屉中执行暂停、恢复、取消或重跑（支持脱敏重跑与原样重跑）
+ */
+async function controlRun(action: 'pause' | 'resume' | 'cancel' | 'rerun' | 'rerunRaw'): Promise<void> {
   if (!canMutateRuns.value || !activeRunId.value) {
     toast.warning(t('maguire.context.explicit_runtime_required'))
     return
   }
   const runId = activeRunId.value
-  const title = t(`maguire.runs.confirm_${action}_title`)
-  const description = t(`maguire.runs.confirm_${action}_desc`, { runId })
+  const title = action === 'rerunRaw'
+    ? t('maguire.runs.confirm_rerun_raw_title')
+    : t(`maguire.runs.confirm_${action}_title`)
+  const description = action === 'rerunRaw'
+    ? t('maguire.runs.confirm_rerun_raw_desc', { runId })
+    : t(`maguire.runs.confirm_${action}_desc`, { runId })
   const confirmed = action === 'cancel'
     ? await confirmDanger({ title, content: description })
     : await dialog.confirm({
@@ -2454,12 +2496,17 @@ async function controlRun(action: 'pause' | 'resume' | 'cancel' | 'rerun'): Prom
     return
 
   try {
+    // 区分脱敏重跑（scrubbed）与原样重跑（raw）模式
     const req = {
       ...ctx.queryContext(),
       runId,
       mode: action === 'pause'
         ? pauseMode.value
-        : null,
+        : action === 'rerunRaw'
+          ? 'raw'
+          : action === 'rerun'
+            ? 'scrubbed'
+            : null,
       expectedRevision: expectedRevision.value != null && expectedRevision.value > 0
         ? expectedRevision.value
         : null,
@@ -2472,6 +2519,17 @@ async function controlRun(action: 'pause' | 'resume' | 'cancel' | 'rerun'): Prom
         : action === 'cancel'
           ? await mgRuns.cancel(req)
           : await mgRuns.rerun(req)
+
+    const isRerun = action === 'rerun' || action === 'rerunRaw'
+    if (isRerun) {
+      const newRunId = resp.runId || runId
+      const scrubbedCount = pickNumber(resp.data, ['scrubbedFieldCount'], 0)
+      drainPendingInfo.value = null
+      toast.success(t('maguire.runs.rerun_created_success', { runId: newRunId, scrubbed: scrubbedCount }))
+      reloadRuns()
+      await openDetail(newRunId)
+      return
+    }
 
     if (action === 'pause' && resp.isBarrierCompleted === false) {
       drainPendingInfo.value = {
@@ -2813,21 +2871,28 @@ watch([
   reloadFailures()
 })
 
-onMounted(() => {
+// 关闭运行详情抽屉时清理选中 Run、任务筛选与在途请求，确保下次打开时状态干净
+watch(detailOpen, (open) => {
+  if (open)
+    return
+  detailGuard.invalidate()
+  policyGuard.invalidate()
+  resetRunTasksState()
+  activeRunId.value = null
+  traceTaskFilter.value = null
+  detail.value = null
+  waitAge.value = null
+  drainPendingInfo.value = null
+  showAdvancedControls.value = false
+})
+
+onMounted(async () => {
   const qRuntime = typeof route.query.runtimeCode === 'string'
     ? route.query.runtimeCode
     : null
-  if (qRuntime && qRuntime !== ctx.runtimeCode)
-    ctx.setRuntimeCode(qRuntime)
   const qTenant = typeof route.query.targetTenantId === 'string'
     ? route.query.targetTenantId
     : null
-  if (qTenant)
-    ctx.setTargetTenantId(qTenant)
-
-  if (route.query.tab === 'failures' && canReadFailures.value)
-    activeTopTab.value = 'failures'
-
   const qRunId = typeof route.query.runId === 'string'
     ? route.query.runId
     : null
@@ -2837,12 +2902,30 @@ onMounted(() => {
   const qOperationId = typeof route.query.operationId === 'string'
     ? route.query.operationId
     : undefined
+  const qVersion = typeof route.query.version === 'string'
+    ? route.query.version
+    : undefined
+
+  let switchedRuntime = false
+  if (qRuntime && qRuntime !== ctx.runtimeCode) {
+    ctx.setRuntimeCode(qRuntime)
+    switchedRuntime = true
+  }
+  if (qTenant)
+    ctx.setTargetTenantId(qTenant)
+  // 若切换了运行域，等待 watcher 清理完旧状态后再打开深链 Run 详情，避免抽屉被立即关闭
+  if (switchedRuntime)
+    await nextTick()
+
+  if (route.query.tab === 'failures' && canReadFailures.value)
+    activeTopTab.value = 'failures'
+
   if (isActionableId(qRunId)) {
     activeTopTab.value = 'runs'
     void openDetail(qRunId)
   }
   else if (route.query.action === 'create' && canManageRuns.value && ctx.hasExplicitRuntime) {
-    openCreate(qSpiderId, qOperationId)
+    openCreate(qSpiderId, qOperationId, qVersion)
   }
 })
 </script>
@@ -2929,7 +3012,7 @@ onMounted(() => {
             <XhDescriptionsRoot :columns="3" variant="outline" size="sm">
               <XhDescriptionsItem>
                 <XhDescriptionsLabel>{{ t('maguire.spiders.spider_id') }}</XhDescriptionsLabel>
-                <XhDescriptionsValue>{{ runMeta.spiderId }}</XhDescriptionsValue>
+                <XhDescriptionsValue>{{ spiderNames.formatSpiderLabel(runMeta.spiderId) }}</XhDescriptionsValue>
               </XhDescriptionsItem>
               <XhDescriptionsItem>
                 <XhDescriptionsLabel>{{ t('maguire.common.status') }}</XhDescriptionsLabel>
@@ -3004,6 +3087,16 @@ onMounted(() => {
                     @click="openAppendModal"
                   >
                     <XhButtonLabel>{{ t('maguire.runs.action_append') }}</XhButtonLabel>
+                  </XhButton>
+                </span>
+                <span class="mg-control-slot" :title="rerunButtonTitle">
+                  <XhButton
+                    size="sm"
+                    variant="outline"
+                    :disabled="!runControlState.canRerun"
+                    @click="controlRun('rerunRaw')"
+                  >
+                    <XhButtonLabel>{{ t('maguire.runs.action_rerun_raw') }}</XhButtonLabel>
                   </XhButton>
                 </span>
                 <span class="mg-control-slot" :title="rerunButtonTitle">
@@ -3362,7 +3455,11 @@ onMounted(() => {
               <XhFieldRoot>
                 <XFieldLabel>{{ t('maguire.runs.spider_version') }}</XFieldLabel>
                 <XhFieldControl>
-                  <XInput v-model:value="createForm.spiderVersion" clearable />
+                  <XInput
+                    v-model:value="createForm.spiderVersion"
+                    clearable
+                    @blur="() => void loadOperationOptions(createForm.spiderId, createForm.spiderVersion || null)"
+                  />
                 </XhFieldControl>
               </XhFieldRoot>
 
@@ -3787,7 +3884,7 @@ onMounted(() => {
             tone="brand"
             type="button"
             :loading="createSubmitting"
-            :disabled="!ctx.hasExplicitRuntime"
+            :disabled="!ctx.hasExplicitRuntime || opsLoading"
             @click="onCreateSubmit"
           >
             <XhButtonIndicator />

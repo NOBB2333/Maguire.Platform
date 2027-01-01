@@ -650,6 +650,15 @@ public sealed partial class MaguireRuntimeGateway(
             var status = (int)response.StatusCode;
             if (!response.IsSuccessStatusCode)
             {
+                var detail = ExtractUpstreamErrorDetail(payload);
+                if (!string.IsNullOrWhiteSpace(detail))
+                {
+                    return Error.Unavailable(
+                        MaguireErrors.RuntimeRequestFailed,
+                        MaguireMessages.RuntimeRequestFailedWithDetail,
+                        MessageArguments.Of(("code", runtime.RuntimeCode), ("status", status), ("detail", detail)));
+                }
+
                 return Error.Unavailable(
                     MaguireErrors.RuntimeRequestFailed,
                     MaguireMessages.RuntimeRequestFailed,
@@ -715,6 +724,15 @@ public sealed partial class MaguireRuntimeGateway(
 
         if (!response.IsSuccess)
         {
+            var detail = ExtractUpstreamErrorDetail(response.Payload);
+            if (!string.IsNullOrWhiteSpace(detail))
+            {
+                return Error.Unavailable(
+                    MaguireErrors.RuntimeRequestFailed,
+                    MaguireMessages.RuntimeRequestFailedWithDetail,
+                    MessageArguments.Of(("code", runtime.RuntimeCode), ("status", response.HttpStatus), ("detail", detail)));
+            }
+
             return Error.Unavailable(
                 MaguireErrors.RuntimeRequestFailed,
                 MaguireMessages.RuntimeRequestFailed,
@@ -722,6 +740,26 @@ public sealed partial class MaguireRuntimeGateway(
         }
 
         return response;
+    }
+
+    private static string? ExtractUpstreamErrorDetail(JsonElement? payload)
+    {
+        if (payload is not { ValueKind: JsonValueKind.Object } obj)
+        {
+            return null;
+        }
+
+        var detail = MaguireJsonHelpers.ReadString(obj, "detail", "error", "message", "title");
+        if (string.IsNullOrWhiteSpace(detail))
+        {
+            return null;
+        }
+
+        var sanitized = System.Text.RegularExpressions.Regex.Replace(
+            detail.Trim(),
+            @"(?:[A-Za-z]:\\|/(?:Users|home|var|tmp|opt|etc|app|private)/)[^\s'""]+",
+            "<path>");
+        return sanitized.Length <= 240 ? sanitized : sanitized[..240];
     }
 
     /// <summary>

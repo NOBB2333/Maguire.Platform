@@ -1,0 +1,40 @@
+{
+  "manifestVersion": 2,
+  "packageId": "maguire.samples.js-dom-challenge",
+  "version": "1.0.3",
+  "sdkVersion": "1.2.0",
+  "runtime": "managed",
+  "entryAssembly": "Maguire.Spiders.JsDomChallenge.dll",
+  "entryType": "Maguire.Sdk.Generated.GeneratedSpiderPackageRegistration_Maguire_Spiders_JsDomChallenge",
+  "spiders": [
+    {
+      "id": "js-dom-challenge",
+      "displayName": "JS DOM 补环境挑战示例",
+      "operations": [
+        "challenge.tour",
+        "challenge.verify"
+      ]
+    }
+  ],
+  "requiredCapabilities": [
+    "js.node.v1"
+  ],
+  "jsBundles": [
+    {
+      "id": "challenge",
+      "root": "js/challenge",
+      "entry": "js/challenge/bundle.cjs",
+      "export": "solveChallenge",
+      "format": "commonjs",
+      "envProfile": "js.node.v1",
+      "timeoutMs": 3000,
+      "memoryLimitMb": 128
+    }
+  ],
+  "configurationSchema": "schemas/config.json",
+  "datasetSchema": "schemas/datasets.json",
+  "documentation": {
+    "root": "docs",
+    "entry": "docs/README.md"
+  }
+}

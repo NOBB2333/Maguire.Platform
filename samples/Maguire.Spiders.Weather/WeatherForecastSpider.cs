@@ -9,7 +9,7 @@ namespace Maguire.Spiders.Weather;
 /// 公共天气预报示例爬虫（数据源：Open-Meteo，免 API Key）。
 /// 支持按城市列表异步扇出批量采集（<c>forecast.cities</c>）与单城市实时预报查询（<c>forecast.city</c>）。
 /// </summary>
-[Spider("weather-forecast")]
+[Spider("weather-forecast", DisplayName = "天气预报采集")]
 public sealed class WeatherForecastSpider : Spider
 {
     private const string DefaultOpenMeteoEndpoint = "https://api.open-meteo.com/v1/forecast";

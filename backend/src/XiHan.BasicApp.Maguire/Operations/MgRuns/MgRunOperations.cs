@@ -602,7 +602,7 @@ public sealed class CancelMgRun(MaguireRuntimeGateway gateway) : IOperation<MgRu
 }
 
 /// <summary>
-/// 基于原运行配置克隆并发起重跑
+/// 基于原运行根任务克隆并发起新运行（默认脱敏重跑，可传 mode=raw 原样重跑）
 /// </summary>
 /// <param name="gateway">运行时网关</param>
 [Operation(Id, Stability = Stability.Preview, Expose = Expose.Http, Permission = MaguirePermissions.RunsManage)]
@@ -621,48 +621,56 @@ public sealed class RerunMgRun(MaguireRuntimeGateway gateway) : IOperation<MgRun
         var ct = context.CancellationToken;
         var runId = request.RunId.Trim();
 
-        var resolved = await gateway.ResolveRuntimeForWriteAsync(request.RuntimeCode, ct, MaguireOwnership.OwnerOf(context)).ConfigureAwait(false);
-        if (!resolved.TryGetValue(out var runtime))
+        // mode 缺省或为 scrubbed 时执行脱敏重跑；传 raw 时原样克隆根任务
+        bool scrubSecrets;
+        var normalizedMode = request.Mode?.Trim();
+        if (string.IsNullOrEmpty(normalizedMode) || string.Equals(normalizedMode, "scrubbed", StringComparison.OrdinalIgnoreCase))
         {
-            return resolved.Error!;
+            scrubSecrets = true;
         }
-
-        // 先读取原运行快照，若远端未提供原始输入快照则明确失败而不创建空运行
-        var original = await gateway.GetAsync(runtime, $"/v1/runs/{Uri.EscapeDataString(runId)}", ct, request.TargetTenantId).ConfigureAwait(false);
-        if (!original.IsSuccess || original.Payload is not { } payload)
+        else if (string.Equals(normalizedMode, "raw", StringComparison.OrdinalIgnoreCase))
         {
-            return Error.Unavailable(
-                MaguireErrors.RuntimeRequestFailed,
-                MaguireMessages.RuntimeRequestFailed,
-                MessageArguments.Of(("code", runtime.RuntimeCode), ("status", original.HttpStatus)));
+            scrubSecrets = false;
         }
-
-        var spiderId = MaguireJsonHelpers.ReadString(payload, "spiderId", "spiderName");
-        var hasTasks = MaguireJsonHelpers.ReadArrayLength(payload, "tasks") is > 0;
-        if (string.IsNullOrWhiteSpace(spiderId) || !hasTasks)
+        else
         {
             return Error.Validation(
                 MaguireErrors.ArgumentInvalid,
                 MaguireMessages.ArgumentInvalid,
-                MessageArguments.Of(("field", "inputSnapshot")));
+                MessageArguments.Of(("field", "mode")));
         }
 
-        var rawObject = JsonNode.Parse(payload.GetRawText()) as JsonObject ?? new JsonObject();
-        rawObject["spiderId"] = spiderId;
-        var normalized = CreateMgRun.NormalizeCreateRunPayload(rawObject.ToJsonString(), request.TargetTenantId);
-        if (!normalized.TryGetValue(out var rerunBody))
+        // 组装远端 /v1/runs/{id}/rerun 请求体，由运行时服务端直接克隆根任务并可选脱敏
+        var bodyObj = new JsonObject
         {
-            return normalized.Error!;
+            ["scrubSecrets"] = scrubSecrets,
+        };
+        if (!string.IsNullOrWhiteSpace(request.IdempotencyKey))
+        {
+            bodyObj["idempotencyKey"] = request.IdempotencyKey.Trim();
         }
 
-        var resp = await gateway.MutateRuntimeAsync(request.RuntimeCode, HttpMethod.Post, "/v1/runs", rerunBody, ct, ownerTenantId: MaguireOwnership.OwnerOf(context)).ConfigureAwait(false);
+        if (!string.IsNullOrWhiteSpace(request.Reason))
+        {
+            bodyObj["reason"] = request.Reason.Trim();
+        }
+
+        var path = $"/v1/runs/{Uri.EscapeDataString(runId)}/rerun";
+        var resp = await gateway.MutateRuntimeAsync(
+            request.RuntimeCode,
+            HttpMethod.Post,
+            path,
+            bodyObj.ToJsonString(),
+            ct,
+            targetTenantId: request.TargetTenantId,
+            ownerTenantId: MaguireOwnership.OwnerOf(context)).ConfigureAwait(false);
         if (!resp.TryGetValue(out var data))
         {
             return resp.Error!;
         }
 
         var newRunId = MaguireJsonHelpers.ReadString(data.Payload, "runId", "id") ?? runId;
-        return CreateMgRun.BuildRunMutationResponse(data, newRunId, "rerun");
+        return CreateMgRun.BuildRunMutationResponse(data, newRunId, scrubSecrets ? "rerun_scrubbed" : "rerun");
     }
 }
 

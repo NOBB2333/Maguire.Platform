@@ -94,6 +94,29 @@
   text-decoration: underline;
 }
 
+.mg-spider-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  min-inline-size: 0;
+  line-height: 1.25;
+}
+
+.mg-spider-cell__title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.mg-spider-cell__id {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--xh-text-caption-size);
+  color: var(--xh-fg-muted);
+}
+
 .mg-kpi-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));

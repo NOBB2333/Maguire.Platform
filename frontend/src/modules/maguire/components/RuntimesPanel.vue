@@ -462,13 +462,51 @@ const probeCapabilityFlags = computed(() => {
   const parsed = safeParseJson<unknown>(probeResult.value?.capabilitiesJson, null)
   if (!isRecord(parsed))
     return []
-  return Object.entries(parsed).map(([key, value]) => ({
-    key,
-    enabled: Boolean(value),
-    display: typeof value === 'boolean'
-      ? key
-      : `${key}: ${String(value)}`,
-  }))
+  return Object.entries(parsed)
+    .filter(([, value]) => typeof value === 'boolean' || typeof value === 'string' || typeof value === 'number')
+    .map(([key, value]) => ({
+      key,
+      enabled: Boolean(value),
+      display: typeof value === 'boolean'
+        ? key
+        : `${key}: ${String(value)}`,
+    }))
+})
+
+/** 解析结构化 runtimeCapabilities 与 Node.js 24+ 沙箱池、Playwright 状态 */
+const probeRuntimeCaps = computed<string[]>(() => {
+  const parsed = safeParseJson<unknown>(probeResult.value?.capabilitiesJson, null)
+  if (!isRecord(parsed) || !Array.isArray(parsed.runtimeCapabilities))
+    return []
+  return parsed.runtimeCapabilities.filter((v): v is string => typeof v === 'string' && v.trim() !== '')
+})
+
+const probeJsSandbox = computed(() => {
+  const parsed = safeParseJson<unknown>(probeResult.value?.capabilitiesJson, null)
+  if (!isRecord(parsed) || !isRecord(parsed.jsSandbox))
+    return null
+  const js = parsed.jsSandbox
+  return {
+    enabled: Boolean(js.enabled),
+    activeProcesses: typeof js.activeProcesses === 'number' ? js.activeProcesses : 0,
+    maxProcesses: typeof js.maxProcesses === 'number' ? js.maxProcesses : 0,
+    maxTimeoutMs: typeof js.maxTimeoutMs === 'number' ? js.maxTimeoutMs : 0,
+    maxMemoryMb: typeof js.maxMemoryMb === 'number' ? js.maxMemoryMb : 0,
+    permissionFlag: js.permissionFlag !== false,
+    supportedProfiles: Array.isArray(js.supportedProfiles)
+      ? js.supportedProfiles.filter((p): p is string => typeof p === 'string')
+      : [],
+  }
+})
+
+const probePlaywright = computed(() => {
+  const parsed = safeParseJson<unknown>(probeResult.value?.capabilitiesJson, null)
+  if (!isRecord(parsed) || !isRecord(parsed.playwright))
+    return null
+  return {
+    available: Boolean(parsed.playwright.available),
+    detail: typeof parsed.playwright.detail === 'string' ? parsed.playwright.detail : '',
+  }
 })
 
 watch(() => ctx.refreshTick, () => {
@@ -610,6 +648,52 @@ defineExpose({ reload })
               <XhDescriptionsItem :span="2">
                 <XhDescriptionsLabel>{{ t('maguire.runtimes.last_tested') }}</XhDescriptionsLabel>
                 <XhDescriptionsValue>{{ formatDate(probeResult.testedAtUtc) }}</XhDescriptionsValue>
+              </XhDescriptionsItem>
+            </XhDescriptionsRoot>
+
+            <div v-if="probeRuntimeCaps.length" class="mg-probe-flags">
+              <XhTagRoot
+                v-for="cap in probeRuntimeCaps"
+                :key="cap"
+                variant="subtle"
+                size="sm"
+                :tone="cap === 'js.node.v1' ? 'success' : (cap === 'transport.playwright.v1' ? 'warning' : 'info')"
+              >
+                <XhTagLabel>{{ cap === 'js.node.v1' ? 'Node 24+ (js.node.v1)' : (cap === 'transport.playwright.v1' ? 'Playwright (transport.playwright.v1)' : cap) }}</XhTagLabel>
+              </XhTagRoot>
+            </div>
+
+            <XhDescriptionsRoot v-if="probeJsSandbox" :columns="3" variant="outline" size="sm">
+              <XhDescriptionsItem>
+                <XhDescriptionsLabel>{{ t('maguire.runtimes.js_sandbox_status') }}</XhDescriptionsLabel>
+                <XhDescriptionsValue>
+                  <XhTagRoot variant="subtle" size="sm" :tone="probeJsSandbox.enabled ? 'success' : 'neutral'">
+                    <XhTagLabel>{{ probeJsSandbox.enabled ? t('maguire.common.enabled') : t('maguire.common.disabled') }}</XhTagLabel>
+                  </XhTagRoot>
+                </XhDescriptionsValue>
+              </XhDescriptionsItem>
+              <XhDescriptionsItem>
+                <XhDescriptionsLabel>{{ t('maguire.runtimes.js_sandbox_slots') }}</XhDescriptionsLabel>
+                <XhDescriptionsValue class="mg-mono">{{ probeJsSandbox.activeProcesses }} / {{ probeJsSandbox.maxProcesses }}</XhDescriptionsValue>
+              </XhDescriptionsItem>
+              <XhDescriptionsItem>
+                <XhDescriptionsLabel>{{ t('maguire.runtimes.js_sandbox_limits') }}</XhDescriptionsLabel>
+                <XhDescriptionsValue class="mg-mono">{{ probeJsSandbox.maxTimeoutMs }} ms · {{ probeJsSandbox.maxMemoryMb }} MiB</XhDescriptionsValue>
+              </XhDescriptionsItem>
+            </XhDescriptionsRoot>
+
+            <XhDescriptionsRoot v-if="probePlaywright" :columns="2" variant="outline" size="sm">
+              <XhDescriptionsItem>
+                <XhDescriptionsLabel>Playwright Chromium</XhDescriptionsLabel>
+                <XhDescriptionsValue>
+                  <XhTagRoot variant="subtle" size="sm" :tone="probePlaywright.available ? 'success' : 'warning'">
+                    <XhTagLabel>{{ probePlaywright.available ? t('maguire.common.enabled') : t('maguire.common.disabled') }}</XhTagLabel>
+                  </XhTagRoot>
+                </XhDescriptionsValue>
+              </XhDescriptionsItem>
+              <XhDescriptionsItem>
+                <XhDescriptionsLabel>{{ t('maguire.common.description') }}</XhDescriptionsLabel>
+                <XhDescriptionsValue>{{ probePlaywright.detail || '-' }}</XhDescriptionsValue>
               </XhDescriptionsItem>
             </XhDescriptionsRoot>
 

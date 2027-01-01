@@ -27,6 +27,7 @@
   "maguire.runtime.disabled": "執行環境連線 '{code}' 目前已停用。",
   "maguire.runtime.not_found": "執行環境連線 '{code}' 不存在。",
   "maguire.runtime.request_failed": "Maguire 執行環境 '{code}' 回傳錯誤狀態碼 HTTP {status}。",
+  "maguire.runtime.request_failed_detail": "Maguire 執行環境 '{code}' 回傳錯誤狀態碼 HTTP {status}：{detail}",
   "maguire.runtime.unreachable": "無法連線 Maguire 執行環境 '{code}'：{reason}。",
   "maguire.runtime.url_invalid": "執行環境位址 '{url}' 不合法或命中安全限制（僅允許不帶憑據的 http/https 位址，禁止雲中繼資料及未指定位址）。",
   "maguire.sandbox.forbidden_field": "客戶請求載荷不允許傳入控制平面保留欄位 '{field}'。",

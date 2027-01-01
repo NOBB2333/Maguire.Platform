@@ -37,6 +37,7 @@ import {
   statusTone,
 } from '../../composables/maguire-helpers'
 import { useMaguireContext } from '../../composables/useMaguireContext'
+import { useSpiderDisplayNames } from '../../composables/useSpiderDisplayNames'
 
 interface PlanRow extends EditablePlanRecord {
   scheduleText: string
@@ -64,6 +65,7 @@ const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const ctx = useMaguireContext()
+const spiderNames = useSpiderDisplayNames()
 const auth = useAuthStore()
 
 const historyGuard = createRequestGuard()
@@ -77,6 +79,7 @@ const editorOpen = ref(false)
 const editingPlan = ref<PlanRow | null>(null)
 const presetSpider = ref('')
 const presetOperation = ref('')
+const presetVersion = ref('')
 
 const historyOpen = ref(false)
 const historyLoading = ref(false)
@@ -204,9 +207,10 @@ const fields = computed<ListFieldSchema[]>(() => [
     dataType: 'string',
     searchable: true,
     searchPlaceholder: t('maguire.spiders.search_placeholder'),
-    minWidth: 160,
+    minWidth: 180,
     ellipsis: true,
     order: 2,
+    render: row => spiderNames.renderSpiderCell(asRow(row).spiderId),
   },
   {
     key: 'scheduleText',
@@ -370,7 +374,7 @@ function reload(): void {
 }
 
 /** 打开新建计划弹窗 */
-function openCreate(spiderOverride?: string, operationOverride?: string): void {
+function openCreate(spiderOverride?: string, operationOverride?: string, versionOverride?: string): void {
   if (!ctx.hasExplicitRuntime) {
     toast.warning(t('maguire.context.explicit_runtime_required'))
     return
@@ -378,6 +382,7 @@ function openCreate(spiderOverride?: string, operationOverride?: string): void {
   editingPlan.value = null
   presetSpider.value = spiderOverride ?? ''
   presetOperation.value = operationOverride ?? ''
+  presetVersion.value = versionOverride ?? ''
   editorOpen.value = true
 }
 
@@ -390,6 +395,7 @@ function openEdit(row: PlanRow): void {
   editingPlan.value = row
   presetSpider.value = row.spiderId
   presetOperation.value = ''
+  presetVersion.value = ''
   editorOpen.value = true
 }
 
@@ -620,7 +626,10 @@ onMounted(() => {
     const qOp = typeof route.query.operationId === 'string'
       ? route.query.operationId
       : undefined
-    openCreate(qSpiderId, qOp)
+    const qVersion = typeof route.query.version === 'string'
+      ? route.query.version
+      : undefined
+    openCreate(qSpiderId, qOp, qVersion)
   }
 })
 </script>
@@ -642,6 +651,7 @@ onMounted(() => {
           :plan="editingPlan"
           :default-spider-id="presetSpider"
           :default-operation-id="presetOperation"
+          :default-version="presetVersion"
           @saved="reload"
         />
 

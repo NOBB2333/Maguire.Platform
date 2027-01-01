@@ -10,7 +10,7 @@ namespace Maguire.Spiders.GoldQuote;
 /// 黄金基准实时行情示例爬虫：支持上海金 Au(T+D)、COMEX 黄金（GC）、伦敦现货黄金（XAU）。
 /// 主源为新浪财经（按 Latin1 解码规避 GB18030 编码异常），缺失品种自动回退东方财富 push2 接口补齐。
 /// </summary>
-[Spider("gold-quote")]
+[Spider("gold-quote", DisplayName = "黄金行情采集")]
 public sealed class GoldQuoteSpider : Spider
 {
     private const string BrowserUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";

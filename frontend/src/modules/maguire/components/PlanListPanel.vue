@@ -39,6 +39,7 @@ import {
   statusTone,
 } from '../composables/maguire-helpers'
 import { useMaguireContext } from '../composables/useMaguireContext'
+import { useSpiderDisplayNames } from '../composables/useSpiderDisplayNames'
 import PlanEditorModal from './PlanEditorModal.vue'
 
 interface PlanRow extends EditablePlanRecord {
@@ -81,6 +82,7 @@ const emit = defineEmits<{
 const { t } = useI18n()
 const router = useRouter()
 const ctx = useMaguireContext()
+const spiderNames = useSpiderDisplayNames()
 const auth = useAuthStore()
 const listGuard = createRequestGuard()
 const historyGuard = createRequestGuard()
@@ -362,8 +364,9 @@ const columns = computed<XDataTableColumn<PlanRow>[]>(() => [
         {
           key: 'spiderId',
           title: t('maguire.spiders.spider_id'),
-          minWidth: 140,
+          minWidth: 168,
           ellipsis: true,
+          render: (row: PlanRow) => spiderNames.renderSpiderCell(row.spiderId),
         },
       ]
     : []),

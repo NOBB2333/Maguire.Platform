@@ -1,0 +1,14 @@
+{
+  "datasets": {
+    "JsPureSignResultDto": {
+      "displayName": "纯 JS 签名挑战结果",
+      "description": "零构建 CommonJS + 轻量环境桩执行结果（ADR-0018 场景 A）",
+      "fields": {
+        "envDigest": { "label": "环境摘要" },
+        "signature": { "label": "多轮 HMAC 签名" },
+        "token": { "label": "动态令牌" },
+        "sandboxProfiles": { "label": "执行节点 JS 能力" }
+      }
+    }
+  }
+}

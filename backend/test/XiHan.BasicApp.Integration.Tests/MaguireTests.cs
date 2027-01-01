@@ -12,6 +12,7 @@ using XiHan.BasicApp.Maguire;
 using XiHan.BasicApp.Maguire.Domain.Entities;
 using XiHan.BasicApp.Maguire.Infrastructure;
 using XiHan.BasicApp.Maguire.Jobs;
+using XiHan.BasicApp.Maguire.Operations.MgPackages;
 using XiHan.Framework.Persistence.SqlSugar;
 using XiHan.Framework.Security.Abstractions.Permissions;
 
@@ -1352,7 +1353,20 @@ public sealed class MaguireTests : IDisposable
             isEnabled = true,
         }), admin)).Response.StatusCode);
 
-        // Listing packages auto-syncs runtime-discovered versions into mg_spider_package
+        // Read path MUST NOT synchronously hit remote runtimes (background MaguireMetricSamplerJob owns sync)
+        var (beforeSyncResp, beforeSyncBody) = await SendAsync(server, HttpMethod.Post, "/api/mg-packages:list", Json(new
+        {
+            page = new { index = 1, size = 20 },
+            filters = new[] { new { field = "runtimeCode", @operator = "eq", value = "sync-rt" } },
+        }), admin);
+        Assert.True(beforeSyncResp.StatusCode == HttpStatusCode.OK, beforeSyncBody.ToString());
+        Assert.Empty(beforeSyncBody.GetProperty("items").EnumerateArray());
+
+        // Background sync populates runtime-discovered versions into mg_spider_package
+        await ListMgPackages.SyncEnabledRuntimesAsync(
+            server.Services.GetRequiredService<IServiceScopeFactory>(),
+            TestContext.Current.CancellationToken);
+
         var (listResp, listBody) = await SendAsync(server, HttpMethod.Post, "/api/mg-packages:list", Json(new
         {
             page = new { index = 1, size = 20 },
@@ -2254,6 +2268,214 @@ public sealed class MaguireTests : IDisposable
         Assert.Equal(HttpMethod.Post, rebalanceCall.Method);
         Assert.Equal("/v1/cluster/rebalance", rebalanceCall.Path);
         Assert.Equal("{}", rebalanceCall.Body);
+    }
+
+    [Fact]
+    public async Task OpenGateway_Uses_RedisRateLimitStore_When_Redis_Configured()
+    {
+        var redis = Environment.GetEnvironmentVariable("XIHAN_TEST_REDIS");
+        if (string.IsNullOrWhiteSpace(redis))
+        {
+            Assert.Skip("Set XIHAN_TEST_REDIS (e.g. 127.0.0.1:6379) to run real Redis OpenAPI gateway RPM test.");
+            return;
+        }
+
+        var stub = new StubRuntimeHandler((req, _) =>
+        {
+            var path = req.RequestUri!.AbsolutePath;
+            if (path == "/v1/runs" && req.Method == HttpMethod.Get)
+            {
+                return Task.FromResult((HttpStatusCode.OK, Json(new
+                {
+                    items = new[]
+                    {
+                        new { run = new { runId = "run-redis-1", spiderId = "shop.spider", state = "Succeeded", createdAtUtc = DateTimeOffset.UtcNow } },
+                    },
+                })));
+            }
+
+            if (path == "/v1/runs/run-redis-1/results" && req.Method == HttpMethod.Get)
+            {
+                return Task.FromResult((HttpStatusCode.OK, Json(new
+                {
+                    items = new[]
+                    {
+                        new { businessKey = "sku-1", payload = new { sku = "SKU-REDIS", market = "cn" } },
+                    },
+                })));
+            }
+
+            return Task.FromResult((HttpStatusCode.NotFound, Json(new { error = "not_found" })));
+        });
+
+        var settings = new Dictionary<string, string?>
+        {
+            ["XiHan:Bindings:cache:value"] = redis,
+            ["XiHan:Caching:Redis:KeyPrefix"] = $"maguire-gw-test-{Guid.NewGuid():N}:",
+            ["XiHan:Bindings:queue:value"] = "",
+        };
+
+        await using var server = await StartAsync(settings: settings, configure: builder =>
+        {
+            builder.Services.AddHttpClient(MaguireRuntimeGateway.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => stub);
+        });
+
+        var rpmLimiter = server.Services.GetRequiredService<IMaguireRpmLimiter>();
+        Assert.Equal("XiHan.BasicApp.Host.RedisMaguireRpmLimiter", rpmLimiter.GetType().FullName);
+
+        var admin = TestTokens.Issue("root", null, Admin);
+        Assert.Equal(HttpStatusCode.Created, (await SendAsync(server, HttpMethod.Post, "/api/mg-runtimes", Json(new
+        {
+            runtimeCode = "redis-gw-rt",
+            name = "Redis GW Runtime",
+            baseUrl = "https://redis-gw.example:5080",
+            authKind = "none",
+            isEnabled = true,
+        }), admin)).Response.StatusCode);
+
+        var (_, svcBody) = await SendAsync(server, HttpMethod.Post, "/api/mg-services", Json(new
+        {
+            endpointCode = "sku.redis",
+            version = "v1",
+            displayName = "Redis SKU",
+            mode = "StoredQuery",
+            runtimeCode = "redis-gw-rt",
+            spiderId = "shop.spider",
+            operationName = "sku.list",
+            dataScopeJson = "{\"market\":\"cn\"}",
+            fieldProjectionJson = "[\"sku\"]",
+            inputTemplateJson = "{}",
+            timeoutMs = 5000,
+            isEnabled = true,
+        }), admin);
+        var svcId = svcBody.GetProperty("id").GetString()!;
+
+        var (_, cliBody) = await SendAsync(server, HttpMethod.Post, "/api/mg-clients", Json(new { clientCode = "redis-cli", name = "Redis Client", isActive = true }), admin);
+        var cliId = cliBody.GetProperty("id").GetString()!;
+        var (_, appBody) = await SendAsync(server, HttpMethod.Post, "/api/mg-clients:create-app", Json(new { clientId = cliId, appCode = "redis-app", name = "Redis App", runtimeCode = "redis-gw-rt", targetTenantId = "t1", isActive = true }), admin);
+        var appId = appBody.GetProperty("id").GetString()!;
+        var (_, keyBody) = await SendAsync(server, HttpMethod.Post, "/api/mg-clients:create-key", Json(new { appId, name = "RK" }), admin);
+        var apiKey = keyBody.GetProperty("plaintextKey").GetString()!;
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync(server, HttpMethod.Post, "/api/mg-clients:upsert-grant", Json(new { appId, serviceBindingId = svcId, rpmLimit = 1, dailyQuota = 10, monthlyQuota = 100, quotaTimeZone = "UTC", billOnFailure = false, allowedTenantsJson = "[\"t1\"]", isEnabled = true }), admin)).Response.StatusCode);
+
+        var req1 = new HttpRequestMessage(HttpMethod.Get, "/api/open/v1/sku.redis");
+        req1.Headers.Add(MaguireOpenGatewayEndpoints.ApiKeyHeader, apiKey);
+        var (resp1, _) = await server.SendAsync(req1);
+        Assert.Equal(HttpStatusCode.OK, resp1.StatusCode);
+
+        var req2 = new HttpRequestMessage(HttpMethod.Get, "/api/open/v1/sku.redis");
+        req2.Headers.Add(MaguireOpenGatewayEndpoints.ApiKeyHeader, apiKey);
+        var (resp2, _) = await server.SendAsync(req2);
+        Assert.Equal(HttpStatusCode.TooManyRequests, resp2.StatusCode);
+        Assert.True(resp2.Headers.Contains("Retry-After"));
+
+        // RPM handled strictly by Redis Lua GCRA (zero rpm rows in DB); authoritative day/month billing quota persisted in DB!
+        await using var scope = server.Services.CreateAsyncScope();
+        var uow = scope.ServiceProvider.GetRequiredService<SqlSugarUnitOfWork>();
+        var usages = await uow.ConnectionFor(typeof(MgQuotaUsage)).Queryable<MgQuotaUsage>().ToListAsync();
+        Assert.DoesNotContain(usages, u => u.PeriodKind == "rpm");
+        Assert.Contains(usages, u => u.PeriodKind == "daily" && u.UsedCount == 1);
+        Assert.Contains(usages, u => u.PeriodKind == "monthly" && u.UsedCount == 1);
+    }
+
+    [Fact]
+    public async Task RerunRun_ForwardsScrubbedAndRawModes_AndRejectsInvalidMode()
+    {
+        var captured = new ConcurrentQueue<(HttpMethod Method, string Path, string Body)>();
+        var stub = new StubRuntimeHandler(async (req, body) =>
+        {
+            captured.Enqueue((req.Method, req.RequestUri!.AbsolutePath, body));
+            await Task.CompletedTask;
+
+            if (req.Method == HttpMethod.Post && req.RequestUri.AbsolutePath == "/v1/runs/1089/rerun")
+            {
+                using var bodyDoc = JsonDocument.Parse(body);
+                var scrub = bodyDoc.RootElement.GetProperty("scrubSecrets").GetBoolean();
+                return (HttpStatusCode.Created, Json(new
+                {
+                    runId = scrub ? "2001" : "2002",
+                    state = "Running",
+                    commandRevision = 1,
+                    sourceRunId = "1089",
+                    scrubSecrets = scrub,
+                    scrubbedFieldCount = scrub ? 2 : 0,
+                    clonedTaskCount = 1,
+                }));
+            }
+
+            return (HttpStatusCode.NotFound, Json(new { error = "not_found" }));
+        });
+
+        await using var server = await StartAsync(configure: builder =>
+        {
+            builder.Services.AddHttpClient(MaguireRuntimeGateway.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => stub);
+        });
+        var admin = TestTokens.Issue("root", null, Admin);
+
+        var (rtResp, _) = await SendAsync(server, HttpMethod.Post, "/api/mg-runtimes", Json(new
+        {
+            runtimeCode = "rerun-rt",
+            name = "Rerun Runtime",
+            baseUrl = "https://rerun-rt.example:5080",
+            authKind = "none",
+            isEnabled = true,
+        }), admin);
+        Assert.Equal(HttpStatusCode.Created, rtResp.StatusCode);
+
+        // 1. Default / null mode => scrubSecrets = true
+        var (scrubResp, scrubBody) = await SendAsync(server, HttpMethod.Post, "/api/mg-runs:rerun", Json(new
+        {
+            runtimeCode = "rerun-rt",
+            runId = "1089",
+            idempotencyKey = "idem-scrub-1",
+            reason = "test scrub",
+        }), admin);
+        Assert.True(scrubResp.StatusCode == HttpStatusCode.OK, scrubBody.ToString());
+        Assert.True(captured.TryDequeue(out var scrubCall));
+        Assert.Equal(HttpMethod.Post, scrubCall.Method);
+        Assert.Equal("/v1/runs/1089/rerun", scrubCall.Path);
+        using (var callDoc = JsonDocument.Parse(scrubCall.Body))
+        {
+            Assert.True(callDoc.RootElement.GetProperty("scrubSecrets").GetBoolean());
+            Assert.Equal("idem-scrub-1", callDoc.RootElement.GetProperty("idempotencyKey").GetString());
+            Assert.Equal("test scrub", callDoc.RootElement.GetProperty("reason").GetString());
+        }
+
+        using (var respDoc = JsonDocument.Parse(scrubBody.ToString()))
+        {
+            Assert.Equal("2001", respDoc.RootElement.GetProperty("runId").GetString());
+            Assert.Equal("rerun_scrubbed", respDoc.RootElement.GetProperty("action").GetString());
+        }
+
+        // 2. Explicit raw mode => scrubSecrets = false
+        var (rawResp, rawBody) = await SendAsync(server, HttpMethod.Post, "/api/mg-runs:rerun", Json(new
+        {
+            runtimeCode = "rerun-rt",
+            runId = "1089",
+            mode = "raw",
+            idempotencyKey = "idem-raw-1",
+        }), admin);
+        Assert.True(rawResp.StatusCode == HttpStatusCode.OK, rawBody.ToString());
+        Assert.True(captured.TryDequeue(out var rawCall));
+        using (var callDoc = JsonDocument.Parse(rawCall.Body))
+        {
+            Assert.False(callDoc.RootElement.GetProperty("scrubSecrets").GetBoolean());
+        }
+
+        using (var respDoc = JsonDocument.Parse(rawBody.ToString()))
+        {
+            Assert.Equal("2002", respDoc.RootElement.GetProperty("runId").GetString());
+            Assert.Equal("rerun", respDoc.RootElement.GetProperty("action").GetString());
+        }
+
+        // 3. Invalid mode => 400 validation error
+        var (badResp, _) = await SendAsync(server, HttpMethod.Post, "/api/mg-runs:rerun", Json(new
+        {
+            runtimeCode = "rerun-rt",
+            runId = "1089",
+            mode = "unsupported",
+        }), admin);
+        Assert.Equal(HttpStatusCode.BadRequest, badResp.StatusCode);
     }
 
     private static async Task SetRuntimeHealthAsync(BasicAppTestServer server, Guid runtimeId, string state)

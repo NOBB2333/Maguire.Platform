@@ -1,14 +1,15 @@
 {
   "manifestVersion": 1,
   "packageId": "maguire.samples.global-pulse",
-  "version": "1.0.1",
-  "sdkVersion": "1.1.0",
+  "version": "1.0.2",
+  "sdkVersion": "1.2.0",
   "runtime": "managed",
   "entryAssembly": "Maguire.Spiders.GlobalPulse.dll",
   "entryType": "Maguire.Sdk.Generated.GeneratedSpiderPackageRegistration_Maguire_Spiders_GlobalPulse",
   "spiders": [
     {
       "id": "global-pulse",
+      "displayName": "全球城市脉动巡检",
       "operations": [
         "pulse.tour",
         "pulse.city"

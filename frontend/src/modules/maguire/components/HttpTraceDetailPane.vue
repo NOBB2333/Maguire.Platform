@@ -68,7 +68,7 @@ const props = withDefaults(defineProps<{
 }>(), {
   loading: false,
   showHeader: false,
-  decodeUrl: false,
+  decodeUrl: true,
 })
 
 const emit = defineEmits<{

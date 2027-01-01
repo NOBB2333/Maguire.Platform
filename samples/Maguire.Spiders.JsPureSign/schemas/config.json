@@ -1,0 +1,12 @@
+{
+  "type": "object",
+  "title": "纯 JS 签名挑战配置",
+  "properties": {
+    "count": { "type": "integer", "title": "批量任务数（sign.tour 使用，1..50）", "default": 16 },
+    "stepDelayMs": { "type": "integer", "title": "单条 Node 延时毫秒（0..2500）", "default": 1200 },
+    "delayMs": { "type": "integer", "title": "单次调用延时毫秒（sign.verify 使用，0..2500）", "default": 0 },
+    "path": { "type": "string", "title": "请求路径", "default": "/api/v1/items" },
+    "timestampMs": { "type": "integer", "title": "毫秒时间戳（0 表示自动取当前时间）", "default": 0 },
+    "nonce": { "type": "string", "title": "随机串（留空自动生成）", "default": "" }
+  }
+}

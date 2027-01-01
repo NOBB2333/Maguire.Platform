@@ -96,13 +96,21 @@ const statusClass = ref<string>('all')
 const methodFilter = ref<string>('all')
 const workerFilter = ref('')
 const keywordFilter = ref('')
-const decodeUrl = ref(false)
+// 默认开启 URL 解码，便于直接阅读中文与查询参数
+const decodeUrl = ref(true)
+let lastTargetKey = ''
 
 const detailOpen = ref(false)
 const detailLoading = ref(false)
 const activeDetail = ref<TraceDetail | null>(null)
 
 const resolvedRuntime = computed(() => props.runtimeCode ?? ctx.runtimeCode)
+
+const emptyStateText = computed(() =>
+  isActionableId(props.taskId) && !props.taskOnly
+    ? t('maguire.traces.empty_for_task')
+    : undefined,
+)
 
 const statusClassOptions = computed(() => [
   {
@@ -138,17 +146,30 @@ function clearDetail(): void {
 }
 
 /** 拉取抓包摘要列表 */
-async function fetchTraces(): Promise<void> {
-  if (!canReadTraces.value)
+async function fetchTraces(options?: { clearStale?: boolean }): Promise<void> {
+  if (!canReadTraces.value) {
+    listGuard.invalidate()
+    items.value = []
+    totalCount.value = 0
+    coverage.value = null
+    errorBanner.value = null
+    loading.value = false
     return
+  }
   const seq = listGuard.next()
   loading.value = true
   errorBanner.value = null
+  if (options?.clearStale) {
+    items.value = []
+    totalCount.value = 0
+    coverage.value = null
+  }
   try {
     if (props.taskOnly) {
       if (!isActionableId(props.taskId)) {
         items.value = []
         totalCount.value = 0
+        coverage.value = null
         return
       }
       const resp = await mgTraces.byTask({
@@ -168,6 +189,7 @@ async function fetchTraces(): Promise<void> {
     if (!isActionableId(props.runId)) {
       items.value = []
       totalCount.value = 0
+      coverage.value = null
       return
     }
     const resp = await mgTraces.byRun({
@@ -198,6 +220,9 @@ async function fetchTraces(): Promise<void> {
   catch (error) {
     if (!listGuard.isLatest(seq))
       return
+    items.value = []
+    totalCount.value = 0
+    coverage.value = null
     toastLoadFailed(error)
   }
   finally {
@@ -331,17 +356,30 @@ const columns = computed<XDataTableColumn<TraceSummary>[]>(() => [
   },
 ])
 
-// 筛选目标变化时重置页码并刷新摘要列表；内联模式下无默认抓包 ID 时清空旧详情
+// 筛选目标或运行时/权限上下文变化时重置筛选条件与页码并刷新摘要列表，避免旧过滤项或旧行数据遮挡新任务抓包
 watch([
   () => props.runId,
   () => props.taskId,
   () => props.taskOnly,
-  () => props.runtimeCode,
-], () => {
+  () => resolvedRuntime.value,
+  () => ctx.normalizedTenantId,
+  () => canReadTraces.value,
+], ([runId, taskId, taskOnly, runtime, tenant], prev) => {
+  const prevRunId = prev?.[0]
+  const prevTaskId = prev?.[1]
+  const targetKey = `${runtime ?? ''}|${tenant ?? ''}|${taskOnly ? 'task' : 'run'}|${runId ?? ''}|${taskId ?? ''}`
+  const targetChanged = targetKey !== lastTargetKey
+  lastTargetKey = targetKey
+  if (runId !== prevRunId || (isActionableId(taskId) && taskId !== prevTaskId)) {
+    statusClass.value = 'all'
+    methodFilter.value = 'all'
+    workerFilter.value = ''
+    keywordFilter.value = ''
+  }
   page.value = 1
-  if (props.inlineDetail && !isActionableId(props.initialExchangeId))
+  if (!canReadTraces.value || targetChanged || (props.inlineDetail && !isActionableId(props.initialExchangeId)))
     clearDetail()
-  void fetchTraces()
+  void fetchTraces({ clearStale: targetChanged })
 }, { immediate: true })
 
 // 外部指定抓包 ID 变化时同步加载或清空详情
@@ -411,7 +449,7 @@ watch(() => props.initialExchangeId, (next) => {
             <XhSwitch v-model:checked="decodeUrl" size="sm" />
             <span>{{ t('maguire.traces.decode_url') }}</span>
           </label>
-          <XhButton size="sm" variant="outline" class="mg-trace-nowrap" :loading="loading" @click="fetchTraces">
+          <XhButton size="sm" variant="outline" class="mg-trace-nowrap" :loading="loading" @click="() => void fetchTraces()">
             <XhButtonPrefix>
               <Icon icon="lucide:refresh-cw" width="14" height="14" />
             </XhButtonPrefix>
@@ -437,6 +475,7 @@ watch(() => props.initialExchangeId, (next) => {
         :data="items"
         row-key="exchangeId"
         :loading="loading"
+        :empty-text="emptyStateText"
         :pagination="props.taskOnly ? undefined : {
           page,
           pageSize,
@@ -457,8 +496,8 @@ watch(() => props.initialExchangeId, (next) => {
       </section>
     </template>
 
-    <!-- 独立抽屉模式：用于主工作台中的请求/响应详情检查 -->
-    <XhDrawerRoot v-if="!props.inlineDetail" v-model:open="detailOpen" placement="right">
+    <!-- 独立抽屉模式：用于主工作台中的请求/响应详情检查（随权限撤销立即卸载并关闭） -->
+    <XhDrawerRoot v-if="!props.inlineDetail && canReadTraces" v-model:open="detailOpen" placement="right">
       <XhDrawerContent class="mg-drawer-wide">
         <XhDrawerHeader>
           <XhDrawerTitle>

@@ -1,0 +1,42 @@
+{
+  "manifestVersion": 1,
+  "packageId": "maguire.samples.weather",
+  "version": "1.1.3",
+  "sdkVersion": "1.2.0",
+  "runtime": "managed",
+  "entryAssembly": "Maguire.Spiders.Weather.dll",
+  "entryType": "Maguire.Sdk.Generated.GeneratedSpiderPackageRegistration_Maguire_Spiders_Weather",
+  "spiders": [
+    {
+      "id": "weather-forecast",
+      "operations": [
+        "forecast.cities",
+        "forecast.city"
+      ],
+      "displayName": "\u5929\u6C14\u9884\u62A5\u91C7\u96C6"
+    }
+  ],
+  "capabilities": [
+    "http"
+  ],
+  "configurationSchema": "schemas/config.json",
+  "documentation": {
+    "root": "docs",
+    "entry": "docs/README.md"
+  },
+  "datasetSchema": "schemas/datasets.json",
+  "operationMetadata": [
+    {
+      "operationId": "forecast.cities",
+      "isOpenApi": true,
+      "isRetryable": true,
+      "spiderId": "weather-forecast"
+    },
+    {
+      "operationId": "forecast.city",
+      "isOpenApi": true,
+      "isRetryable": true,
+      "spiderId": "weather-forecast"
+    }
+  ]
+}

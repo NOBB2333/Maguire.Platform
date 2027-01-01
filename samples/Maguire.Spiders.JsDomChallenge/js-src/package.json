@@ -1,0 +1,8 @@
+{
+  "name": "js-dom-challenge-src",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs"
+  }
+}
