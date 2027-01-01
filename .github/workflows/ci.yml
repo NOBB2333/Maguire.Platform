@@ -16,6 +16,9 @@ on:
       - "frontend/**"
       - ".github/workflows/ci.yml"
       - ".github/scripts/**"
+  schedule:
+    # 完整跨数据库（MySQL / SQL Server）集成矩阵改为每周定时运行，避免每次 push/PR 等待 40+ 分钟
+    - cron: "0 3 * * 0"
   workflow_dispatch:
 
 concurrency:
@@ -28,8 +31,9 @@ permissions:
 
 jobs:
   backend:
-    name: 后端构建、测试与架构门禁
+    name: 后端构建、架构门禁与分布式冒烟
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     services:
       postgres:
         image: postgres:19-alpine
@@ -82,13 +86,16 @@ jobs:
       # MTP 模式：解决方案由 --solution 传入。两库冒烟对真实 PostgreSQL 跑（XIHAN_TEST_POSTGRES 未设置时跳过）
       # 选 MTP 的 global.json 在 BasicApp 仓库根，dotnet 从工作目录往上找它：必须在 XiHan.BasicApp 里执行，否则退回 VSTest 不认 --solution
       # 报告用 xUnit v3 自带的 --report-xunit-trx（落在 XiHan.BasicApp/TestResults）；测试工程没引用 TRX 扩展，--report-trx 是无效参数（退出码 5，零个测试）
-      - name: 测试
+      # 仅跑架构门禁与依赖 Redis/RabbitMQ 的分布式提供程序用例；全量 PG 集成测试由 backend-databases 分片并行覆盖，不再重复跑一遍 21 分钟
+      - name: 架构门禁与分布式提供程序测试
         working-directory: XiHan.BasicApp
         env:
           XIHAN_TEST_POSTGRES: Host=127.0.0.1;Port=5432;Username=postgres;Password=postgres
           XIHAN_TEST_REDIS: 127.0.0.1:6379
           XIHAN_TEST_RABBITMQ: amqp://guest:guest@127.0.0.1:5672
-        run: dotnet test --solution backend/XiHan.BasicApp.slnx -c Release --no-build -- --report-xunit-trx
+        run: |
+          dotnet test --project backend/test/XiHan.BasicApp.Architecture.Tests -c Release --no-build -- --report-xunit-trx
+          dotnet test --project backend/test/XiHan.BasicApp.Integration.Tests -c Release --no-build -- --filter-class XiHan.BasicApp.Integration.Tests.DistributedProvidersTests --report-xunit-trx
 
       - name: 上传测试结果
         if: always()
@@ -100,20 +107,21 @@ jobs:
 
   # 集成测试整套换一种库跑：XIHAN_TEST_DB 选库，每个用例在该库上建临时库（Oracle 是临时用户）
   # 库用 docker run 起，不用 services：services 传不了启动参数，测试库要关掉刷盘，否则 MySQL 每个用例建表要几十秒
-  # 每种库分 3 片并行：每个用例都在新库上起宿主（SQL Server 上一次约 15 秒），一片只跑分到的测试类，各片自己起库、互不相干
+  # 每种库分 4 片并行：每个用例都在新库上起宿主（SQL Server 上一次约 15 秒），一片只跑分到的测试类，各片自己起库、互不相干
   backend-databases:
-    name: 集成测试（${{ matrix.db }} ${{ matrix.shard }}/3）
+    name: 集成测试（${{ matrix.db }} ${{ matrix.shard }}/4）
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        db: [postgresql, mysql, sqlserver]
-        # 改片数要同时改下面的 SHARDS 与作业名里的 /3
-        shard: [1, 2, 3]
+        # 常规 push/PR 仅并行跑 PostgreSQL（4 分片约 6–8 分钟）；MySQL 与 SQL Server（39–46 分钟）仅在每周 schedule 或手动 dispatch 触发
+        db: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && fromJSON('["postgresql","mysql","sqlserver"]') || fromJSON('["postgresql"]') }}
+        # 改片数要同时改下面的 SHARDS 与作业名里的 /4
+        shard: [1, 2, 3, 4]
     env:
       DB_PASSWORD: XiHan_Test_2026
-      SHARDS: 3
+      SHARDS: 4
     steps:
       - name: 检出 BasicApp
         uses: actions/checkout@v7

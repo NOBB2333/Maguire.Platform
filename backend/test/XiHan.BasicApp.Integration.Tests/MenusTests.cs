@@ -41,10 +41,10 @@ public sealed class MenusTests : IDisposable
         Assert.Equal(HttpStatusCode.OK, list.StatusCode);
         Assert.Equal(
             "workbench.dashboard, "
-            + "custom.maguire-workspace[maguire.overview], "
-            + "custom.maguire-control[maguire.spiders, maguire.packages, maguire.plans, maguire.runs, maguire.failures, maguire.datasources, maguire.results], "
-            + "custom.maguire-data-api[maguire.services, maguire.clients, maguire.calls, maguire.deliveries], "
-            + "custom.maguire-ops[maguire.runtimes, maguire.cluster, maguire.resources, maguire.alerts], "
+            + "maguire.overview, "
+            + "custom.maguire-control[maguire.spiders, maguire.runs, maguire.plans, maguire.results], "
+            + "custom.maguire-data-api[maguire.services, maguire.clients, maguire.calls], "
+            + "custom.maguire-ops[maguire.cluster, maguire.resources, maguire.alerts], "
             + "custom.ai-center[ai.providers, ai.assistants, ai.prompts, ai.knowledge-documents], "
             + "custom.workflow-center[workflow.launch, workflow.approvals, workflow.definitions, workflow.instances, forms.templates, workflow.statistics], "
             + "custom.integration-center[notification.email-configs, notification.sms-configs, custom.push-service[notification.bot-configs, notification.telegram-bots, notification.telegram-chat-bindings], custom.open-api[openplatform.oauth-apps, auditing.open-api-logs, identity.api-credentials, openplatform.inbound-webhooks, openplatform.webhook-subscriptions, openplatform.webhook-deliveries]], "
@@ -114,7 +114,7 @@ public sealed class MenusTests : IDisposable
         Assert.Equal(HttpStatusCode.OK, permissions.StatusCode);
         var menus = permissionsBody.GetProperty("menus");
         // 顶层按排序：工作台 0、Maguire 50..80、AI 中心 100、没写上级的用户页 100（同序按编码）、运营建的 custom.system 150、流程中心 200 …
-        Assert.Equal(["workbench.dashboard", "custom.maguire-workspace", "custom.maguire-control", "custom.maguire-data-api", "custom.maguire-ops", "custom.ai-center", "identity.users", "custom.system", "custom.workflow-center", "custom.integration-center", "custom.message-center", "custom.tenant-management", "custom.system-management", "custom.about"], Codes(menus));
+        Assert.Equal(["workbench.dashboard", "maguire.overview", "custom.maguire-control", "custom.maguire-data-api", "custom.maguire-ops", "custom.ai-center", "identity.users", "custom.system", "custom.workflow-center", "custom.integration-center", "custom.message-center", "custom.tenant-management", "custom.system-management", "custom.about"], Codes(menus));
         Assert.True(MenuTrees.Find(menus, "identity.users").GetProperty("hidden").GetBoolean());
         Assert.Equal(["identity.external-parties", "access.permissions", "access.delegations", "access.policies", "access.constraint-rules", "access.field-security", "access.menus", "access.step-up-rules"], Codes(MenuTrees.Find(menus, "custom.system-permission").GetProperty("children")));
         var system = Node(menus, "custom.system");
@@ -644,7 +644,7 @@ public sealed class MenusTests : IDisposable
         var superadmin = (await AuthFlowTests.LoginAsync(server, "superadmin", "SuperAdmin@123")).GetProperty("accessToken").GetString()!;
         var (permissions, permissionsBody) = await server.SendAsync(BasicAppTestServer.Request(HttpMethod.Get, "/api/auth:permissions", token: superadmin));
         Assert.Equal(HttpStatusCode.OK, permissions.StatusCode);
-        Assert.Equal("custom.maguire-workspace", Codes(permissionsBody.GetProperty("menus"))[0]);
+        Assert.Equal("maguire.overview", Codes(permissionsBody.GetProperty("menus"))[0]);
         Assert.Equal("maguire.overview", permissionsBody.GetProperty("pages")[0].GetString());
         Assert.DoesNotContain("workbench.dashboard", permissionsBody.GetProperty("pages").EnumerateArray().Select(static p => p.GetString()));
 

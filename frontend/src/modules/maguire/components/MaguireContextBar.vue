@@ -239,7 +239,7 @@ onUnmounted(() => {
         icon="lucide:server"
         :label="t('maguire.runtimes.title')"
         variant="ghost"
-        @click="jumpTo('/maguire/runtimes')"
+        @click="jumpTo('/maguire/cluster?tab=runtimes')"
       />
 
       <XIconButton

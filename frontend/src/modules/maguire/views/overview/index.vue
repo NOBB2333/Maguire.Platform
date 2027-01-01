@@ -188,7 +188,7 @@ const kpiCards = computed(() => {
         ? `${ov.reachableRuntimes} / ${ov.configuredRuntimes}`
         : '-',
       icon: 'lucide:server',
-      path: '/maguire/runtimes',
+      path: '/maguire/cluster?tab=runtimes',
     },
     {
       key: 'activeRuns',

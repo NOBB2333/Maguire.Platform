@@ -89,10 +89,10 @@ public sealed class TenantsTests : IDisposable
         // 租户侧的树：平台专属的页面（租户、套餐、菜单、运维、代码生成、Telegram、应用管理、AI 的提供商 / 助手 / 提示词）不在，装不下页面的目录（系统服务）也不下发
         Assert.Equal(
             "workbench.dashboard, "
-            + "custom.maguire-workspace[maguire.overview], "
-            + "custom.maguire-control[maguire.spiders, maguire.packages, maguire.plans, maguire.runs, maguire.failures, maguire.datasources, maguire.results], "
-            + "custom.maguire-data-api[maguire.services, maguire.clients, maguire.calls, maguire.deliveries], "
-            + "custom.maguire-ops[maguire.runtimes, maguire.cluster, maguire.resources, maguire.alerts], "
+            + "maguire.overview, "
+            + "custom.maguire-control[maguire.spiders, maguire.runs, maguire.plans, maguire.results], "
+            + "custom.maguire-data-api[maguire.services, maguire.clients, maguire.calls], "
+            + "custom.maguire-ops[maguire.cluster, maguire.resources, maguire.alerts], "
             + "custom.ai-center[ai.knowledge-documents], "
             + "custom.workflow-center[workflow.launch, workflow.approvals, workflow.definitions, workflow.instances, forms.templates, workflow.statistics], "
             + "custom.integration-center[notification.email-configs, notification.sms-configs, custom.push-service[notification.bot-configs, notification.telegram-chat-bindings], custom.open-api[auditing.open-api-logs, identity.api-credentials, openplatform.webhook-subscriptions, openplatform.webhook-deliveries]], "
