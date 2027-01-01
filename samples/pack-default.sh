@@ -1,15 +1,26 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# 一键编译并打包 Maguire.Platform 内置默认示例爬虫包（不含高考等独立业务包）
+# 使用官方 Maguire.Host pack 一键编译并打包 Maguire.Platform 8 个内置默认示例爬虫包（不含高考等独立业务包）
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+ROOT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
 DIST_DIR="$SCRIPT_DIR/dist"
-mkdir -p "$DIST_DIR"
+HOST_DLL="${MAGUIRE_HOST_DLL:-$ROOT_DIR/Maguire.Framework/host/Maguire.Host/bin/Release/net11.0/Maguire.Host.dll}"
 
-DOTNET_BIN="${DOTNET_BIN:-dotnet}"
-if ! command -v "$DOTNET_BIN" >/dev/null 2>&1 && [[ -x "$HOME/.local/share/mise/installs/dotnet/11.0.100/dotnet" ]]; then
-  DOTNET_BIN="$HOME/.local/share/mise/installs/dotnet/11.0.100/dotnet"
+if [[ -d "/Users/wong/.local/share/mise/installs/dotnet/11.0.100" ]]; then
+  export DOTNET_ROOT="${DOTNET_ROOT:-/Users/wong/.local/share/mise/installs/dotnet/11.0.100}"
+  export DOTNET_ROOT_ARM64="${DOTNET_ROOT_ARM64:-$DOTNET_ROOT}"
+  export PATH="$DOTNET_ROOT:$PATH"
 fi
+export DOTNET_ROLL_FORWARD="${DOTNET_ROLL_FORWARD:-Major}"
+
+if [[ ! -f "$HOST_DLL" ]]; then
+  echo "错误：未找到 Maguire.Host.dll：$HOST_DLL" >&2
+  echo "请先构建 Maguire.Framework/host/Maguire.Host，或通过环境变量 MAGUIRE_HOST_DLL 指定路径。" >&2
+  exit 1
+fi
+
+mkdir -p "$DIST_DIR"
 
 PROJECTS=(
   "Maguire.Spiders.Weather"
@@ -23,23 +34,15 @@ PROJECTS=(
 )
 
 for proj in "${PROJECTS[@]}"; do
-  proj_dir="$SCRIPT_DIR/$proj"
-  csproj="$proj_dir/$proj.csproj"
+  csproj="$SCRIPT_DIR/$proj/$proj.csproj"
   if [[ ! -f "$csproj" ]]; then
     echo "[skip] $proj (csproj missing)"
     continue
   fi
   echo "[build] $proj"
-  "$DOTNET_BIN" build "$csproj" -c Release
-  pkg_id="$(python3 -c "import json; d=json.load(open('$proj_dir/spider.json')); print(d['packageId'])")"
-  ver="$(python3 -c "import json; d=json.load(open('$proj_dir/spider.json')); print(d['version'])")"
-  out_file="$DIST_DIR/${pkg_id}-${ver}.spider"
-  rm -f "$out_file"
-  (
-    cd "$proj_dir/bin/Release/net11.0"
-    zip -qr "$out_file" . -x "*.DS_Store"
-  )
-  echo "[pack] $out_file"
+  dotnet build "$csproj" -c Release --nologo
+  echo "[pack] $proj -> $DIST_DIR"
+  dotnet "$HOST_DLL" pack --project "$csproj" --configuration Release --output "$DIST_DIR"
 done
 
 echo "Done: all 8 default sample packages packed into $DIST_DIR"
