@@ -25,7 +25,7 @@ public sealed class MgQuotaUsage : AppEntity, IOwnedByTenant
     public Guid GrantId { get; set; }
 
     /// <summary>
-    /// 周期类型（daily、monthly）
+    /// 周期类型（daily、monthly、rpm）
     /// </summary>
     [SugarColumn(ColumnName = "period_kind", Length = 16, IsNullable = false, ColumnDescription = "周期类型")]
     public string PeriodKind { get; set; } = "daily";

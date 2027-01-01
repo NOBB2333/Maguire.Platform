@@ -391,6 +391,10 @@ public sealed class GetMgQuotaReconciliation(SqlSugarUnitOfWork unitOfWork, Time
             var pk = window.PeriodKind;
             usageQuery = usageQuery.Where(u => u.PeriodKind == pk);
         }
+        else
+        {
+            usageQuery = usageQuery.Where(u => u.PeriodKind != "rpm");
+        }
 
         if (!string.IsNullOrWhiteSpace(window.PeriodKey))
         {

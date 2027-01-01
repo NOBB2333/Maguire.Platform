@@ -1,10 +1,13 @@
 // Copyright (c) 2021-Present XiHanFun and contributors.
 // Licensed under the MIT License. See LICENSE in the project root for license information.
 
+using System.Globalization;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using SqlSugar;
 using XiHan.BasicApp.Maguire.Domain.Entities;
 using XiHan.BasicApp.Maguire.Infrastructure;
+using XiHan.BasicApp.Maguire.Operations.MgPackages;
 using XiHan.BasicApp.Runtime.Persistence;
 using XiHan.Framework.Persistence.Abstractions.Identifiers;
 using XiHan.Framework.Persistence.SqlSugar;
@@ -71,7 +74,37 @@ public sealed partial class MaguireMetricSamplerJob(IServiceScopeFactory scopes,
         }
 
         LogSampleCompleted(logger, runtimes.Count, sampledCount, bucketUtc);
+
+        await ListMgPackages.SyncEnabledRuntimesAsync(scopes, ct).ConfigureAwait(false);
+        await PurgeExpiredRpmBucketsAsync(now, ct).ConfigureAwait(false);
         return Result.Success();
+    }
+
+    /// <summary>
+    /// 清理过期的分钟级 RPM 限流桶记录
+    /// </summary>
+    /// <param name="now">当前 UTC 时间</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>异步任务</returns>
+    private async Task PurgeExpiredRpmBucketsAsync(DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        var cutoff = now.ToUniversalTime().AddMinutes(-5).ToString("yyyyMMddHHmm", CultureInfo.InvariantCulture);
+        try
+        {
+            await StoreScope.WriteAsync(scopes, async (services, token) =>
+            {
+                var uow = services.GetRequiredService<SqlSugarUnitOfWork>();
+                var client = uow.ConnectionFor(typeof(MgQuotaUsage));
+                const string sql = "DELETE FROM mg_quota_usage WHERE period_kind = 'rpm' AND period_key < @cutoff";
+                await client.Ado.ExecuteCommandAsync(sql, new SugarParameter("@cutoff", cutoff)).ConfigureAwait(false);
+                _ = token;
+                return Result.Success();
+            }, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            LogSampleFailed(logger, exception, "rpm-cleanup");
+        }
     }
 
     /// <summary>

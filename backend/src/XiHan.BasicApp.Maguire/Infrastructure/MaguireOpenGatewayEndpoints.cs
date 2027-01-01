@@ -1,7 +1,6 @@
 // Copyright (c) 2021-Present XiHanFun and contributors.
 // Licensed under the MIT License. See LICENSE in the project root for license information.
 
-using System.Collections.Concurrent;
 using System.Data.Common;
 using System.Diagnostics;
 using System.Globalization;
@@ -64,7 +63,6 @@ public static partial class MaguireOpenGatewayEndpoints
     private const string RateLimitErrorCode = "MAGUIRE_UNAVAILABLE_005";
     private const string QuotaExhaustedErrorCode = "MAGUIRE_UNAVAILABLE_006";
 
-    private static readonly ConcurrentDictionary<string, RpmCounter> _rpmCounters = new(StringComparer.Ordinal);
     private static readonly SemaphoreSlim _sqliteQuotaGate = new(1, 1);
 
     /// <summary>
@@ -301,7 +299,8 @@ public static partial class MaguireOpenGatewayEndpoints
 
         // 第三阶段：每分钟 RPM 限流与原子日/月配额预扣
         var quotaWatch = Stopwatch.StartNew();
-        if (!TryAcquireRpm(grant.Id, grant.RpmLimit, startedAt, out var retryAfterSeconds))
+        var (rpmAllowed, retryAfterSeconds) = await TryAcquireRpmAsync(scopes, grant, startedAt, ct).ConfigureAwait(false);
+        if (!rpmAllowed)
         {
             quotaWatch.Stop();
             stages.Add(new MgCallStageTiming("quota", "failed", quotaWatch.ElapsedMilliseconds, "rpm_limit_exceeded"));
@@ -1364,36 +1363,87 @@ public static partial class MaguireOpenGatewayEndpoints
     }
 
     /// <summary>
-    /// 校验按授权与 UTC 分钟桶计数的 RPM 限流
+    /// 使用数据库原子计数校验授权级 UTC 分钟桶 RPM 限流
     /// </summary>
-    /// <param name="grantId">授权主键</param>
-    /// <param name="rpmLimit">每分钟上限</param>
+    /// <remarks>
+    /// 复用 <c>mg_quota_usage</c>（<c>period_kind = "rpm"</c>），在多副本部署下保持严格一致的每分钟上限
+    /// </remarks>
+    /// <param name="scopes">作用域工厂</param>
+    /// <param name="grant">授权实体</param>
     /// <param name="nowUtc">当前 UTC 时间</param>
-    /// <param name="retryAfterSeconds">超限时建议的重试秒数</param>
-    /// <returns>放行返回真，超限返回假</returns>
-    private static bool TryAcquireRpm(Guid grantId, int rpmLimit, DateTimeOffset nowUtc, out int retryAfterSeconds)
+    /// <param name="ct">取消令牌</param>
+    /// <returns>是否放行及建议重试秒数</returns>
+    private static async Task<(bool Allowed, int RetryAfterSeconds)> TryAcquireRpmAsync(
+        IServiceScopeFactory scopes,
+        MgApiGrant grant,
+        DateTimeOffset nowUtc,
+        CancellationToken ct)
     {
-        retryAfterSeconds = Math.Max(1, 60 - nowUtc.UtcDateTime.Second);
-        if (rpmLimit <= 0)
+        var utcNow = nowUtc.ToUniversalTime();
+        var retryAfterSeconds = Math.Max(1, 60 - utcNow.Second);
+        if (grant.RpmLimit <= 0)
         {
-            return true;
+            return (true, retryAfterSeconds);
         }
 
-        var minuteKey = nowUtc.UtcDateTime.Ticks / TimeSpan.TicksPerMinute;
-        var bucketKey = $"{grantId:N}:{minuteKey}";
-        if (_rpmCounters.Count > 1024)
+        var minuteKey = utcNow.ToString("yyyyMMddHHmm", CultureInfo.InvariantCulture);
+        var allowed = false;
+        var outcome = await StoreScope.WriteAsync(scopes, async (sp, token) =>
         {
-            foreach (var pair in _rpmCounters)
+            var uow = sp.GetRequiredService<SqlSugarUnitOfWork>();
+            var ids = sp.GetRequiredService<IIdGenerator<Guid>>();
+            var client = uow.ConnectionFor(typeof(MgQuotaUsage));
+            var dbType = client.CurrentConnectionConfig.DbType;
+
+            var sqliteLocked = false;
+            if (dbType == DbType.Sqlite)
             {
-                if (pair.Value.MinuteKey < minuteKey - 2)
+                await _sqliteQuotaGate.WaitAsync(token).ConfigureAwait(false);
+                sqliteLocked = true;
+            }
+
+            try
+            {
+                await client.Ado.BeginTranAsync().ConfigureAwait(false);
+                try
                 {
-                    _rpmCounters.TryRemove(pair.Key, out _);
+                    allowed = await TryIncrementUsageAsync(
+                        client,
+                        dbType,
+                        ids.NewId(),
+                        grant.OwnerTenantId,
+                        grant.Id,
+                        "rpm",
+                        minuteKey,
+                        grant.RpmLimit,
+                        token).ConfigureAwait(false);
+                    if (allowed)
+                    {
+                        await client.Ado.CommitTranAsync().ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        await client.Ado.RollbackTranAsync().ConfigureAwait(false);
+                    }
+
+                    return Result.Success();
+                }
+                catch
+                {
+                    await client.Ado.RollbackTranAsync().ConfigureAwait(false);
+                    throw;
                 }
             }
-        }
+            finally
+            {
+                if (sqliteLocked)
+                {
+                    _sqliteQuotaGate.Release();
+                }
+            }
+        }, ct).ConfigureAwait(false);
 
-        var counter = _rpmCounters.GetOrAdd(bucketKey, _ => new RpmCounter(minuteKey));
-        return Interlocked.Increment(ref counter.Count) <= rpmLimit;
+        return (outcome.IsSuccess && allowed, retryAfterSeconds);
     }
 
     /// <summary>
@@ -2242,23 +2292,6 @@ public static partial class MaguireOpenGatewayEndpoints
         MgCallStageTiming FulfillmentStage,
         MgCallStageTiming ProjectionStage,
         bool Failed);
-
-    /// <summary>
-    /// 授权级固定分钟窗口计数器
-    /// </summary>
-    /// <param name="MinuteKey">UTC 分钟编号</param>
-    private sealed class RpmCounter(long MinuteKey)
-    {
-        /// <summary>
-        /// 窗口所属 UTC 分钟编号
-        /// </summary>
-        public long MinuteKey { get; } = MinuteKey;
-
-        /// <summary>
-        /// 当前窗口已放行或尝试计数
-        /// </summary>
-        public int Count;
-    }
 
     /// <summary>
     /// 配额预扣结果状态

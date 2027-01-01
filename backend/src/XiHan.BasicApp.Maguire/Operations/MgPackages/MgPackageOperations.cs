@@ -1,6 +1,7 @@
 // Copyright (c) 2021-Present XiHanFun and contributors.
 // Licensed under the MIT License. See LICENSE in the project root for license information.
 
+using System.Collections.Concurrent;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -31,10 +32,51 @@ public sealed class ListMgPackages(
     MaguireRuntimeGateway gateway,
     IServiceScopeFactory scopes) : IOperation<PageRequest, PageResult<MgSpiderPackageResponse>>
 {
+    private static readonly TimeSpan _syncSuccessCooldown = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan _syncFailureCooldown = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan _readPathSyncTimeout = TimeSpan.FromMilliseconds(1500);
+    private static readonly ConcurrentDictionary<Guid, DateTimeOffset> _nextRuntimeSyncUtc = new();
+    private static readonly ConcurrentDictionary<Guid, SemaphoreSlim> _runtimeSyncLocks = new();
+
     /// <summary>
     /// 操作 ID
     /// </summary>
     public const string Id = "mg-packages.list";
+
+    /// <summary>
+    /// 清除指定运行时的同步冷却窗口
+    /// </summary>
+    /// <param name="runtimeId">运行时连接主键</param>
+    public static void InvalidateRuntimeSync(Guid runtimeId) => _nextRuntimeSyncUtc.TryRemove(runtimeId, out _);
+
+    /// <summary>
+    /// 后台强制同步全部已启用运行时的爬虫包台账
+    /// </summary>
+    /// <param name="scopes">作用域工厂</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>异步任务</returns>
+    public static async Task SyncEnabledRuntimesAsync(IServiceScopeFactory scopes, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(scopes);
+        IReadOnlyList<MgRuntimeConnection> runtimes;
+        await using (var readScope = scopes.CreateAsyncScope())
+        {
+            var gateway = readScope.ServiceProvider.GetRequiredService<MaguireRuntimeGateway>();
+            try
+            {
+                runtimes = await gateway.ListEnabledRuntimesAsync(null, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception) when (!cancellationToken.IsCancellationRequested)
+            {
+                return;
+            }
+        }
+
+        foreach (var runtime in runtimes)
+        {
+            await SyncSingleRuntimeAsync(scopes, runtime, ignoreCooldown: true, timeout: null, cancellationToken).ConfigureAwait(false);
+        }
+    }
 
     /// <inheritdoc />
     public async ValueTask<Result<PageResult<MgSpiderPackageResponse>>> HandleAsync(PageRequest request, InvocationContext context)
@@ -82,10 +124,10 @@ public sealed class ListMgPackages(
     }
 
     /// <summary>
-    /// 从目标运行时拉取并幂等同步爬虫包台账
+    /// 按冷却窗口与短超时从目标运行时同步爬虫包台账
     /// </summary>
     /// <remarks>
-    /// 按 (runtimeCode, packageCode, version) 同步 <c>/v1/spiders</c>；运行时不可达或返回异常时静默跳过，避免影响本地台账查询
+    /// 仅在冷却期到期时触发单飞同步，避免高频翻页或节点抖动反复发起远端请求与写事务
     /// </remarks>
     private async Task SyncRuntimePackagesAsync(
         string? runtimeCodeFilter,
@@ -104,18 +146,62 @@ public sealed class ListMgPackages(
 
         foreach (var runtime in runtimes)
         {
+            await SyncSingleRuntimeAsync(scopes, runtime, ignoreCooldown: false, _readPathSyncTimeout, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private static async Task SyncSingleRuntimeAsync(
+        IServiceScopeFactory scopes,
+        MgRuntimeConnection runtime,
+        bool ignoreCooldown,
+        TimeSpan? timeout,
+        CancellationToken cancellationToken)
+    {
+        var now = DateTimeOffset.UtcNow;
+        if (!ignoreCooldown && _nextRuntimeSyncUtc.TryGetValue(runtime.Id, out var nextAt) && now < nextAt)
+        {
+            return;
+        }
+
+        var gate = _runtimeSyncLocks.GetOrAdd(runtime.Id, static _ => new SemaphoreSlim(1, 1));
+        if (!await gate.WaitAsync(0, cancellationToken).ConfigureAwait(false))
+        {
+            // 已有并发请求正在同步该运行时，读路径直接返回本地台账避免堆积
+            return;
+        }
+
+        try
+        {
+            now = DateTimeOffset.UtcNow;
+            if (!ignoreCooldown && _nextRuntimeSyncUtc.TryGetValue(runtime.Id, out nextAt) && now < nextAt)
+            {
+                return;
+            }
+
+            using var timeoutCts = timeout is { } t ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken) : null;
+            if (timeoutCts is not null)
+            {
+                timeoutCts.CancelAfter(timeout!.Value);
+            }
+
+            var syncCt = timeoutCts?.Token ?? cancellationToken;
+            var succeeded = false;
             try
             {
-                var resp = await gateway.GetAsync(runtime, "/v1/spiders", cancellationToken).ConfigureAwait(false);
+                await using var scope = scopes.CreateAsyncScope();
+                var gateway = scope.ServiceProvider.GetRequiredService<MaguireRuntimeGateway>();
+                var uow = scope.ServiceProvider.GetRequiredService<SqlSugarUnitOfWork>();
+
+                var resp = await gateway.GetAsync(runtime, "/v1/spiders", syncCt).ConfigureAwait(false);
                 if (!resp.IsSuccess || resp.Payload is not { } payload || !TryExtractItemsArray(payload, out var items))
                 {
-                    continue;
+                    return;
                 }
 
-                var existingRows = await unitOfWork.ConnectionFor(typeof(MgSpiderPackage))
+                var existingRows = await uow.ConnectionFor(typeof(MgSpiderPackage))
                     .Queryable<MgSpiderPackage>()
                     .Where(p => p.RuntimeCode == runtime.RuntimeCode)
-                    .ToListAsync(cancellationToken)
+                    .ToListAsync(syncCt)
                     .ConfigureAwait(false);
 
                 var existingByKey = new Dictionary<(string PackageCode, string Version), MgSpiderPackage>();
@@ -224,42 +310,50 @@ public sealed class ListMgPackages(
                     });
                 }
 
-                if (toInsert.Count == 0 && toUpdate.Count == 0)
+                if (toInsert.Count > 0 || toUpdate.Count > 0)
                 {
-                    continue;
+                    // mg-packages.list 的外层工作单元是只读的；在独立作用域内提交同步写入，无变更时不开写事务
+                    await StoreScope.WriteAsync(scopes, async (services, token) =>
+                    {
+                        var repo = services.GetRequiredService<IRepository<MgSpiderPackage, Guid>>();
+                        var idGen = services.GetRequiredService<IIdGenerator<Guid>>();
+                        foreach (var entity in toInsert)
+                        {
+                            entity.Id = idGen.NewId();
+                            var added = await repo.AddAsync(entity, token).ConfigureAwait(false);
+                            if (added.IsFailure)
+                            {
+                                return added.Error!;
+                            }
+                        }
+
+                        foreach (var entity in toUpdate)
+                        {
+                            var updated = await repo.UpdateAsync(entity, token).ConfigureAwait(false);
+                            if (updated.IsFailure)
+                            {
+                                return updated.Error!;
+                            }
+                        }
+
+                        return Result.Success();
+                    }, syncCt).ConfigureAwait(false);
                 }
 
-                // mg-packages.list 的外层工作单元是只读的；在独立作用域内提交同步写入，无变更时不开写事务
-                await StoreScope.WriteAsync(scopes, async (services, token) =>
-                {
-                    var repo = services.GetRequiredService<IRepository<MgSpiderPackage, Guid>>();
-                    var idGen = services.GetRequiredService<IIdGenerator<Guid>>();
-                    foreach (var entity in toInsert)
-                    {
-                        entity.Id = idGen.NewId();
-                        var added = await repo.AddAsync(entity, token).ConfigureAwait(false);
-                        if (added.IsFailure)
-                        {
-                            return added.Error!;
-                        }
-                    }
-
-                    foreach (var entity in toUpdate)
-                    {
-                        var updated = await repo.UpdateAsync(entity, token).ConfigureAwait(false);
-                        if (updated.IsFailure)
-                        {
-                            return updated.Error!;
-                        }
-                    }
-
-                    return Result.Success();
-                }, cancellationToken).ConfigureAwait(false);
+                succeeded = true;
             }
             catch (Exception) when (!cancellationToken.IsCancellationRequested)
             {
-                // 运行时不可达或返回异常时忽略同步，保留本地台账查询结果
+                // 运行时不可达或超时时忽略同步并进入退避窗口，保留本地台账查询结果
             }
+            finally
+            {
+                _nextRuntimeSyncUtc[runtime.Id] = DateTimeOffset.UtcNow + (succeeded ? _syncSuccessCooldown : _syncFailureCooldown);
+            }
+        }
+        finally
+        {
+            gate.Release();
         }
     }
 
